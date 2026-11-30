@@ -148,7 +148,7 @@ public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         Assert.Equal(1, await factory.CountAsync("submissions", Ct));
     }
 
-    // RA-681: management-fe labels an ORS request "Accreditation:" or "Registration:" from
+    // RA-681: management-fe labels an ORS update "approved" or "registered" from
     // its site's selected flag, so each work item keeps the flag the operator sent.
     [Fact]
     public async Task Each_work_item_keeps_its_sites_selected_flag()

@@ -10,7 +10,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 /// the charge is null when its type has not opted in to the Standard lifecycle
 /// or the work item carries none. RA-681: <c>Selected</c> is the site's
 /// <c>selected</c> flag, which management-fe uses to label an ORS update
-/// "Accreditation:" or "Registration:"; null when the site has none.
+/// "approved" or "registered"; null when the site has none.
 /// </summary>
 internal sealed record RelatedWorkItemResponse(
     Guid Id,

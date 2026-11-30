@@ -175,7 +175,7 @@ public sealed class AddOverseasSiteRelatedWorkItemsEndpointTests(MongoIntegratio
         return stats["accesses"]["ops"].ToInt64();
     }
 
-    // RA-681: management-fe labels an ORS update row "Accreditation:" or "Registration:"
+    // RA-681: management-fe labels an ORS update row "approved" or "registered"
     // from its site's selected flag, so each related item carries it.
     [Fact]
     public async Task Each_item_carries_its_sites_selected_flag_or_null_when_absent()

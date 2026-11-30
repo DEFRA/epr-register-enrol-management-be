@@ -25,7 +25,9 @@ internal sealed class UpdateOverseasSiteType : IWorkItemType
     );
 
     public string TypeId => Id;
-    public string DisplayName => "Update ORS Accreditation";
+    // RA-681: the type's own name, kept in step with management-fe, which labels each item "Update approved ORS" or
+    // "Update registered ORS" from its site's selected flag.
+    public string DisplayName => "Update ORS";
 
     public string? Category => WorkItemCategories.InYearChange;
 

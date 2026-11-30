@@ -49,7 +49,7 @@ internal sealed class AddOverseasSiteType : IWorkItemType
     // RA-681: the case management request type label, kept in step with
     // management-fe. Not frozen into the template snapshot, so existing items
     // need no migration.
-    public string DisplayName => "Accreditation: add registered ORS";
+    public string DisplayName => "Add registered ORS to accreditation";
 
     // v1 (RA-739): the Standard workflow as it stood (re-accreditation's v19
     // rules), with the withdraw* transitions caller-invocable.
