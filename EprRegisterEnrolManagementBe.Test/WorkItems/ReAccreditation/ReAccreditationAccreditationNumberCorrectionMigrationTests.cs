@@ -17,8 +17,11 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.ReAccreditation;
 /// </summary>
 public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests : IAsyncDisposable
 {
-    private const string OldNumber = "A27ER5003240079PL";
-    private const string NewNumber = "A27ER5003240164PL";
+    // Synthetic: a number issued from the registration, and the right one.
+    private const string OldNumber = "A27ER5001230001PL";
+    private const string NewNumber = "A27ER5001230456PL";
+    private const string OrganisationName = "Test Organisation Ltd";
+    private const string Reviewer = "a.checker";
     private const string Ticket = "RA-785";
 
     private static readonly DateTimeOffset s_now = new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero);
@@ -57,8 +60,8 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         item.ReplacePayload(
             new BsonDocument
             {
-                ["organisationName"] = "Clearfield Envirotech Ltd",
-                ["operatorOrgNumber"] = "500324",
+                ["organisationName"] = OrganisationName,
+                ["operatorOrgNumber"] = "500123",
                 // Uniquely indexed, so each seeded item needs its own.
                 ["applicationReference"] = applicationReference ?? $"AP-{typeId}-{accreditationId}",
                 ["accreditationId"] = accreditationId,
@@ -82,7 +85,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         string? ticket = Ticket,
         string? oldNumber = OldNumber,
         string? newNumber = NewNumber,
-        string? confirmedBy = "a.checker"
+        string? confirmedBy = Reviewer
     )
     {
         const string s = ReAccreditationAccreditationNumberCorrectionMigration.SectionName;
@@ -137,6 +140,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     [InlineData("Yes")]
     [InlineData("true")]
     [InlineData("3")]
+    [InlineData("2")]
     public async Task An_unknown_mode_logs_an_error_and_does_nothing(string mode)
     {
         var item = await SeedAsync(OldNumber);
@@ -153,11 +157,13 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     [InlineData("785", OldNumber, NewNumber, "Ticket")]
     [InlineData("RA-785 fix", OldNumber, NewNumber, "Ticket")]
     [InlineData(Ticket, null, NewNumber, "OldNumber")]
-    [InlineData(Ticket, "R26ER5003240079PL", NewNumber, "OldNumber")]
-    [InlineData(Ticket, OldNumber, "A27ER5003240164", "NewNumber")]
+    [InlineData(Ticket, "R26ER5001230001PL", NewNumber, "OldNumber")]
+    [InlineData(Ticket, OldNumber, "A27ER5001230456", "NewNumber")]
     [InlineData(Ticket, OldNumber, OldNumber, "both")]
-    [InlineData(Ticket, OldNumber, "A26ER5003240164PL", "different years")]
-    [InlineData(Ticket, OldNumber, "A27ER5003240164GR", "different materials")]
+    [InlineData(Ticket, OldNumber, "A26ER5001230456PL", "year, agency or process")]
+    [InlineData(Ticket, OldNumber, "A27WR5001230456PL", "year, agency or process")]
+    [InlineData(Ticket, OldNumber, "A27EX5001230456PL", "year, agency or process")]
+    [InlineData(Ticket, OldNumber, "A27ER5001230456GR", "different materials")]
     public async Task Settings_that_cannot_be_used_log_an_error_and_do_nothing(
         string? ticket,
         string? oldNumber,
@@ -175,16 +181,19 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         Assert.Contains(expected, error.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void A_different_organisation_or_sequence_is_allowed()
+    [Theory]
+    [InlineData(Ticket)]
+    [InlineData("INC1234567")]
+    public void A_different_organisation_or_sequence_and_an_incident_are_allowed(string ticket)
     {
         // A renewal keeps last year's org and sequence, which can differ from
-        // the registration's, so only the year and material are compared.
+        // the registration's, so only the year, agency, process and material
+        // are compared.
         Assert.Null(
             ReAccreditationAccreditationNumberCorrectionMigration.Validate(
-                Ticket,
-                "A27WR5003020027PL",
-                "A27WR5005320025PL"
+                ticket,
+                "A27WR5001230027PL",
+                "A27WR5009990025PL"
             )
         );
     }
@@ -208,9 +217,9 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     // ------------------------------- dry run -------------------------------
 
     [Fact]
-    public async Task Dry_run_logs_the_change_with_the_organisation_and_writes_nothing()
+    public async Task Dry_run_logs_the_change_with_the_organisation_number_and_writes_nothing()
     {
-        var item = await SeedAsync(OldNumber, applicationReference: "AP27EA5003243RBPL");
+        var item = await SeedAsync(OldNumber, applicationReference: "APP-TEST-1");
 
         var outcome = await RunAsync(BuildSut(mode: "DryRun", confirmedBy: null));
 
@@ -222,8 +231,9 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
             r => r.Message.Contains("DRY RUN would correct", StringComparison.Ordinal)
         );
         Assert.Contains(item.Id.ToString(), line.Message, StringComparison.Ordinal);
-        Assert.Contains("org 500324 Clearfield Envirotech Ltd", line.Message, StringComparison.Ordinal);
-        Assert.Contains("AP27EA5003243RBPL", line.Message, StringComparison.Ordinal);
+        Assert.Contains("org 500123", line.Message, StringComparison.Ordinal);
+        Assert.Contains("APP-TEST-1", line.Message, StringComparison.Ordinal);
+        Assert.Contains(ReAccreditationType.ApprovedStateId, line.Message, StringComparison.Ordinal);
         Assert.Contains($"{OldNumber} -> {NewNumber}", line.Message, StringComparison.Ordinal);
         Assert.Contains(Ticket, line.Message, StringComparison.Ordinal);
     }
@@ -234,7 +244,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     public async Task Apply_corrects_the_number_with_one_audit_entry_giving_the_ticket_as_the_reason()
     {
         var item = await SeedAsync(OldNumber);
-        var bystander = await SeedAsync("A27ER5002930112PL");
+        var bystander = await SeedAsync("A27ER5001230789PL");
 
         var outcome = await RunAsync(BuildSut());
 
@@ -261,8 +271,25 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
             entry.Details
         );
         await AssertUntouchedAsync(bystander);
-        var applied = Assert.Single(_logger.Records, r => r.Message.Contains("APPLIED", StringComparison.Ordinal));
-        Assert.Contains("a.checker", applied.Message, StringComparison.Ordinal);
+        Assert.Single(_logger.Records, r => r.Message.Contains("APPLIED", StringComparison.Ordinal));
+    }
+
+    // The reviewer is recorded in cdp-app-config's history and the organisation
+    // number identifies the organisation; both are names, so neither is logged.
+    [Fact]
+    public async Task Neither_the_reviewer_nor_the_organisation_is_named_in_the_logs()
+    {
+        await SeedAsync(OldNumber);
+
+        await RunAsync(BuildSut(mode: "DryRun"));
+        await RunAsync(BuildSut());
+        await RunAsync(BuildSut());
+
+        Assert.DoesNotContain(
+            _logger.Records,
+            r => r.Message.Contains(Reviewer, StringComparison.Ordinal)
+                || r.Message.Contains(OrganisationName, StringComparison.Ordinal)
+        );
     }
 
     [Fact]
@@ -294,7 +321,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     [Fact]
     public async Task Neither_number_held_aborts()
     {
-        var bystander = await SeedAsync("A27ER5002930112PL");
+        var bystander = await SeedAsync("A27ER5001230789PL");
 
         var outcome = await RunAsync(BuildSut());
 
@@ -302,6 +329,20 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         await AssertUntouchedAsync(bystander);
         var error = Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
         Assert.Contains("ABORTED, nothing written", error.Message, StringComparison.Ordinal);
+    }
+
+    // A mistyped OldNumber must not read as "already done": the item holding
+    // the new number never had it corrected from the old one.
+    [Fact]
+    public async Task The_new_number_held_without_its_correction_aborts()
+    {
+        var holdingNew = await SeedAsync(NewNumber);
+
+        var outcome = await RunAsync(BuildSut());
+
+        Assert.Equal(Outcome.Aborted, outcome);
+        await AssertUntouchedAsync(holdingNew);
+        Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
     }
 
     [Fact]
@@ -341,17 +382,38 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         // changed between planning and writing is left as it is and gets no
         // audit entry.
         var item = await SeedAsync(OldNumber);
-        var racing = new RacingPersistence(_persistence, item.Id, "A27ER5003240777PL");
+        var racing = new RacingPersistence(_persistence, item.Id, "A27ER5001230777PL");
 
         var outcome = await RunAsync(BuildSut(), racing);
 
         Assert.Equal(Outcome.LostTheRace, outcome);
         var reloaded = await ReloadAsync(item);
-        Assert.Equal("A27ER5003240777PL", reloaded.Payload["accreditationId"].AsString);
+        Assert.Equal("A27ER5001230777PL", reloaded.Payload["accreditationId"].AsString);
         Assert.DoesNotContain(reloaded.AuditLog, e => e.Action == "accreditation-number-corrected");
         Assert.Contains(
             _logger.Records,
             r => r.Level == LogLevel.Warning && r.Message.Contains(item.Id.ToString(), StringComparison.Ordinal)
+        );
+    }
+
+    // Every instance runs this at startup: the one whose write misses because
+    // another applied it first finds it done, which isn't a warning.
+    [Fact]
+    public async Task Another_instance_applying_it_first_is_reported_as_already_done()
+    {
+        var item = await SeedAsync(OldNumber);
+        var racing = new AppliedFirstPersistence(_persistence);
+
+        var outcome = await RunAsync(BuildSut(), racing);
+
+        Assert.Equal(Outcome.AlreadyDone, outcome);
+        var reloaded = await ReloadAsync(item);
+        Assert.Equal(NewNumber, reloaded.Payload["accreditationId"].AsString);
+        Assert.Single(reloaded.AuditLog, e => e.Action == "accreditation-number-corrected");
+        Assert.DoesNotContain(_logger.Records, r => r.Level >= LogLevel.Warning);
+        Assert.Contains(
+            _logger.Records,
+            r => r.Message.Contains("already done by another instance", StringComparison.Ordinal)
         );
     }
 
@@ -378,6 +440,37 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         {
             var found = await Inner.FindByPayloadFieldAsync(typeId, fieldName, value, cancellationToken);
             return value == number ? [.. found, .. found] : found;
+        }
+    }
+
+    /// <summary>Makes the same correction just before the migration's write, as another instance would.</summary>
+    private sealed class AppliedFirstPersistence(WorkItemPersistence inner) : ForwardingWorkItemPersistence(inner)
+    {
+        public override async Task<bool> CorrectPayloadFieldAsync(
+            Guid workItemId,
+            string fieldName,
+            BsonValue expectedValue,
+            BsonValue newValue,
+            WorkItemAuditEntry auditEntry,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await Inner.CorrectPayloadFieldAsync(
+                workItemId,
+                fieldName,
+                expectedValue,
+                newValue,
+                auditEntry,
+                cancellationToken
+            );
+            return await Inner.CorrectPayloadFieldAsync(
+                workItemId,
+                fieldName,
+                expectedValue,
+                newValue,
+                auditEntry,
+                cancellationToken
+            );
         }
     }
 

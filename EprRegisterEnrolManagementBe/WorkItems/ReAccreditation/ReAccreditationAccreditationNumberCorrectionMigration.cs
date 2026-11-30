@@ -14,29 +14,37 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// <list type="bullet">
 ///   <item><c>Mode</c>: <c>Off</c> (the default), <c>DryRun</c> or
 ///   <c>Apply</c>. Any other value logs an error and does nothing.</item>
-///   <item><c>Ticket</c>: the Jira ticket that asked for the correction, such
-///   as <c>RA-785</c>. It is the audit entry's reason.</item>
+///   <item><c>Ticket</c>: the ticket that asked for the correction, a Jira key
+///   such as <c>RA-785</c> or an incident such as <c>INC1234567</c>. It is the
+///   audit entry's reason, and starts every log line.</item>
 ///   <item><c>OldNumber</c> and <c>NewNumber</c>: the number the work item
 ///   holds now and the number it should hold. Both must be real-format
-///   accreditation numbers for the same year and material.</item>
+///   accreditation numbers with the same year, agency, process and material;
+///   the organisation digits and sequence may differ, as a renewal's can.</item>
 ///   <item><c>SpotCheckConfirmedBy</c>: whoever reviewed the dry run against
 ///   the live records. Apply without it logs an error and runs as a dry
-///   run.</item>
+///   run. Not logged: it is a person's name, and cdp-app-config's history
+///   records it.</item>
 /// </list>
 ///
 /// <para><strong>How it decides.</strong> The work item is found by the number
 /// it holds in <c>payload.accreditationId</c>. Exactly one item holds the old
 /// number and none holds the new one: correct it. None holds the old number and
-/// exactly one holds the new one: already done, so nothing is written, and a
-/// restart with the settings left in place changes nothing. Anything else
-/// aborts and writes nothing: a human decides.</para>
+/// exactly one holds the new one, with an <c>accreditation-number-corrected</c>
+/// audit entry from the old number to the new one: already done, so nothing is
+/// written, and a restart with the settings left in place changes nothing.
+/// Anything else aborts and writes nothing: a human decides. That includes the
+/// new number held without that audit entry, so a mistyped old number can't
+/// read as "already done".</para>
 ///
 /// <para>The write is one atomic update filtered on the item still holding the
 /// old number (<see cref="IWorkItemPersistence.CorrectPayloadFieldAsync"/>):
 /// it sets the number and appends the <c>accreditation-number-corrected</c>
 /// audit entry together, so the entry never describes a change that didn't
 /// happen. No state change. Earlier audit entries that quote the old number are
-/// history and stay as they are.</para>
+/// history and stay as they are. Every instance runs this at startup, so two
+/// can race: the loser's write misses, it reads the item again, and reports the
+/// correction as already done.</para>
 /// </summary>
 internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
     IConfiguration configuration,
@@ -54,15 +62,20 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
     public const string AuditCreatedByName = "Migration: accreditation number correction";
 
     private const string LogPrefix = "Accreditation number correction";
+    private const string OperatorOrgNumberField = "operatorOrgNumber";
+    private const string ApplicationReferenceField = "applicationReference";
 
+    // A Jira key (RA-785) or a ServiceNow incident (INC1234567).
     private static readonly Regex s_ticket = new(
-        @"^RA-\d+$",
+        @"^([A-Z][A-Z0-9]+-\d+|INC\d+)$",
         RegexOptions.None,
         TimeSpan.FromMilliseconds(250)
     );
 
-    // A{yy}{agency:2}{org:6}{sequence:4}{material:2}
-    private const int YearLength = 3;
+    // A{yy}{agency and process:2}{org:6}{sequence:4}{material:2}. The year,
+    // agency, process and material are the application's own, so they must not
+    // change; the organisation digits and sequence may.
+    private const int YearAgencyAndProcessLength = 5;
     private const int MaterialLength = 2;
 
     internal enum RunMode
@@ -82,6 +95,8 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         Corrected,
         LostTheRace,
     }
+
+    private sealed record Correction(string Ticket, string OldNumber, string NewNumber);
 
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
@@ -120,98 +135,47 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         ArgumentNullException.ThrowIfNull(persistence);
 
         var section = configuration.GetSection(SectionName);
-        var modeValue = section["Mode"];
-        if (string.IsNullOrWhiteSpace(modeValue))
-        {
-            return Outcome.Disabled;
-        }
-
-        if (!Enum.TryParse<RunMode>(modeValue.Trim(), ignoreCase: true, out var mode)
-            || !Enum.IsDefined(mode))
-        {
-            logger.LogError(
-                "{LogPrefix}: Mode {Mode} is not Off, DryRun or Apply; nothing done.",
-                LogPrefix,
-                modeValue
-            );
-            return Outcome.Invalid;
-        }
-
+        var mode = ParseMode(section["Mode"]);
         if (mode == RunMode.Off)
         {
             return Outcome.Disabled;
         }
 
-        var ticket = section["Ticket"]?.Trim();
-        var oldNumber = section["OldNumber"]?.Trim();
-        var newNumber = section["NewNumber"]?.Trim();
-        var problem = Validate(ticket, oldNumber, newNumber);
-        if (problem is not null)
+        var correction = Validate(section, mode);
+        if (correction is null)
         {
-            logger.LogError("{LogPrefix}: {Problem}; nothing done.", LogPrefix, problem);
             return Outcome.Invalid;
         }
 
-        var confirmedBy = section["SpotCheckConfirmedBy"]?.Trim();
-        if (mode == RunMode.Apply && string.IsNullOrWhiteSpace(confirmedBy))
-        {
-            logger.LogError(
-                "{LogPrefix} {Ticket}: Mode is Apply but SpotCheckConfirmedBy is not set, so running "
-                    + "as a DRY RUN. Set it to whoever reviewed the dry-run output against the live records.",
-                LogPrefix,
-                ticket
-            );
-            mode = RunMode.DryRun;
-        }
-
-        var modeLabel = mode == RunMode.Apply ? "APPLY" : "DRY RUN";
+        var apply = mode == RunMode.Apply && HasSpotCheck(section, correction);
         logger.LogInformation(
-            "{LogPrefix} {Ticket} starting. Mode={Mode}. {OldNumber} -> {NewNumber}",
+            "{Ticket} {LogPrefix} starting. Mode={Mode}. {OldNumber} -> {NewNumber}",
+            correction.Ticket,
             LogPrefix,
-            ticket,
-            modeLabel,
-            oldNumber,
-            newNumber
+            apply ? "APPLY" : "DRY RUN",
+            correction.OldNumber,
+            correction.NewNumber
         );
 
-        var holdingOld = await persistence.FindByPayloadFieldAsync(
-            ReAccreditationType.Id,
-            ReAccreditationAccreditationNumber.PayloadKey,
-            oldNumber!,
-            cancellationToken
-        );
-        var holdingNew = await persistence.FindByPayloadFieldAsync(
-            ReAccreditationType.Id,
-            ReAccreditationAccreditationNumber.PayloadKey,
-            newNumber!,
-            cancellationToken
-        );
+        var holdingOld = await FindHoldingAsync(persistence, correction.OldNumber, cancellationToken);
+        var holdingNew = await FindHoldingAsync(persistence, correction.NewNumber, cancellationToken);
 
-        if (holdingOld.Count == 0 && holdingNew.Count == 1)
+        if (holdingOld.Count == 0 && holdingNew.Count == 1 && WasCorrected(holdingNew[0], correction))
         {
-            logger.LogInformation(
-                "{LogPrefix} {Ticket} {Mode}: work item {WorkItemId} ({Organisation}) already holds "
-                    + "{NewNumber}; nothing to do.",
-                LogPrefix,
-                ticket,
-                modeLabel,
-                holdingNew[0].Id,
-                Describe(holdingNew[0]),
-                newNumber
-            );
+            LogItem("already done", correction, holdingNew[0]);
             return Outcome.AlreadyDone;
         }
 
         if (holdingOld.Count != 1 || holdingNew.Count != 0)
         {
             logger.LogError(
-                "{LogPrefix} {Ticket} ABORTED, nothing written: expected exactly one work item holding "
-                    + "{OldNumber} and none holding {NewNumber}; found {OldCount} ({OldItems}) and "
-                    + "{NewCount} ({NewItems}).",
+                "{Ticket} {LogPrefix} ABORTED, nothing written: expected one work item holding {OldNumber} "
+                    + "and none holding {NewNumber}, or, once done, one holding the new number with its "
+                    + "correction in the audit log; found {OldCount} ({OldItems}) and {NewCount} ({NewItems}).",
+                correction.Ticket,
                 LogPrefix,
-                ticket,
-                oldNumber,
-                newNumber,
+                correction.OldNumber,
+                correction.NewNumber,
                 holdingOld.Count,
                 Ids(holdingOld),
                 holdingNew.Count,
@@ -221,57 +185,117 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         }
 
         var item = holdingOld[0];
-        if (mode == RunMode.DryRun)
+        if (!apply)
         {
-            logger.LogInformation(
-                "{LogPrefix} {Ticket} DRY RUN would correct work item {WorkItemId} ({Organisation}): "
-                    + "{OldNumber} -> {NewNumber}",
-                LogPrefix,
-                ticket,
-                item.Id,
-                Describe(item),
-                oldNumber,
-                newNumber
-            );
+            LogItem("DRY RUN would correct", correction, item);
             return Outcome.DryRun;
         }
 
         var written = await persistence.CorrectPayloadFieldAsync(
             item.Id,
             ReAccreditationAccreditationNumber.PayloadKey,
-            oldNumber!,
-            newNumber!,
-            BuildAuditEntry(oldNumber!, newNumber!, ticket!, _timeProvider.GetUtcNow().UtcDateTime),
+            correction.OldNumber,
+            correction.NewNumber,
+            BuildAuditEntry(
+                correction.OldNumber,
+                correction.NewNumber,
+                correction.Ticket,
+                _timeProvider.GetUtcNow().UtcDateTime
+            ),
             cancellationToken
         );
         if (!written)
         {
-            // Filtered on the old number, so this only happens if something
-            // changed the number between planning and now. Nothing was written;
-            // the next run plans from fresh data.
-            logger.LogWarning(
-                "{LogPrefix} {Ticket}: work item {WorkItemId} no longer holds {OldNumber}; nothing "
-                    + "written. Re-run the dry run to see its current state.",
-                LogPrefix,
-                ticket,
-                item.Id,
-                oldNumber
-            );
-            return Outcome.LostTheRace;
+            return await ReportLostRaceAsync(persistence, correction, item, cancellationToken);
         }
 
-        logger.LogInformation(
-            "{LogPrefix} {Ticket} APPLIED: work item {WorkItemId} ({Organisation}): {OldNumber} -> "
-                + "{NewNumber}. Spot check confirmed by {ConfirmedBy}",
-            LogPrefix,
-            ticket,
-            item.Id,
-            Describe(item),
-            oldNumber,
-            newNumber,
-            confirmedBy
-        );
+        LogItem("APPLIED, spot check confirmed", correction, item);
         return Outcome.Corrected;
+    }
+
+    // The write is filtered on the old number, so it only misses if something
+    // changed the number between planning and now: usually another instance
+    // starting at the same time and applying it first, which is not an error.
+    private async Task<Outcome> ReportLostRaceAsync(
+        IWorkItemPersistence persistence,
+        Correction correction,
+        WorkItem item,
+        CancellationToken cancellationToken
+    )
+    {
+        var now = (await FindHoldingAsync(persistence, correction.NewNumber, cancellationToken))
+            .FirstOrDefault(w => w.Id == item.Id);
+        if (now is not null && WasCorrected(now, correction))
+        {
+            LogItem("already done by another instance", correction, now);
+            return Outcome.AlreadyDone;
+        }
+
+        logger.LogWarning(
+            "{Ticket} {LogPrefix}: work item {WorkItemId} no longer holds {OldNumber}; the number was not "
+                + "corrected. Re-run the dry run to see its current state.",
+            correction.Ticket,
+            LogPrefix,
+            item.Id,
+            correction.OldNumber
+        );
+        return Outcome.LostTheRace;
+    }
+
+    private static Task<IReadOnlyList<WorkItem>> FindHoldingAsync(
+        IWorkItemPersistence persistence,
+        string number,
+        CancellationToken cancellationToken
+    ) =>
+        persistence.FindByPayloadFieldAsync(
+            ReAccreditationType.Id,
+            ReAccreditationAccreditationNumber.PayloadKey,
+            number,
+            cancellationToken
+        );
+
+    // Unset or blank is Off. Only the three names are accepted, so a number
+    // such as 2 is not taken as Apply.
+    private static RunMode? ParseMode(string? value) =>
+        value?.Trim().ToUpperInvariant() switch
+        {
+            null or "" or "OFF" => RunMode.Off,
+            "DRYRUN" => RunMode.DryRun,
+            "APPLY" => RunMode.Apply,
+            _ => null,
+        };
+
+    private Correction? Validate(IConfigurationSection section, RunMode? mode)
+    {
+        var ticket = section["Ticket"]?.Trim();
+        var oldNumber = section["OldNumber"]?.Trim();
+        var newNumber = section["NewNumber"]?.Trim();
+        var problem = mode is null
+            ? $"Mode '{section["Mode"]}' is not Off, DryRun or Apply"
+            : Validate(ticket, oldNumber, newNumber);
+        if (problem is null)
+        {
+            return new Correction(ticket!, oldNumber!, newNumber!);
+        }
+
+        logger.LogError("{Ticket} {LogPrefix}: {Problem}; nothing done.", ticket, LogPrefix, problem);
+        return null;
+    }
+
+    private bool HasSpotCheck(IConfigurationSection section, Correction correction)
+    {
+        if (!string.IsNullOrWhiteSpace(section["SpotCheckConfirmedBy"]))
+        {
+            return true;
+        }
+
+        logger.LogError(
+            "{Ticket} {LogPrefix}: Mode is Apply but SpotCheckConfirmedBy is not set, so running as a DRY RUN. "
+                + "Set it to whoever reviewed the dry-run output against the live records.",
+            correction.Ticket,
+            LogPrefix
+        );
+        return false;
     }
 
     /// <summary>Why the settings can't be used, or null when they can.</summary>
@@ -279,7 +303,7 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
     {
         if (string.IsNullOrEmpty(ticket) || !s_ticket.IsMatch(ticket))
         {
-            return $"Ticket '{ticket}' is not a Jira key such as RA-785";
+            return $"Ticket '{ticket}' is not a Jira key such as RA-785 or an incident such as INC1234567";
         }
 
         if (!ReAccreditationAccreditationNumber.IsRealFormat(oldNumber))
@@ -297,9 +321,9 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
             return $"OldNumber and NewNumber are both {oldNumber}";
         }
 
-        if (oldNumber![..YearLength] != newNumber![..YearLength])
+        if (oldNumber![..YearAgencyAndProcessLength] != newNumber![..YearAgencyAndProcessLength])
         {
-            return $"OldNumber {oldNumber} and NewNumber {newNumber} are for different years";
+            return $"OldNumber {oldNumber} and NewNumber {newNumber} differ in their year, agency or process";
         }
 
         if (oldNumber[^MaterialLength..] != newNumber[^MaterialLength..])
@@ -310,15 +334,36 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         return null;
     }
 
+    // The item holds the new number because this correction put it there: its
+    // audit log has the entry from the old number to the new one.
+    private static bool WasCorrected(WorkItem item, Correction correction) =>
+        item.AuditLog.Exists(e =>
+            e.Action == AuditAction
+            && e.Details is { } details
+            && details.GetValueOrDefault("from") == correction.OldNumber
+            && details.GetValueOrDefault("to") == correction.NewNumber
+        );
+
     private static string Ids(IReadOnlyList<WorkItem> items) =>
         items.Count == 0 ? "none" : string.Join(", ", items.Select(i => i.Id));
 
-    // The organisation number and name, so the reviewer can check the dry run
-    // against the ticket. Neither is personal data.
-    private static string Describe(WorkItem item) =>
-        $"org {Read(item.Payload, ReAccreditationOrganisationNameCorrectionMigration.OperatorOrgNumberField) ?? "unknown"} "
-        + $"{Read(item.Payload, ReAccreditationOrganisationNameCorrectionMigration.OrganisationNameField) ?? "unknown"}, "
-        + $"application {Read(item.Payload, "applicationReference") ?? "unknown"}";
+    // One line per work item, with its identifiers as separate fields so they
+    // can be searched. The organisation's name is left out: its number is
+    // enough, and a sole trader's name is a person's.
+    private void LogItem(string outcome, Correction correction, WorkItem item) =>
+        logger.LogInformation(
+            "{Ticket} {LogPrefix} {Outcome}: work item {WorkItemId} (org {OrgNumber}, application "
+                + "{ApplicationReference}, state {StateId}): {OldNumber} -> {NewNumber}",
+            correction.Ticket,
+            LogPrefix,
+            outcome,
+            item.Id,
+            Read(item.Payload, OperatorOrgNumberField),
+            Read(item.Payload, ApplicationReferenceField),
+            item.StateId,
+            correction.OldNumber,
+            correction.NewNumber
+        );
 
     private static string? Read(BsonDocument? payload, string field) =>
         payload is not null
