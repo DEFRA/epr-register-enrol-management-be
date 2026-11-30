@@ -61,7 +61,6 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
     public const string AuditCreatedBy = "migration";
     public const string AuditCreatedByName = "Migration: accreditation number correction";
 
-    private const string LogPrefix = "Accreditation number correction";
     private const string OperatorOrgNumberField = "operatorOrgNumber";
     private const string ApplicationReferenceField = "applicationReference";
 
@@ -94,6 +93,7 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         DryRun,
         Corrected,
         LostTheRace,
+        Failed,
     }
 
     private sealed record Correction(string Ticket, string OldNumber, string NewNumber);
@@ -141,7 +141,7 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
             return Outcome.Disabled;
         }
 
-        var correction = Validate(section, mode);
+        var correction = TryReadCorrection(section, mode);
         if (correction is null)
         {
             return Outcome.Invalid;
@@ -149,9 +149,8 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
 
         var apply = mode == RunMode.Apply && HasSpotCheck(section, correction);
         logger.LogInformation(
-            "{Ticket} {LogPrefix} starting. Mode={Mode}. {OldNumber} -> {NewNumber}",
+            "{Ticket} Accreditation number correction starting. Mode={Mode}. {OldNumber} -> {NewNumber}",
             correction.Ticket,
-            LogPrefix,
             apply ? "APPLY" : "DRY RUN",
             correction.OldNumber,
             correction.NewNumber
@@ -169,11 +168,10 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         if (holdingOld.Count != 1 || holdingNew.Count != 0)
         {
             logger.LogError(
-                "{Ticket} {LogPrefix} ABORTED, nothing written: expected one work item holding {OldNumber} "
+                "{Ticket} Accreditation number correction ABORTED, nothing written: expected one work item holding {OldNumber} "
                     + "and none holding {NewNumber}, or, once done, one holding the new number with its "
                     + "correction in the audit log; found {OldCount} ({OldItems}) and {NewCount} ({NewItems}).",
                 correction.Ticket,
-                LogPrefix,
                 correction.OldNumber,
                 correction.NewNumber,
                 holdingOld.Count,
@@ -191,19 +189,37 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
             return Outcome.DryRun;
         }
 
-        var written = await persistence.CorrectPayloadFieldAsync(
-            item.Id,
-            ReAccreditationAccreditationNumber.PayloadKey,
-            correction.OldNumber,
-            correction.NewNumber,
-            BuildAuditEntry(
+        bool written;
+        try
+        {
+            written = await persistence.CorrectPayloadFieldAsync(
+                item.Id,
+                ReAccreditationAccreditationNumber.PayloadKey,
                 correction.OldNumber,
                 correction.NewNumber,
+                BuildAuditEntry(
+                    correction.OldNumber,
+                    correction.NewNumber,
+                    correction.Ticket,
+                    _timeProvider.GetUtcNow().UtcDateTime
+                ),
+                cancellationToken
+            );
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The update is atomic, so nothing was written; the next start
+            // plans again. The type only: a driver message can quote a document.
+            logger.LogError(
+                "{Ticket} Accreditation number correction FAILED on work item {WorkItemId} with {ExceptionType}; "
+                    + "the number was not corrected.",
                 correction.Ticket,
-                _timeProvider.GetUtcNow().UtcDateTime
-            ),
-            cancellationToken
-        );
+                item.Id,
+                ex.GetType().Name
+            );
+            return Outcome.Failed;
+        }
+
         if (!written)
         {
             return await ReportLostRaceAsync(persistence, correction, item, cancellationToken);
@@ -232,10 +248,9 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         }
 
         logger.LogWarning(
-            "{Ticket} {LogPrefix}: work item {WorkItemId} no longer holds {OldNumber}; the number was not "
+            "{Ticket} Accreditation number correction: work item {WorkItemId} no longer holds {OldNumber}; the number was not "
                 + "corrected. Re-run the dry run to see its current state.",
             correction.Ticket,
-            LogPrefix,
             item.Id,
             correction.OldNumber
         );
@@ -265,20 +280,20 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
             _ => null,
         };
 
-    private Correction? Validate(IConfigurationSection section, RunMode? mode)
+    private Correction? TryReadCorrection(IConfigurationSection section, RunMode? mode)
     {
         var ticket = section["Ticket"]?.Trim();
         var oldNumber = section["OldNumber"]?.Trim();
         var newNumber = section["NewNumber"]?.Trim();
         var problem = mode is null
             ? $"Mode '{section["Mode"]}' is not Off, DryRun or Apply"
-            : Validate(ticket, oldNumber, newNumber);
+            : DescribeProblem(ticket, oldNumber, newNumber);
         if (problem is null)
         {
             return new Correction(ticket!, oldNumber!, newNumber!);
         }
 
-        logger.LogError("{Ticket} {LogPrefix}: {Problem}; nothing done.", ticket, LogPrefix, problem);
+        logger.LogError("{Ticket} Accreditation number correction: {Problem}; nothing done.", ticket, problem);
         return null;
     }
 
@@ -290,16 +305,15 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         }
 
         logger.LogError(
-            "{Ticket} {LogPrefix}: Mode is Apply but SpotCheckConfirmedBy is not set, so running as a DRY RUN. "
-                + "Set it to whoever reviewed the dry-run output against the live records.",
-            correction.Ticket,
-            LogPrefix
+            "{Ticket} Accreditation number correction: Mode is Apply but SpotCheckConfirmedBy is not set, so "
+                + "running as a DRY RUN. Set it to whoever reviewed the dry-run output against the live records.",
+            correction.Ticket
         );
         return false;
     }
 
     /// <summary>Why the settings can't be used, or null when they can.</summary>
-    internal static string? Validate(string? ticket, string? oldNumber, string? newNumber)
+    internal static string? DescribeProblem(string? ticket, string? oldNumber, string? newNumber)
     {
         if (string.IsNullOrEmpty(ticket) || !s_ticket.IsMatch(ticket))
         {
@@ -352,20 +366,19 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
     // enough, and a sole trader's name is a person's.
     private void LogItem(string outcome, Correction correction, WorkItem item) =>
         logger.LogInformation(
-            "{Ticket} {LogPrefix} {Outcome}: work item {WorkItemId} (org {OrgNumber}, application "
+            "{Ticket} Accreditation number correction {Outcome}: work item {WorkItemId} (org {OrgNumber}, application "
                 + "{ApplicationReference}, state {StateId}): {OldNumber} -> {NewNumber}",
             correction.Ticket,
-            LogPrefix,
             outcome,
             item.Id,
-            Read(item.Payload, OperatorOrgNumberField),
-            Read(item.Payload, ApplicationReferenceField),
+            ReadPayloadField(item.Payload, OperatorOrgNumberField),
+            ReadPayloadField(item.Payload, ApplicationReferenceField),
             item.StateId,
             correction.OldNumber,
             correction.NewNumber
         );
 
-    private static string? Read(BsonDocument? payload, string field) =>
+    private static string? ReadPayloadField(BsonDocument? payload, string field) =>
         payload is not null
         && payload.TryGetValue(field, out var value)
         && !value.IsBsonNull

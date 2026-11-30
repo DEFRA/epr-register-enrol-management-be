@@ -106,7 +106,6 @@ public interface IWorkItemPersistence
         CancellationToken cancellationToken = default
     );
 
-
     /// <summary>
     /// Atomically replace <c>payload.{fieldName}</c> with
     /// <paramref name="newValue"/> AND append <paramref name="auditEntry"/>,

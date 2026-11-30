@@ -190,7 +190,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         // the registration's, so only the year, agency, process and material
         // are compared.
         Assert.Null(
-            ReAccreditationAccreditationNumberCorrectionMigration.Validate(
+            ReAccreditationAccreditationNumberCorrectionMigration.DescribeProblem(
                 ticket,
                 "A27WR5001230027PL",
                 "A27WR5009990025PL"
@@ -274,8 +274,9 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         Assert.Single(_logger.Records, r => r.Message.Contains("APPLIED", StringComparison.Ordinal));
     }
 
-    // The reviewer is recorded in cdp-app-config's history and the organisation
-    // number identifies the organisation; both are names, so neither is logged.
+    // The reviewer is recorded in cdp-app-config's history, and the organisation
+    // number (which is logged) identifies the organisation. The reviewer's and
+    // the organisation's names are names, so neither is logged.
     [Fact]
     public async Task Neither_the_reviewer_nor_the_organisation_is_named_in_the_logs()
     {
@@ -417,6 +418,52 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         );
     }
 
+    // A reviewer set during the dry-run step must not turn the dry run into an apply.
+    [Fact]
+    public async Task Dry_run_with_a_reviewer_set_still_writes_nothing()
+    {
+        var item = await SeedAsync(OldNumber);
+
+        var outcome = await RunAsync(BuildSut(mode: "DryRun"));
+
+        Assert.Equal(Outcome.DryRun, outcome);
+        await AssertUntouchedAsync(item);
+    }
+
+    // Losing the race to a write that put the new number there without this
+    // correction's audit entry is not "already done".
+    [Fact]
+    public async Task Losing_the_race_to_the_new_number_without_its_correction_is_not_already_done()
+    {
+        var item = await SeedAsync(OldNumber);
+        var racing = new RacingPersistence(_persistence, item.Id, NewNumber);
+
+        var outcome = await RunAsync(BuildSut(), racing);
+
+        Assert.Equal(Outcome.LostTheRace, outcome);
+        Assert.DoesNotContain(
+            (await ReloadAsync(item)).AuditLog,
+            e => e.Action == "accreditation-number-corrected"
+        );
+    }
+
+    // A failed write is logged with the ticket, by exception type only, and
+    // nothing is written.
+    [Fact]
+    public async Task A_failed_write_is_logged_with_the_ticket_and_writes_nothing()
+    {
+        var item = await SeedAsync(OldNumber);
+
+        var outcome = await RunAsync(BuildSut(), new FailingPersistence(_persistence));
+
+        Assert.Equal(Outcome.Failed, outcome);
+        await AssertUntouchedAsync(item);
+        var error = Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
+        Assert.StartsWith(Ticket, error.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("could quote a document", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ApplyAsync_runs_the_migration()
     {
@@ -441,6 +488,19 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
             var found = await Inner.FindByPayloadFieldAsync(typeId, fieldName, value, cancellationToken);
             return value == number ? [.. found, .. found] : found;
         }
+    }
+
+    /// <summary>Fails the migration's write.</summary>
+    private sealed class FailingPersistence(WorkItemPersistence inner) : ForwardingWorkItemPersistence(inner)
+    {
+        public override Task<bool> CorrectPayloadFieldAsync(
+            Guid workItemId,
+            string fieldName,
+            BsonValue expectedValue,
+            BsonValue newValue,
+            WorkItemAuditEntry auditEntry,
+            CancellationToken cancellationToken = default
+        ) => throw new InvalidOperationException("a message that could quote a document");
     }
 
     /// <summary>Makes the same correction just before the migration's write, as another instance would.</summary>
