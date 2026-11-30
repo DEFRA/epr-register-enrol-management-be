@@ -40,7 +40,11 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
 
     // ------------------------------- helpers -------------------------------
 
-    private async Task<WorkItem> SeedAsync(string accreditationId, string typeId = ReAccreditationType.Id)
+    private async Task<WorkItem> SeedAsync(
+        string accreditationId,
+        string typeId = ReAccreditationType.Id,
+        string? applicationReference = null
+    )
     {
         var item = new WorkItem
         {
@@ -55,7 +59,8 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
             {
                 ["organisationName"] = "Clearfield Envirotech Ltd",
                 ["operatorOrgNumber"] = "500324",
-                ["applicationReference"] = "AP27EA5003243RBPL",
+                // Uniquely indexed, so each seeded item needs its own.
+                ["applicationReference"] = applicationReference ?? $"AP-{typeId}-{accreditationId}",
                 ["accreditationId"] = accreditationId,
             }
         );
@@ -152,7 +157,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     [InlineData(Ticket, OldNumber, "A27ER5003240164", "NewNumber")]
     [InlineData(Ticket, OldNumber, OldNumber, "both")]
     [InlineData(Ticket, OldNumber, "A26ER5003240164PL", "different years")]
-    [InlineData(Ticket, OldNumber, "A27ER5003240164GL", "different materials")]
+    [InlineData(Ticket, OldNumber, "A27ER5003240164GR", "different materials")]
     public async Task Settings_that_cannot_be_used_log_an_error_and_do_nothing(
         string? ticket,
         string? oldNumber,
@@ -205,7 +210,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     [Fact]
     public async Task Dry_run_logs_the_change_with_the_organisation_and_writes_nothing()
     {
-        var item = await SeedAsync(OldNumber);
+        var item = await SeedAsync(OldNumber, applicationReference: "AP27EA5003243RBPL");
 
         var outcome = await RunAsync(BuildSut(mode: "DryRun", confirmedBy: null));
 
