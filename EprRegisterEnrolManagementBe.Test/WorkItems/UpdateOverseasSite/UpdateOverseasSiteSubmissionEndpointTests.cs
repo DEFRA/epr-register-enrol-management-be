@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
+using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
@@ -107,7 +108,12 @@ public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
             [AddOverseasSiteSubmissions.TypeId, UpdateOverseasSiteType.Id, UpdateOverseasSiteType.Id],
             stored.Select(w => w.TypeId)
         );
-        Assert.Equal(["v2", "v1", "v1"], stored.Select(w => w.TemplateVersion));
+        // Each item snapshots its own type's current template.
+        IWorkItemType add = new AddOverseasSiteType();
+        IWorkItemType update = new UpdateOverseasSiteType();
+        string addVersion = add.TemplateVersion;
+        string updateVersion = update.TemplateVersion;
+        Assert.Equal([addVersion, updateVersion, updateVersion], stored.Select(w => w.TemplateVersion));
         Assert.All(stored, w => Assert.Equal("submitted", w.StateId));
         Assert.All(stored, w => Assert.Equal("SUB-2026-0001", w.Payload["submissionReference"].AsString));
         Assert.All(stored, w => Assert.Equal(3, w.Payload["submissionSize"].AsInt32));
