@@ -6,24 +6,22 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using MongoDB.Bson;
+using Outcome = EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReAccreditationAccreditationNumberCorrectionMigration.Outcome;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.ReAccreditation;
 
 /// <summary>
-/// RA-691: the accreditation number correction, run against real (ephemeral)
-/// Mongo through the real <see cref="WorkItemPersistence"/> so the atomic
-/// filtered update and "nothing else changed" are proved on the wire.
+/// RA-785: the config-driven accreditation number correction, run against real
+/// (ephemeral) Mongo through the real <see cref="WorkItemPersistence"/> so the
+/// atomic filtered update and "nothing else changed" are proved on the wire.
 /// </summary>
 public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests : IAsyncDisposable
 {
-    private const string InfinityIncorrect = "A27ER5005270322PL";
-    private const string InfinityCorrected = "A27ER5005270246PL";
-    private const string PlasgranIncorrect = "A27ER5001050321PL";
-    private const string PlasgranCorrected = "A27ER5001050197PL";
-    private const string KronospanIncorrect = "A27WR5001080075WO";
-    private const string KronospanCorrected = "A27WR5001080008WO";
+    private const string OldNumber = "A27ER5003240079PL";
+    private const string NewNumber = "A27ER5003240164PL";
+    private const string Ticket = "RA-785";
 
-    private static readonly DateTimeOffset s_now = new(2026, 10, 26, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset s_now = new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero);
 
     private readonly string _databaseName;
     private readonly TestMongoDbClientFactory _clientFactory;
@@ -32,7 +30,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
 
     public ReAccreditationAccreditationNumberCorrectionMigrationTests(MongoIntegrationFixture fixture)
     {
-        _databaseName = MongoIntegrationFixture.NewDatabaseName("ra691");
+        _databaseName = MongoIntegrationFixture.NewDatabaseName("ra785");
         _clientFactory = new TestMongoDbClientFactory(fixture.ConnectionString, _databaseName);
         _persistence = new WorkItemPersistence(_clientFactory, NullLoggerFactory.Instance);
     }
@@ -42,11 +40,11 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
 
     // ------------------------------- helpers -------------------------------
 
-    private async Task<WorkItem> SeedAsync(string accreditationId, string organisationName = "Org")
+    private async Task<WorkItem> SeedAsync(string accreditationId, string typeId = ReAccreditationType.Id)
     {
         var item = new WorkItem
         {
-            TypeId = ReAccreditationType.Id,
+            TypeId = typeId,
             StateId = ReAccreditationType.ApprovedStateId,
             SubmittedAt = s_now.UtcDateTime.AddDays(-60),
             LastModifiedAt = s_now.UtcDateTime.AddDays(-10),
@@ -55,7 +53,9 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         item.ReplacePayload(
             new BsonDocument
             {
-                ["organisationName"] = organisationName,
+                ["organisationName"] = "Clearfield Envirotech Ltd",
+                ["operatorOrgNumber"] = "500324",
+                ["applicationReference"] = "AP27EA5003243RBPL",
                 ["accreditationId"] = accreditationId,
             }
         );
@@ -72,32 +72,23 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         return item;
     }
 
-    private async Task<(WorkItem Infinity, WorkItem Plasgran, WorkItem Kronospan)> SeedAllIncorrectAsync() =>
-        (
-            await SeedAsync(InfinityIncorrect, "Infinity Plastic Solutions Ltd"),
-            await SeedAsync(PlasgranIncorrect, "PLASGRAN LIMITED"),
-            await SeedAsync(KronospanIncorrect, "Kronospan Limited")
-        );
-
     private ReAccreditationAccreditationNumberCorrectionMigration BuildSut(
-        bool enabled = true,
-        string? confirmedBy = "a.checker",
-        bool apply = true
+        string? mode = "Apply",
+        string? ticket = Ticket,
+        string? oldNumber = OldNumber,
+        string? newNumber = NewNumber,
+        string? confirmedBy = "a.checker"
     )
     {
+        const string s = ReAccreditationAccreditationNumberCorrectionMigration.SectionName;
         var settings = new Dictionary<string, string?>
         {
-            [ReAccreditationAccreditationNumberCorrectionMigration.SpotCheckConfirmedByConfigKey] = confirmedBy,
+            [$"{s}:Mode"] = mode,
+            [$"{s}:Ticket"] = ticket,
+            [$"{s}:OldNumber"] = oldNumber,
+            [$"{s}:NewNumber"] = newNumber,
+            [$"{s}:SpotCheckConfirmedBy"] = confirmedBy,
         };
-        if (enabled)
-        {
-            settings[ReAccreditationAccreditationNumberCorrectionMigration.EnabledConfigKey] = "true";
-        }
-        if (apply)
-        {
-            settings[ReAccreditationAccreditationNumberCorrectionMigration.ApplyConfigKey] = "true";
-        }
-
         return new(
             new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
             _logger,
@@ -105,8 +96,10 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         );
     }
 
-    private Task RunAsync(ReAccreditationAccreditationNumberCorrectionMigration sut) =>
-        sut.ApplyAsync(_persistence, TestContext.Current.CancellationToken);
+    private Task<Outcome> RunAsync(
+        ReAccreditationAccreditationNumberCorrectionMigration sut,
+        IWorkItemPersistence? persistence = null
+    ) => sut.RunAsync(persistence ?? _persistence, TestContext.Current.CancellationToken);
 
     private async Task<WorkItem> ReloadAsync(WorkItem item) =>
         (await _persistence.GetByIdAsync(item.Id, TestContext.Current.CancellationToken))!;
@@ -119,17 +112,76 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
 
     // ------------------------------- gates -------------------------------
 
-    [Fact]
-    public async Task Disabled_by_default_writes_nothing()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Off")]
+    [InlineData("off")]
+    public async Task Off_or_unset_does_nothing_and_logs_nothing(string? mode)
     {
-        var (infinity, plasgran, kronospan) = await SeedAllIncorrectAsync();
+        var item = await SeedAsync(OldNumber);
 
-        await RunAsync(BuildSut(enabled: false));
+        var outcome = await RunAsync(BuildSut(mode: mode));
 
-        await AssertUntouchedAsync(infinity);
-        await AssertUntouchedAsync(plasgran);
-        await AssertUntouchedAsync(kronospan);
+        Assert.Equal(Outcome.Disabled, outcome);
+        await AssertUntouchedAsync(item);
         Assert.Empty(_logger.Records);
+    }
+
+    [Theory]
+    [InlineData("Yes")]
+    [InlineData("true")]
+    [InlineData("3")]
+    public async Task An_unknown_mode_logs_an_error_and_does_nothing(string mode)
+    {
+        var item = await SeedAsync(OldNumber);
+
+        var outcome = await RunAsync(BuildSut(mode: mode));
+
+        Assert.Equal(Outcome.Invalid, outcome);
+        await AssertUntouchedAsync(item);
+        Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
+    }
+
+    [Theory]
+    [InlineData(null, OldNumber, NewNumber, "Ticket")]
+    [InlineData("785", OldNumber, NewNumber, "Ticket")]
+    [InlineData("RA-785 fix", OldNumber, NewNumber, "Ticket")]
+    [InlineData(Ticket, null, NewNumber, "OldNumber")]
+    [InlineData(Ticket, "R26ER5003240079PL", NewNumber, "OldNumber")]
+    [InlineData(Ticket, OldNumber, "A27ER5003240164", "NewNumber")]
+    [InlineData(Ticket, OldNumber, OldNumber, "both")]
+    [InlineData(Ticket, OldNumber, "A26ER5003240164PL", "different years")]
+    [InlineData(Ticket, OldNumber, "A27ER5003240164GL", "different materials")]
+    public async Task Settings_that_cannot_be_used_log_an_error_and_do_nothing(
+        string? ticket,
+        string? oldNumber,
+        string? newNumber,
+        string expected
+    )
+    {
+        var item = await SeedAsync(OldNumber);
+
+        var outcome = await RunAsync(BuildSut(ticket: ticket, oldNumber: oldNumber, newNumber: newNumber));
+
+        Assert.Equal(Outcome.Invalid, outcome);
+        await AssertUntouchedAsync(item);
+        var error = Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
+        Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_different_organisation_or_sequence_is_allowed()
+    {
+        // A renewal keeps last year's org and sequence, which can differ from
+        // the registration's, so only the year and material are compared.
+        Assert.Null(
+            ReAccreditationAccreditationNumberCorrectionMigration.Validate(
+                Ticket,
+                "A27WR5003020027PL",
+                "A27WR5005320025PL"
+            )
+        );
     }
 
     [Theory]
@@ -137,269 +189,197 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     [InlineData("  ")]
     public async Task Apply_without_a_spot_check_logs_an_error_and_runs_as_a_dry_run(string? confirmedBy)
     {
-        var (infinity, plasgran, kronospan) = await SeedAllIncorrectAsync();
+        var item = await SeedAsync(OldNumber);
 
-        await RunAsync(BuildSut(confirmedBy: confirmedBy));
+        var outcome = await RunAsync(BuildSut(confirmedBy: confirmedBy));
 
-        await AssertUntouchedAsync(infinity);
-        await AssertUntouchedAsync(plasgran);
-        await AssertUntouchedAsync(kronospan);
+        Assert.Equal(Outcome.DryRun, outcome);
+        await AssertUntouchedAsync(item);
         var error = Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
-        Assert.Contains(
-            ReAccreditationAccreditationNumberCorrectionMigration.SpotCheckConfirmedByConfigKey,
-            error.Message
-        );
-        Assert.Equal(
-            3,
-            _logger.Records.Count(r => r.Message.Contains("DRY RUN would correct", StringComparison.Ordinal))
-        );
+        Assert.Contains("SpotCheckConfirmedBy", error.Message, StringComparison.Ordinal);
+        Assert.Contains(_logger.Records, r => r.Message.Contains("DRY RUN would correct", StringComparison.Ordinal));
     }
 
+    // ------------------------------- dry run -------------------------------
+
     [Fact]
-    public async Task Dry_run_does_not_need_a_spot_check()
+    public async Task Dry_run_logs_the_change_with_the_organisation_and_writes_nothing()
     {
-        var (infinity, plasgran, kronospan) = await SeedAllIncorrectAsync();
+        var item = await SeedAsync(OldNumber);
 
-        await RunAsync(BuildSut(confirmedBy: null, apply: false));
+        var outcome = await RunAsync(BuildSut(mode: "DryRun", confirmedBy: null));
 
-        await AssertUntouchedAsync(infinity);
-        await AssertUntouchedAsync(plasgran);
-        await AssertUntouchedAsync(kronospan);
-        Assert.DoesNotContain(_logger.Records, r => r.Level == LogLevel.Error);
-        Assert.Equal(
-            3,
-            _logger.Records.Count(r => r.Message.Contains("DRY RUN would correct", StringComparison.Ordinal))
+        Assert.Equal(Outcome.DryRun, outcome);
+        await AssertUntouchedAsync(item);
+        Assert.DoesNotContain(_logger.Records, r => r.Level >= LogLevel.Warning);
+        var line = Assert.Single(
+            _logger.Records,
+            r => r.Message.Contains("DRY RUN would correct", StringComparison.Ordinal)
         );
-    }
-
-    // AC1
-    [Fact]
-    public async Task Dry_run_logs_exactly_the_three_changes_and_writes_nothing()
-    {
-        var (infinity, plasgran, kronospan) = await SeedAllIncorrectAsync();
-
-        await RunAsync(BuildSut(apply: false));
-
-        await AssertUntouchedAsync(infinity);
-        await AssertUntouchedAsync(plasgran);
-        await AssertUntouchedAsync(kronospan);
-        var wouldCorrect = _logger
-            .Records.Where(r => r.Message.Contains("DRY RUN would correct", StringComparison.Ordinal))
-            .Select(r => r.Message)
-            .ToList();
-        Assert.Equal(3, wouldCorrect.Count);
-        Assert.Contains(
-            wouldCorrect,
-            m => m.EndsWith(
-                $"Infinity Plastic Solutions Ltd (500527) work item {infinity.Id}: {InfinityIncorrect} → {InfinityCorrected}",
-                StringComparison.Ordinal
-            )
-        );
-        Assert.Contains(
-            wouldCorrect,
-            m => m.EndsWith(
-                $"PLASGRAN LIMITED (500105) work item {plasgran.Id}: {PlasgranIncorrect} → {PlasgranCorrected}",
-                StringComparison.Ordinal
-            )
-        );
-        Assert.Contains(
-            wouldCorrect,
-            m => m.EndsWith(
-                $"Kronospan Limited (500108) work item {kronospan.Id}: {KronospanIncorrect} → {KronospanCorrected}",
-                StringComparison.Ordinal
-            )
-        );
+        Assert.Contains(item.Id.ToString(), line.Message, StringComparison.Ordinal);
+        Assert.Contains("org 500324 Clearfield Envirotech Ltd", line.Message, StringComparison.Ordinal);
+        Assert.Contains("AP27EA5003243RBPL", line.Message, StringComparison.Ordinal);
+        Assert.Contains($"{OldNumber} -> {NewNumber}", line.Message, StringComparison.Ordinal);
+        Assert.Contains(Ticket, line.Message, StringComparison.Ordinal);
     }
 
     // ------------------------------- apply -------------------------------
 
-    // AC2 + AC3
     [Fact]
-    public async Task Apply_corrects_all_three_numbers_and_appends_one_audit_entry_each_without_a_state_change()
+    public async Task Apply_corrects_the_number_with_one_audit_entry_giving_the_ticket_as_the_reason()
     {
-        var (infinity, plasgran, kronospan) = await SeedAllIncorrectAsync();
+        var item = await SeedAsync(OldNumber);
+        var bystander = await SeedAsync("A27ER5002930112PL");
 
-        await RunAsync(BuildSut());
+        var outcome = await RunAsync(BuildSut());
 
-        foreach (var (seeded, from, to) in new[]
-        {
-            (infinity, InfinityIncorrect, InfinityCorrected),
-            (plasgran, PlasgranIncorrect, PlasgranCorrected),
-            (kronospan, KronospanIncorrect, KronospanCorrected),
-        })
-        {
-            var reloaded = await ReloadAsync(seeded);
-            Assert.Equal(to, reloaded.Payload["accreditationId"].AsString);
-            Assert.Equal(ReAccreditationType.ApprovedStateId, reloaded.StateId);
-            Assert.Equal(seeded.LastModifiedAt, reloaded.LastModifiedAt);
-            Assert.Equal(seeded.Version + 1, reloaded.Version);
-
-            // The earlier entry is history and keeps the old number.
-            Assert.Equal(from, reloaded.AuditLog[0].Details["accreditationId"]);
-
-            var entry = Assert.Single(reloaded.AuditLog, e => e.Action == "accreditation-number-corrected");
-            Assert.Equal("Accreditation number corrected", entry.ActionDisplayName);
-            Assert.Equal(
-                new Dictionary<string, string?> { ["from"] = from, ["to"] = to, ["reason"] = "RA-691" },
-                entry.Details
-            );
-            Assert.Equal("migration", entry.CreatedBy);
-            Assert.Equal("Migration: RA-691 accreditation number correction", entry.CreatedByName);
-            Assert.Null(entry.StateId);
-            Assert.Equal(s_now.UtcDateTime, entry.CreatedAt);
-        }
-    }
-
-    // AC4
-    [Fact]
-    public async Task Apply_changes_no_other_work_item()
-    {
-        await SeedAllIncorrectAsync();
-        var bystanders = new[]
-        {
-            // The 2026 numbers the corrections restore the sequence from.
-            await SeedAsync("A26ER5005270246PL"),
-            await SeedAsync("A26ER5001050197PL"),
-            await SeedAsync("A26WR5001080008WO"),
-            // Same organisation, different material: a different identity.
-            await SeedAsync("A27ER5005270322GL"),
-            await SeedAsync("A27WR5001080075PL"),
-            // Same organisation as an exporter: a different identity.
-            await SeedAsync("A27EX5005270322PL"),
-            await SeedAsync("A27WX5001080075WO"),
-            // Same organisation and material, different nation: a different identity.
-            await SeedAsync("A27ER5001080075WO"),
-            // Unrelated organisation.
-            await SeedAsync("A27ER5009990322PL"),
-        };
-
-        await RunAsync(BuildSut());
-
-        foreach (var bystander in bystanders)
-        {
-            await AssertUntouchedAsync(bystander);
-        }
-    }
-
-    // AC5
-    [Fact]
-    public async Task A_second_run_changes_nothing_and_adds_no_second_entry()
-    {
-        var (infinity, plasgran, kronospan) = await SeedAllIncorrectAsync();
-        await RunAsync(BuildSut());
-        var afterFirst = new[]
-        {
-            await ReloadAsync(infinity),
-            await ReloadAsync(plasgran),
-            await ReloadAsync(kronospan),
-        };
-
-        await RunAsync(BuildSut());
-
-        foreach (var first in afterFirst)
-        {
-            await AssertUntouchedAsync(first);
-        }
+        Assert.Equal(Outcome.Corrected, outcome);
+        var reloaded = await ReloadAsync(item);
+        Assert.Equal(NewNumber, reloaded.Payload["accreditationId"].AsString);
+        Assert.Equal(item.Version + 1, reloaded.Version);
+        Assert.Equal(item.StateId, reloaded.StateId);
+        Assert.Equal(item.LastModifiedAt, reloaded.LastModifiedAt);
+        Assert.Equal(2, reloaded.AuditLog.Count);
+        var entry = reloaded.AuditLog[^1];
+        Assert.Equal("accreditation-number-corrected", entry.Action);
+        Assert.Equal("Accreditation number corrected", entry.ActionDisplayName);
+        Assert.Equal("migration", entry.CreatedBy);
+        Assert.Equal("Migration: accreditation number correction", entry.CreatedByName);
+        Assert.Equal(s_now.UtcDateTime, entry.CreatedAt);
         Assert.Equal(
-            3,
-            _logger.Records.Count(r => r.Message.Contains("already carries", StringComparison.Ordinal))
+            new Dictionary<string, string?>
+            {
+                ["from"] = OldNumber,
+                ["to"] = NewNumber,
+                ["reason"] = Ticket,
+            },
+            entry.Details
         );
+        await AssertUntouchedAsync(bystander);
+        var applied = Assert.Single(_logger.Records, r => r.Message.Contains("APPLIED", StringComparison.Ordinal));
+        Assert.Contains("a.checker", applied.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task An_already_corrected_target_is_skipped_while_the_others_are_corrected()
+    public async Task A_second_run_with_the_same_settings_changes_nothing()
     {
-        var infinity = await SeedAsync(InfinityCorrected);
-        var plasgran = await SeedAsync(PlasgranIncorrect);
-        var kronospan = await SeedAsync(KronospanIncorrect);
-
+        var item = await SeedAsync(OldNumber);
         await RunAsync(BuildSut());
+        var afterFirst = await ReloadAsync(item);
 
-        await AssertUntouchedAsync(infinity);
-        Assert.Equal(PlasgranCorrected, (await ReloadAsync(plasgran)).Payload["accreditationId"].AsString);
-        Assert.Equal(KronospanCorrected, (await ReloadAsync(kronospan)).Payload["accreditationId"].AsString);
+        var outcome = await RunAsync(BuildSut());
+
+        Assert.Equal(Outcome.AlreadyDone, outcome);
+        await AssertUntouchedAsync(afterFirst);
     }
 
-    // ------------------------------- abort -------------------------------
+    [Fact]
+    public async Task Only_re_accreditation_work_items_are_considered()
+    {
+        var other = await SeedAsync(OldNumber, typeId: "other-type");
+
+        var outcome = await RunAsync(BuildSut());
+
+        Assert.Equal(Outcome.Aborted, outcome);
+        await AssertUntouchedAsync(other);
+    }
+
+    // ------------------------------- aborts -------------------------------
 
     [Fact]
-    public async Task A_target_matching_neither_value_aborts_the_whole_run_before_any_write()
+    public async Task Neither_number_held_aborts()
     {
-        // Infinity and PLASGRAN (planned first) are correctable; Kronospan
-        // (planned last) carries an unexpected sequence. Nothing may be
-        // written, including the two earlier corrections.
-        var infinity = await SeedAsync(InfinityIncorrect);
-        var plasgran = await SeedAsync(PlasgranIncorrect);
-        var kronospan = await SeedAsync("A27WR5001080999WO");
+        var bystander = await SeedAsync("A27ER5002930112PL");
 
-        await RunAsync(BuildSut());
+        var outcome = await RunAsync(BuildSut());
 
-        await AssertUntouchedAsync(infinity);
-        await AssertUntouchedAsync(plasgran);
-        await AssertUntouchedAsync(kronospan);
+        Assert.Equal(Outcome.Aborted, outcome);
+        await AssertUntouchedAsync(bystander);
         var error = Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
-        Assert.Contains("ABORTED", error.Message);
-        Assert.Contains("Kronospan Limited (500108)", error.Message);
-        Assert.Contains("A27WR5001080999WO", error.Message);
+        Assert.Contains("ABORTED, nothing written", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task A_missing_target_aborts_the_whole_run_before_any_write()
+    public async Task Both_numbers_held_aborts_and_writes_nothing()
     {
-        // Kronospan (planned last) is missing; the two earlier, correctable
-        // targets must not be written.
-        var infinity = await SeedAsync(InfinityIncorrect);
-        var plasgran = await SeedAsync(PlasgranIncorrect);
+        var holdingOld = await SeedAsync(OldNumber);
+        var holdingNew = await SeedAsync(NewNumber);
 
-        await RunAsync(BuildSut());
+        var outcome = await RunAsync(BuildSut());
 
-        await AssertUntouchedAsync(infinity);
-        await AssertUntouchedAsync(plasgran);
+        Assert.Equal(Outcome.Aborted, outcome);
+        await AssertUntouchedAsync(holdingOld);
+        await AssertUntouchedAsync(holdingNew);
         var error = Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
-        Assert.Contains("Kronospan Limited (500108)", error.Message);
-        Assert.Contains("found 0", error.Message);
+        Assert.Contains(holdingOld.Id.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Contains(holdingNew.Id.ToString(), error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task More_than_one_candidate_aborts_rather_than_guessing()
+    public async Task More_than_one_work_item_holding_the_old_number_aborts()
     {
-        // E.g. a second plastic site for the same organisation.
-        var (infinity, plasgran, kronospan) = await SeedAllIncorrectAsync();
-        var secondSite = await SeedAsync("A27ER5005270500PL");
+        // payload.accreditationId is uniquely indexed, so this can't be seeded;
+        // the persistence reports the same item twice instead.
+        var item = await SeedAsync(OldNumber);
+        var duplicating = new DuplicatingPersistence(_persistence, OldNumber);
 
-        await RunAsync(BuildSut());
+        var outcome = await RunAsync(BuildSut(), duplicating);
 
-        await AssertUntouchedAsync(infinity);
-        await AssertUntouchedAsync(plasgran);
-        await AssertUntouchedAsync(kronospan);
-        await AssertUntouchedAsync(secondSite);
-        var error = Assert.Single(_logger.Records, r => r.Level == LogLevel.Error);
-        Assert.Contains("found 2", error.Message);
+        Assert.Equal(Outcome.Aborted, outcome);
+        await AssertUntouchedAsync(item);
     }
 
     [Fact]
     public async Task A_number_changed_after_planning_is_not_overwritten()
     {
-        // The atomic update is filtered on the incorrect value, so a number
-        // that changed between planning and writing is left as it is and gets
-        // no audit entry.
-        var (infinity, _, _) = await SeedAllIncorrectAsync();
-        var racing = new RacingPersistence(_persistence, infinity.Id, "A27ER5005270777PL");
+        // The atomic update is filtered on the old number, so a number that
+        // changed between planning and writing is left as it is and gets no
+        // audit entry.
+        var item = await SeedAsync(OldNumber);
+        var racing = new RacingPersistence(_persistence, item.Id, "A27ER5003240777PL");
 
-        await BuildSut().ApplyAsync(racing, TestContext.Current.CancellationToken);
+        var outcome = await RunAsync(BuildSut(), racing);
 
-        var reloaded = await ReloadAsync(infinity);
-        Assert.Equal("A27ER5005270777PL", reloaded.Payload["accreditationId"].AsString);
+        Assert.Equal(Outcome.LostTheRace, outcome);
+        var reloaded = await ReloadAsync(item);
+        Assert.Equal("A27ER5003240777PL", reloaded.Payload["accreditationId"].AsString);
         Assert.DoesNotContain(reloaded.AuditLog, e => e.Action == "accreditation-number-corrected");
-        Assert.Contains(_logger.Records, r => r.Level == LogLevel.Warning && r.Message.Contains(infinity.Id.ToString(), StringComparison.Ordinal));
+        Assert.Contains(
+            _logger.Records,
+            r => r.Level == LogLevel.Warning && r.Message.Contains(item.Id.ToString(), StringComparison.Ordinal)
+        );
     }
 
-    /// <summary>Changes one item's number just before the migration's first write.</summary>
+    [Fact]
+    public async Task ApplyAsync_runs_the_migration()
+    {
+        var item = await SeedAsync(OldNumber);
+
+        await BuildSut().ApplyAsync(_persistence, TestContext.Current.CancellationToken);
+
+        Assert.Equal(NewNumber, (await ReloadAsync(item)).Payload["accreditationId"].AsString);
+    }
+
+    /// <summary>Reports every item holding <paramref name="number"/> twice.</summary>
+    private sealed class DuplicatingPersistence(WorkItemPersistence inner, string number)
+        : ForwardingWorkItemPersistence(inner)
+    {
+        public override async Task<IReadOnlyList<WorkItem>> FindByPayloadFieldAsync(
+            string typeId,
+            string fieldName,
+            BsonValue value,
+            CancellationToken cancellationToken = default
+        )
+        {
+            var found = await Inner.FindByPayloadFieldAsync(typeId, fieldName, value, cancellationToken);
+            return value == number ? [.. found, .. found] : found;
+        }
+    }
+
+    /// <summary>Changes one item's number just before the migration's write.</summary>
     private sealed class RacingPersistence(WorkItemPersistence inner, Guid raceId, string raceValue)
         : ForwardingWorkItemPersistence(inner)
     {
-        private bool _raced;
-
         public override async Task<bool> CorrectPayloadFieldAsync(
             Guid workItemId,
             string fieldName,
@@ -409,11 +389,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
             CancellationToken cancellationToken = default
         )
         {
-            if (!_raced)
-            {
-                _raced = true;
-                await Inner.SetPayloadFieldAsync(raceId, fieldName, raceValue, cancellationToken);
-            }
+            await Inner.SetPayloadFieldAsync(raceId, fieldName, raceValue, cancellationToken);
             return await Inner.CorrectPayloadFieldAsync(
                 workItemId,
                 fieldName,
@@ -423,66 +399,5 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
                 cancellationToken
             );
         }
-
-        // The migration only lists by prefix and corrects; anything else it
-        // calls is a test failure.
-        public override Task<IReadOnlyList<WorkItem>> FindByPayloadFieldAsync(
-            string typeId,
-            string fieldName,
-            BsonValue value,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
-
-        public override Task<bool> CompareAndSetPayloadFieldAsync(
-            Guid workItemId,
-            string fieldName,
-            BsonValue expectedValue,
-            BsonValue newValue,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
-
-        public override Task CreateAsync(WorkItem workItem, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public override Task CreateAsync(
-            MongoDB.Driver.IClientSessionHandle session,
-            WorkItem workItem,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
-
-        public override Task<bool> CreateIfAbsentAsync(
-            WorkItem workItem,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
-
-        public override Task<WorkItem?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public override Task<WorkItemPage> QueryAsync(
-            WorkItemQuery query,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
-
-        public override Task ReplaceAsync(WorkItem workItem, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public override Task<bool> SetPayloadFieldAsync(
-            Guid workItemId,
-            string fieldName,
-            BsonValue value,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
-
-        public override Task<WorkItem?> FindBySubmissionKeyAsync(
-            string typeId,
-            string payloadField,
-            string value,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
-
-        public override Task<IReadOnlyList<WorkItem>> FindBySubmissionReferenceAsync(
-            string submissionReference,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
     }
 }

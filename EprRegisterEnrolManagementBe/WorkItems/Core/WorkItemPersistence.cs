@@ -106,24 +106,6 @@ public interface IWorkItemPersistence
         CancellationToken cancellationToken = default
     );
 
-    /// <summary>
-    /// Every work item of <paramref name="typeId"/> (archived included) whose
-    /// string <c>payload.{fieldName}</c> starts with <paramref name="prefix"/>,
-    /// returned in full (notes and audit log included). The prefix is matched
-    /// literally (regex-escaped and anchored), so an indexed payload field is
-    /// searched by index range rather than by collection scan.
-    ///
-    /// <para>
-    /// RA-691: lets a one-off correction locate its targets by a stable
-    /// identity instead of scanning the collection.
-    /// </para>
-    /// </summary>
-    Task<IReadOnlyList<WorkItem>> FindByPayloadFieldPrefixAsync(
-        string typeId,
-        string fieldName,
-        string prefix,
-        CancellationToken cancellationToken = default
-    );
 
     /// <summary>
     /// Atomically replace <c>payload.{fieldName}</c> with
@@ -162,12 +144,10 @@ public interface IWorkItemPersistence
     ///
     /// <para>
     /// RA-764: lets a one-off correction locate its targets by an exact
-    /// identity (the registration number) rather than by the value it is about
-    /// to change. RA-784 uses it to find the 2027 cases by accreditation year.
-    /// Temporary: it exists only for
-    /// <c>ReAccreditationOrganisationNameCorrectionMigration</c> and
-    /// <c>ReAccreditationLastYearsAccreditationBackfillMigration</c>, and is
-    /// removed with them. Do not use it elsewhere.
+    /// identity (the registration number). RA-785's config-driven
+    /// <c>ReAccreditationAccreditationNumberCorrectionMigration</c> finds the
+    /// work item holding an accreditation number with it. For data corrections
+    /// only; do not use it elsewhere.
     /// </para>
     /// </summary>
     Task<IReadOnlyList<WorkItem>> FindByPayloadFieldAsync(
@@ -864,30 +844,6 @@ public sealed class WorkItemPersistence
         );
 
         return result.MatchedCount > 0;
-    }
-
-    public async Task<IReadOnlyList<WorkItem>> FindByPayloadFieldPrefixAsync(
-        string typeId,
-        string fieldName,
-        string prefix,
-        CancellationToken cancellationToken = default
-    )
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(typeId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
-        EnsureTopLevelPayloadField(fieldName);
-
-        // Anchored + escaped: a literal prefix, never a caller-supplied
-        // pattern, and an index-range scan on an indexed field.
-        var pattern = new BsonRegularExpression(
-            "^" + System.Text.RegularExpressions.Regex.Escape(prefix)
-        );
-        var filter = Builders<WorkItem>.Filter.And(
-            Builders<WorkItem>.Filter.Eq(w => w.TypeId, typeId),
-            Builders<WorkItem>.Filter.Regex($"payload.{fieldName}", pattern)
-        );
-
-        return await Collection.Find(filter).ToListAsync(cancellationToken);
     }
 
     public async Task<bool> CorrectPayloadFieldAsync(
