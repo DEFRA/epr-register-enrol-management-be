@@ -406,7 +406,26 @@ accreditation number derived from each case's own registration
 cover one registration each. It goes when RA-764 has run (see
 `docs/diagnostics/ra764-organisation-name-correction.md`).
 
-**Migrations are temporary.** Once a migration has run in every environment,
+**Exception: the accreditation number correction (RA-785).**
+`ReAccreditationAccreditationNumberCorrectionMigration` is an `IWorkItemMigration`
+that stays: it corrects one wrongly issued accreditation number, given in
+config, so a correction needs no release. The operator backend has the same
+migration and settings and applies first.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Migrations__AccreditationNumberCorrection__Mode` | `Off` | `Off`, `DryRun` or `Apply`. Anything else logs an error and does nothing |
+| `Migrations__AccreditationNumberCorrection__Ticket` | _(blank)_ | A Jira key (`RA-785`) or an incident (`INC1234567`). The audit entry's reason; starts every log line |
+| `Migrations__AccreditationNumberCorrection__OldNumber` | _(blank)_ | The number the work item holds now |
+| `Migrations__AccreditationNumberCorrection__NewNumber` | _(blank)_ | The number it should hold: same year, agency, process and material |
+| `Migrations__AccreditationNumberCorrection__SpotCheckConfirmedBy` | _(blank)_ | Whoever reviewed the dry run. `Apply` without it runs as a dry run. Not logged |
+
+Per correction: `DryRun` and check the `DRY RUN would correct` line; then, once
+the backend has logged `APPLIED`, `Apply` here and check the `APPLIED` line and
+the Application history entry; then set `Mode=Off`. Every line starts with the
+ticket.
+
+**Migrations are temporary** (except the correction above). Once a migration has run in every environment,
 delete it (and its registration) but leave the harness in place for the next
 one. Confirm it ran from the `Running startup migration {Migration}` /
 `Startup migration {Migration} complete` log lines before removing it.

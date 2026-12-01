@@ -920,8 +920,8 @@ public sealed class WorkItemPersistence
     }
 
     // RA-764: the same dotted-path / operator guard as the other payload-field
-    // methods, kept separate on purpose: PR #236 removes the shared RA-691
-    // helper, and these methods must not depend on it.
+    // methods, kept as its own helper so RA-764's methods can be removed with
+    // it without touching the others.
     private static void ThrowIfNotSinglePayloadField(string fieldName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldName);

@@ -8,7 +8,11 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// RA-785: corrects one wrongly issued accreditation number on a
 /// re-accreditation work item, driven entirely by configuration, so a new
 /// correction is a config change and a redeploy rather than a code release.
-/// The operator backend has the same settings and is switched on with it.
+/// The operator backend has the same settings and applies first: it checks
+/// things this side can't (numbers its applications replaced, its domain
+/// model), so set Apply here only once the backend has logged its APPLIED
+/// line. Otherwise case management could show the new number while the
+/// operator service keeps the old one.
 ///
 /// <para><strong>Settings</strong>, under <see cref="SectionName"/>:</para>
 /// <list type="bullet">
@@ -32,7 +36,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// number and none holds the new one: correct it. None holds the old number and
 /// exactly one holds the new one, with an <c>accreditation-number-corrected</c>
 /// audit entry from the old number to the new one: already done, so nothing is
-/// written, and a restart with the settings left in place changes nothing.
+/// written. A restart with the settings left in place finds it done, until the
+/// data moves on, when it aborts at Error: set Mode to Off once confirmed.
 /// Anything else aborts and writes nothing: a human decides. That includes the
 /// new number held without that audit entry, so a mistyped old number can't
 /// read as "already done".</para>
@@ -44,7 +49,9 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// happen. No state change. Earlier audit entries that quote the old number are
 /// history and stay as they are. Every instance runs this at startup, so two
 /// can race: the loser's write misses, it reads the item again, and reports the
-/// correction as already done.</para>
+/// correction as already done. A failure anywhere in the run is logged here,
+/// with the ticket and the exception type only, rather than left to the
+/// migration runner.</para>
 /// </summary>
 internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
     IConfiguration configuration,
@@ -59,14 +66,21 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
     public const string AuditAction = "accreditation-number-corrected";
     public const string AuditActionDisplayName = "Accreditation number corrected";
     public const string AuditCreatedBy = "migration";
-    public const string AuditCreatedByName = "Migration: accreditation number correction";
+
+    /// <summary>
+    /// The audit entry's "by" name, with the ticket in it, so entries match the
+    /// RA-691 ones already in prod ("Migration: RA-691 accreditation number
+    /// correction").
+    /// </summary>
+    internal static string AuditCreatedByName(string ticket) =>
+        $"Migration: {ticket} accreditation number correction";
 
     private const string OperatorOrgNumberField = "operatorOrgNumber";
     private const string ApplicationReferenceField = "applicationReference";
 
     // A Jira key (RA-785) or a ServiceNow incident (INC1234567).
     private static readonly Regex s_ticket = new(
-        @"^([A-Z][A-Z0-9]+-\d+|INC\d+)$",
+        @"^([A-Z][A-Z0-9]+-[0-9]+|INC[0-9]+)$",
         RegexOptions.None,
         TimeSpan.FromMilliseconds(250)
     );
@@ -84,16 +98,17 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         Apply,
     }
 
+    // The same names as the operator backend's migration, so the two read the
+    // same in the logs and tests.
     internal enum Outcome
     {
-        Disabled,
+        Off,
         Invalid,
-        Aborted,
-        AlreadyDone,
         DryRun,
-        Corrected,
-        LostTheRace,
-        Failed,
+        Applied,
+        AlreadyDone,
+        Aborted,
+        NotWritten,
     }
 
     private sealed record Correction(string Ticket, string OldNumber, string NewNumber);
@@ -102,7 +117,11 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
 
     public string Name => "ReAccreditation: config-driven accreditation number correction";
 
-    /// <summary>The audit entry a correction appends.</summary>
+    /// <summary>
+    /// The audit entry a correction appends. Shared with the mgmt-tests
+    /// fixture (<see cref="ReAccreditationTestOrganisationFixtures"/>) so the
+    /// two cannot drift.
+    /// </summary>
     internal static WorkItemAuditEntry BuildAuditEntry(
         string from,
         string to,
@@ -115,7 +134,7 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
             ActionDisplayName = AuditActionDisplayName,
             CreatedAt = createdAt,
             CreatedBy = AuditCreatedBy,
-            CreatedByName = AuditCreatedByName,
+            CreatedByName = AuditCreatedByName(reason),
             Details = new Dictionary<string, string?>
             {
                 ["from"] = from,
@@ -138,7 +157,7 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         var mode = ParseMode(section["Mode"]);
         if (mode == RunMode.Off)
         {
-            return Outcome.Disabled;
+            return Outcome.Off;
         }
 
         var correction = TryReadCorrection(section, mode);
@@ -148,6 +167,31 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         }
 
         var apply = mode == RunMode.Apply && HasSpotCheck(section, correction);
+        try
+        {
+            return await CorrectAsync(persistence, correction, apply, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Planning writes nothing and the write is atomic, so nothing was
+            // written; the next start plans again. The type only: a driver
+            // message can quote a document.
+            logger.LogError(
+                "{Ticket} Accreditation number correction failed with {ExceptionType}; the number was not corrected.",
+                correction.Ticket,
+                ex.GetType().Name
+            );
+            return Outcome.NotWritten;
+        }
+    }
+
+    private async Task<Outcome> CorrectAsync(
+        IWorkItemPersistence persistence,
+        Correction correction,
+        bool apply,
+        CancellationToken cancellationToken
+    )
+    {
         logger.LogInformation(
             "{Ticket} Accreditation number correction starting. Mode={Mode}. {OldNumber} -> {NewNumber}",
             correction.Ticket,
@@ -189,44 +233,26 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
             return Outcome.DryRun;
         }
 
-        bool written;
-        try
-        {
-            written = await persistence.CorrectPayloadFieldAsync(
-                item.Id,
-                ReAccreditationAccreditationNumber.PayloadKey,
+        var written = await persistence.CorrectPayloadFieldAsync(
+            item.Id,
+            ReAccreditationAccreditationNumber.PayloadKey,
+            correction.OldNumber,
+            correction.NewNumber,
+            BuildAuditEntry(
                 correction.OldNumber,
                 correction.NewNumber,
-                BuildAuditEntry(
-                    correction.OldNumber,
-                    correction.NewNumber,
-                    correction.Ticket,
-                    _timeProvider.GetUtcNow().UtcDateTime
-                ),
-                cancellationToken
-            );
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            // The update is atomic, so nothing was written; the next start
-            // plans again. The type only: a driver message can quote a document.
-            logger.LogError(
-                "{Ticket} Accreditation number correction FAILED on work item {WorkItemId} with {ExceptionType}; "
-                    + "the number was not corrected.",
                 correction.Ticket,
-                item.Id,
-                ex.GetType().Name
-            );
-            return Outcome.Failed;
-        }
-
+                _timeProvider.GetUtcNow().UtcDateTime
+            ),
+            cancellationToken
+        );
         if (!written)
         {
             return await ReportLostRaceAsync(persistence, correction, item, cancellationToken);
         }
 
         LogItem("APPLIED, spot check confirmed", correction, item);
-        return Outcome.Corrected;
+        return Outcome.Applied;
     }
 
     // The write is filtered on the old number, so it only misses if something
@@ -247,14 +273,15 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
             return Outcome.AlreadyDone;
         }
 
-        logger.LogWarning(
-            "{Ticket} Accreditation number correction: work item {WorkItemId} no longer holds {OldNumber}; the number was not "
-                + "corrected. Re-run the dry run to see its current state.",
+        logger.LogError(
+            "{Ticket} Accreditation number correction: work item {WorkItemId} no longer holds {OldNumber}; it "
+                + "changed after planning, so the number was not corrected. Re-run the dry run to see its current "
+                + "state.",
             correction.Ticket,
             item.Id,
             correction.OldNumber
         );
-        return Outcome.LostTheRace;
+        return Outcome.NotWritten;
     }
 
     private static Task<IReadOnlyList<WorkItem>> FindHoldingAsync(
@@ -335,7 +362,7 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
             return $"OldNumber and NewNumber are both {oldNumber}";
         }
 
-        if (oldNumber![..YearAgencyAndProcessLength] != newNumber![..YearAgencyAndProcessLength])
+        if (oldNumber[..YearAgencyAndProcessLength] != newNumber[..YearAgencyAndProcessLength])
         {
             return $"OldNumber {oldNumber} and NewNumber {newNumber} differ in their year, agency or process";
         }

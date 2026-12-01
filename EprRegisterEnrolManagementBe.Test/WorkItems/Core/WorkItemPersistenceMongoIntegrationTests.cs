@@ -1280,7 +1280,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         await _persistence.CreateAsync(item, TestContext.Current.CancellationToken);
     }
 
-    // ----------------- RA-691 CorrectPayloadFieldAsync -----------------
+    // ----------------- CorrectPayloadFieldAsync (accreditation number correction) -----------------
 
     private async Task<WorkItem> CreateWithAccreditationIdAsync(
         string accreditationId,
@@ -1387,7 +1387,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         );
     }
 
-    // RA-764: own seeding helper on purpose; PR #236 removes RA-691's.
+    // RA-764: own seeding helper, so it can be removed with RA-764's tests.
     private async Task<WorkItem> CreateWithOrganisationAsync(
         string organisationName,
         string registrationNumber,

@@ -294,8 +294,8 @@ internal sealed class ReAccreditationTestOrganisationFixtures : ITestOrganisatio
     /// log holds the correction entry, built by the migration's own
     /// <see cref="ReAccreditationAccreditationNumberCorrectionMigration.BuildAuditEntry"/>
     /// so the Application history the e2e suite asserts is exactly what the
-    /// migration writes. The migration itself is off by default (RA-785 made it
-    /// config-driven), so it never produces this item on a test stack.
+    /// migration writes. The migration is off unless configured, so it never
+    /// produces this item on a test stack.
     /// </summary>
     private static BsonDocument BuildAccreditationNumberCorrected(IWorkItemType type, DateTime now)
     {
