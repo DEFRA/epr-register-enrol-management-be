@@ -93,10 +93,13 @@ projection between the two), so both case types can use the same site helpers:
   had none, otherwise the ORS's.
 - `chargePence`: this site's own charge (the per-site in-year ORS fee). The
   payload's shared `chargePence` stays the submission's total.
+- `selected` (RA-681): an ORS update's site carries its ORS's own flag (true is
+  approved, false registered), which management-fe labels the request from. An
+  add-ORS site is always sent as true. Items submitted before RA-681 have none.
 
-Re-accreditation's site adds `selected`, `isNewSite`,
-`registeredNowAccredited` and the `interimSite` mirror; add-ORS sites don't
-carry them. The service validates only `siteId`, `orsId` and `siteName` and
+Re-accreditation's site has `selected` too, and adds `isNewSite`,
+`registeredNowAccredited` and the `interimSite` mirror; in-year ORS sites
+don't carry those three. The service validates only `siteId`, `orsId` and `siteName` and
 stores the rest of the site as sent.
 
 - **Validation (400, nothing created).** `SubmissionPayload.Validate` requires
