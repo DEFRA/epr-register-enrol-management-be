@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
+using EprRegisterEnrolManagementBe.WorkItems.Core;
+using Microsoft.Extensions.DependencyInjection;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
@@ -85,5 +87,147 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         Assert.Equal("duly-made", item!.StateId);
         Assert.Equal("2026-11-30", item.Payload["paymentDate"].AsString);
         Assert.Equal(new DateTime(2026, 11, 30, 0, 0, 0, DateTimeKind.Utc), item.SlaClock!.StartedAt);
+    }
+
+    [Theory]
+    [InlineData(null, 65600, "2026-11-30T14:26:53Z", "govpay-1")]
+    [InlineData(32800, 0, "2026-11-30T14:26:53Z", "govpay-1")]
+    [InlineData(32800, 65600, null, "govpay-1")]
+    [InlineData(32800, 65600, "2026-11-30T14:26:53Z", " ")]
+    public async Task An_incomplete_card_payment_is_refused(
+        int? amountPence,
+        int? totalPaidPence,
+        string? paidAt,
+        string govUkPayPaymentId
+    )
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, $"card-pay-bad-{Guid.NewGuid()}", siteCount: 1, ct);
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/{ids[0]}/card-payment",
+            new { amountPence, totalPaidPence, paidAt, govUkPayPaymentId },
+            ct
+        );
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
+        Assert.False(item!.Payload.Contains("cardPayment"));
+    }
+
+    [Fact]
+    public async Task A_card_payment_for_an_unknown_work_item_is_404()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync($"/work-items/{Guid.NewGuid()}/card-payment", CardPayment(), ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_free_work_item_takes_no_card_payment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var submitted = await client.PostAsJsonAsync(
+            "/work-items",
+            UpdateOverseasSiteSubmissions.Body("card-pay-free", siteCount: 1),
+            ct
+        );
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var id = (await submitted.Content.ReadFromJsonAsync<JsonElement>(ct))
+            .GetProperty("workItems")[0]
+            .GetProperty("id")
+            .GetGuid();
+
+        var response = await client.PostAsJsonAsync($"/work-items/{id}/card-payment", CardPayment(), ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_conflicting_write_is_retried()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture)
+        {
+            ConfigureTestServices = services => ConflictingWrites.Install(services, always: false),
+        };
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, "card-pay-retry", siteCount: 1, ct);
+        ConflictingWrites.Arm(ids[0]);
+
+        var response = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, ConflictingWrites.Thrown);
+        var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
+        Assert.Single(item!.AuditLog, a => a.Action == "card-payment-recorded");
+    }
+
+    [Fact]
+    public async Task Repeated_conflicts_give_up_with_409()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture)
+        {
+            ConfigureTestServices = services => ConflictingWrites.Install(services, always: true),
+        };
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, "card-pay-conflict", siteCount: 1, ct);
+        ConflictingWrites.Arm(ids[0]);
+
+        var response = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(3, ConflictingWrites.Thrown);
+    }
+
+    /// <summary>
+    /// The first (or every) write to the armed work item throws the optimistic-concurrency exception a competing
+    /// writer would cause. Static because the factory builds the decorator itself.
+    /// </summary>
+    private sealed class ConflictingWrites(IWorkItemPersistence inner, bool always) : ForwardingWorkItemPersistence(inner)
+    {
+        private static Guid s_armed;
+        private static int s_thrown;
+
+        public static int Thrown => s_thrown;
+
+        public static void Arm(Guid id)
+        {
+            s_armed = id;
+            s_thrown = 0;
+        }
+
+        public static void Install(IServiceCollection services, bool always)
+        {
+            var real = services.Last(d => d.ServiceType == typeof(IWorkItemPersistence));
+            services.Remove(real);
+            services.AddSingleton<IWorkItemPersistence>(sp => new ConflictingWrites(
+                (IWorkItemPersistence)(
+                    real.ImplementationInstance
+                    ?? real.ImplementationFactory?.Invoke(sp)
+                    ?? ActivatorUtilities.CreateInstance(sp, real.ImplementationType!)
+                ),
+                always
+            ));
+        }
+
+        public override Task ReplaceAsync(WorkItem workItem, CancellationToken cancellationToken = default)
+        {
+            if (workItem.Id == s_armed && (always || s_thrown == 0))
+            {
+                Interlocked.Increment(ref s_thrown);
+                throw new WorkItemConcurrencyException(workItem.Id, workItem.Version);
+            }
+            return Inner.ReplaceAsync(workItem, cancellationToken);
+        }
     }
 }

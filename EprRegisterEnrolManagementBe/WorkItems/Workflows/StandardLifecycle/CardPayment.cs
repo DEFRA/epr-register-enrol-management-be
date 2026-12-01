@@ -92,12 +92,7 @@ internal sealed class CardPaymentService(
         CancellationToken cancellationToken = default
     )
     {
-        if (
-            request.AmountPence is not > 0
-            || request.TotalPaidPence is not > 0
-            || request.PaidAt is not { } paidAt
-            || string.IsNullOrWhiteSpace(request.GovUkPayPaymentId)
-        )
+        if (DetailsFrom(request) is not { } details)
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.InvalidTransition,
@@ -105,68 +100,16 @@ internal sealed class CardPaymentService(
             );
         }
 
-        var details = new CardPaymentDetails(
-            request.AmountPence.Value,
-            request.TotalPaidPence.Value,
-            request.PaymentReference,
-            DateTime.SpecifyKind(paidAt.ToUniversalTime(), DateTimeKind.Utc),
-            request.GovUkPayPaymentId
-        );
-
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             var workItem = await persistence.GetByIdAsync(workItemId, cancellationToken);
-            if (workItem is null)
-                return WorkItemActionResult.Failure(WorkItemActionFailureCode.WorkItemNotFound, $"No work item has id '{workItemId}'.");
+            if (Settled(workItemId, workItem, details) is { } settled)
+                return settled;
 
-            if (strategies.Find(workItem.TypeId) is not { } strategy || !strategy.TakesPaymentDate)
-                return WorkItemActionResult.Failure(
-                    WorkItemActionFailureCode.UnknownAction,
-                    $"Work item {workItemId} of type '{workItem.TypeId}' is not charged, so takes no card payment."
-                );
-
-            var existing = CardPaymentDetails.Read(workItem.Payload);
-            if (existing is not null)
-            {
-                // A retry of the same payment changes nothing; a different payment for an already paid item is refused.
-                return existing.GovUkPayPaymentId == details.GovUkPayPaymentId
-                    ? WorkItemActionResult.Success(workItem)
-                    : WorkItemActionResult.Failure(
-                        WorkItemActionFailureCode.InvalidTransition,
-                        $"Work item {workItemId} has already been paid by card ({existing.GovUkPayPaymentId})."
-                    );
-            }
-
-            var now = timeProvider.GetUtcNow().UtcDateTime;
-            var payload = (workItem.Payload ?? new BsonDocument()).DeepClone().AsBsonDocument;
-            payload[CardPaymentDetails.Field] = details.ToBson();
-            payload[IStandardDulyMakingRules.PaymentDateField] = details.PaidOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            workItem.ReplacePayload(payload);
-            workItem.LastModifiedAt = now;
-            workItem.AuditLog.Add(
-                new WorkItemAuditEntry
-                {
-                    Action = AuditAction,
-                    ActionDisplayName = AuditActionDisplayName,
-                    Details = new Dictionary<string, string?>
-                    {
-                        ["method"] = "card",
-                        ["amountPence"] = details.AmountPence.ToString(CultureInfo.InvariantCulture),
-                        ["totalPaidPence"] = details.TotalPaidPence.ToString(CultureInfo.InvariantCulture),
-                        ["paymentReference"] = details.PaymentReference,
-                        ["paymentDate"] = details.PaidOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                        ["govUkPayPaymentId"] = details.GovUkPayPaymentId,
-                    },
-                    CreatedAt = now,
-                    CreatedBy = user.FindFirstValue("user:id"),
-                    CreatedByName = user.FindFirstValue("user:name"),
-                    StateId = workItem.StateId,
-                }
-            );
-
+            Apply(workItem!, details, user);
             try
             {
-                await persistence.ReplaceAsync(workItem, cancellationToken);
+                await persistence.ReplaceAsync(workItem!, cancellationToken);
             }
             catch (WorkItemConcurrencyException) when (attempt < MaxAttempts)
             {
@@ -181,14 +124,90 @@ internal sealed class CardPaymentService(
                 );
             }
 
-            logger.LogInformation(
-                "Card payment {GovUkPayPaymentId} recorded on work item {WorkItemId}",
-                details.GovUkPayPaymentId,
-                workItemId
-            );
-            return WorkItemActionResult.Success(workItem);
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation(
+                    "Card payment {GovUkPayPaymentId} recorded on work item {WorkItemId}",
+                    details.GovUkPayPaymentId,
+                    workItemId
+                );
+            return WorkItemActionResult.Success(workItem!);
         }
 
         throw new InvalidOperationException("Card payment loop exited unexpectedly.");
+    }
+
+    // The payment the request describes, or null when any part of it is missing.
+    private static CardPaymentDetails? DetailsFrom(CardPaymentRequest request) =>
+        request
+            is
+        {
+            AmountPence: > 0 and var amount,
+            TotalPaidPence: > 0 and var total,
+            PaidAt: { } paidAt,
+            GovUkPayPaymentId: { } paymentId,
+        }
+        && !string.IsNullOrWhiteSpace(paymentId)
+            ? new CardPaymentDetails(
+                amount,
+                total,
+                request.PaymentReference,
+                DateTime.SpecifyKind(paidAt.ToUniversalTime(), DateTimeKind.Utc),
+                paymentId
+            )
+            : null;
+
+    // The answer when the work item can't take this payment, or already has it; null when it should be recorded.
+    private WorkItemActionResult? Settled(Guid workItemId, WorkItem? workItem, CardPaymentDetails details)
+    {
+        if (workItem is null)
+            return WorkItemActionResult.Failure(WorkItemActionFailureCode.WorkItemNotFound, $"No work item has id '{workItemId}'.");
+
+        if (strategies.Find(workItem.TypeId) is not { TakesPaymentDate: true })
+            return WorkItemActionResult.Failure(
+                WorkItemActionFailureCode.UnknownAction,
+                $"Work item {workItemId} of type '{workItem.TypeId}' is not charged, so takes no card payment."
+            );
+
+        // A retry of the same payment changes nothing; a different payment for an already paid item is refused.
+        return CardPaymentDetails.Read(workItem.Payload) switch
+        {
+            null => null,
+            var existing when existing.GovUkPayPaymentId == details.GovUkPayPaymentId => WorkItemActionResult.Success(workItem),
+            var existing => WorkItemActionResult.Failure(
+                WorkItemActionFailureCode.InvalidTransition,
+                $"Work item {workItemId} has already been paid by card ({existing.GovUkPayPaymentId})."
+            ),
+        };
+    }
+
+    private void Apply(WorkItem workItem, CardPaymentDetails details, ClaimsPrincipal user)
+    {
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var paidOn = details.PaidOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var payload = (workItem.Payload ?? new BsonDocument()).DeepClone().AsBsonDocument;
+        payload[CardPaymentDetails.Field] = details.ToBson();
+        payload[IStandardDulyMakingRules.PaymentDateField] = paidOn;
+        workItem.ReplacePayload(payload);
+        workItem.LastModifiedAt = now;
+        workItem.AuditLog.Add(
+            new WorkItemAuditEntry
+            {
+                Action = AuditAction,
+                ActionDisplayName = AuditActionDisplayName,
+                Details = new Dictionary<string, string?>
+                {
+                    ["method"] = "card",
+                    ["amountPence"] = details.AmountPence.ToString(CultureInfo.InvariantCulture),
+                    ["totalPaidPence"] = details.TotalPaidPence.ToString(CultureInfo.InvariantCulture),
+                    ["paymentReference"] = details.PaymentReference,
+                    ["paymentDate"] = paidOn,
+                    ["govUkPayPaymentId"] = details.GovUkPayPaymentId,
+                },
+                CreatedAt = now,
+                CreatedBy = user.FindFirstValue("user:id"),
+                CreatedByName = user.FindFirstValue("user:name"),
+                StateId = workItem.StateId,
+            }
+        );
     }
 }
