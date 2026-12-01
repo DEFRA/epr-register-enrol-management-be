@@ -215,24 +215,17 @@ internal sealed class ReAccreditationModule : IWorkItemModule
         // leaves its own distinct audit entry. Runs unconditionally, relying on its
         // own idempotency, same as every other backfill migration in this file.
         services.AddSingleton<IWorkItemMigration, ReAccreditationNationRepresentationMigration>();
-        // RA-691: one-off correction of three incorrectly sequenced 2027
-        // accreditation numbers. Gated like the RA-794 migration above (off
-        // by default, spot-check required, dry run unless apply is set), so
-        // it is safe to register unconditionally. Writes only
-        // payload.accreditationId plus an audit entry; no state change.
+        // RA-785: config-driven correction of one wrongly issued accreditation
+        // number (Migrations:AccreditationNumberCorrection). Off by default,
+        // spot-check required, dry run unless Mode is Apply, so it is safe to
+        // register unconditionally. Writes only payload.accreditationId plus an
+        // audit entry; no state change.
         services.AddSingleton<IWorkItemMigration, ReAccreditationAccreditationNumberCorrectionMigration>();
-        // RA-764: one-off rename of organisation 500069's 2027 cases. Gated like
-        // RA-691 (off by default, spot-check required, dry run unless apply is
-        // set). A hosted LIFECYCLE service rather than an IWorkItemMigration so
+        // RA-764: one-off rename of organisation 500069's 2027 cases. Off by
+        // default, spot-check required, dry run unless Apply is set. A hosted LIFECYCLE service rather than an IWorkItemMigration so
         // it runs in StartedAsync, after TestOrganisationFixtureHostedService
         // has reset the e2e fixtures; see the class remarks. No audit entry.
         services.AddHostedService<ReAccreditationOrganisationNameCorrectionMigration>();
-        // RA-784: one-off backfill of last year's accreditation number onto 2027
-        // cases that don't hold one, from the 2026 public register, each with an
-        // audit entry. It never replaces a number already held. Gated like
-        // RA-764 and, like it, a hosted lifecycle service so it runs after the
-        // e2e fixtures reset.
-        services.AddHostedService<ReAccreditationLastYearsAccreditationBackfillMigration>();
         // RA-132: module-scoped approval service that owns the bespoke
         // approval workflow (id issuance, SLA clock stop, queued publishing).
         // RA-410 / RA-527 / RA-316: re-accreditation's own /decision,
