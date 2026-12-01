@@ -46,7 +46,11 @@ internal sealed class AddOverseasSiteType : IWorkItemType
     );
 
     public string TypeId => Id;
-    public string DisplayName => "New ORS accreditation";
+    // RA-681: the case management request type label, kept in step with
+    // management-fe's add-overseas-site/module.js and the admin UI's Regulator
+    // view (regulator-view/work-item-types.js). Not frozen into the template
+    // snapshot, so existing items need no migration.
+    public string DisplayName => "Add registered ORS to accreditation";
 
     // v1 (RA-739): the Standard workflow as it stood (re-accreditation's v19
     // rules), with the withdraw* transitions caller-invocable.

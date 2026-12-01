@@ -16,10 +16,11 @@ public sealed class AddOverseasSiteTypeTests
         IWorkItemType type = new AddOverseasSiteType();
 
         Assert.Equal("add-overseas-site", type.TypeId);
-        Assert.Equal("New ORS accreditation", type.DisplayName);
+        Assert.Equal("Add registered ORS to accreditation", type.DisplayName);
         Assert.Equal(WorkItemCategories.InYearChange, type.Category);
         Assert.Equal("ORS", type.InYearChangeCode);
         Assert.True(type.SplitsSubmissionPerSite);
+        Assert.False(type.DefaultSiteSelected);
         Assert.Equal("v3", type.TemplateVersion);
         Assert.Equal("submitted", type.InitialState.Id);
     }
