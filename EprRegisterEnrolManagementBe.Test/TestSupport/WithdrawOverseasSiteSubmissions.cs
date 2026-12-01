@@ -5,8 +5,9 @@ namespace EprRegisterEnrolManagementBe.Test.TestSupport;
 
 /// <summary>
 /// RA-813: a <c>POST /work-items</c> body for an ORS withdrawal submission, in the
-/// shape the operator backend sends. Each site carries its current details,
-/// its <c>previous</c> and <c>proposed</c> values and its interim site changes.
+/// shape the operator backend sends (<c>HttpCaseWorkingApiAdapter</c>): each site
+/// is the ORS as it stands, with its interim sites and <c>selected: true</c>, and
+/// nothing else: no <c>previous</c>, <c>proposed</c> or interim site changes.
 /// There is no charge, so no <c>paymentReference</c> unless one is given.
 /// </summary>
 internal static class WithdrawOverseasSiteSubmissions
@@ -40,22 +41,13 @@ internal static class WithdrawOverseasSiteSubmissions
                                 ["siteName"] = $"Overseas site {n}",
                                 ["country"] = "France",
                                 ["chargePence"] = 0,
-                                ["previous"] = new JsonObject
-                                {
-                                    ["siteName"] = $"Overseas site {n}",
-                                    ["contactName"] = "Old Manager",
-                                },
-                                ["proposed"] = new JsonObject
-                                {
-                                    ["siteName"] = $"Renamed site {n}",
-                                    ["contactName"] = "New Manager",
-                                },
-                                ["interimSiteChanges"] = new JsonArray(
-                                    new JsonObject { ["action"] = "remove", ["interimSiteId"] = 902510 + n },
+                                ["typeId"] = WithdrawOverseasSiteType.Id,
+                                ["selected"] = true,
+                                ["interimSites"] = new JsonArray(
                                     new JsonObject
                                     {
-                                        ["action"] = "add",
-                                        ["proposed"] = new JsonObject { ["siteName"] = $"New interim {n}" },
+                                        ["siteId"] = 902510 + n,
+                                        ["siteName"] = $"Interim site {n}",
                                     }
                                 ),
                             }

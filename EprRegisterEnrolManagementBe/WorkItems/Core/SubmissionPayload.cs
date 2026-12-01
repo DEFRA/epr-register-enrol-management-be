@@ -72,7 +72,7 @@ internal static class SubmissionPayload
 
     /// <summary>
     /// RA-682: the fields a submission must carry when its type is never
-    /// charged (the ORS update), so it has no <see cref="PaymentReferenceField"/>.
+    /// charged (the ORS update and the ORS withdrawal), so it has no <see cref="PaymentReferenceField"/>.
     /// </summary>
     public static readonly IReadOnlyCollection<string> UnchargedRequiredFields =
     [

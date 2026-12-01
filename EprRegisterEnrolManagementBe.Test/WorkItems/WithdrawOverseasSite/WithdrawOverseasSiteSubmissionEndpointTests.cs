@@ -60,10 +60,13 @@ public sealed class WithdrawOverseasSiteSubmissionEndpointTests(MongoIntegration
             );
             var site = stored.Payload["site"].AsBsonDocument;
             Assert.Equal($"ORS-{index + 1:D3}", site["orsId"].AsString);
-            Assert.Equal($"Renamed site {index + 1}", site["proposed"]["siteName"].AsString);
-            Assert.Equal($"Overseas site {index + 1}", site["previous"]["siteName"].AsString);
-            var interim = site["interimSiteChanges"].AsBsonArray;
-            Assert.Equal(["remove", "add"], interim.Select(c => c["action"].AsString));
+            Assert.True(site["selected"].AsBoolean);
+            Assert.Equal(
+                [$"Interim site {index + 1}"],
+                site["interimSites"].AsBsonArray.Select(i => i["siteName"].AsString)
+            );
+            Assert.False(site.Contains("previous"));
+            Assert.False(site.Contains("proposed"));
         }
     }
 

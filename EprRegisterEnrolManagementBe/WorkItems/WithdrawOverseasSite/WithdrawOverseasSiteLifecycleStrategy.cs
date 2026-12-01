@@ -7,7 +7,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 /// RA-813: the ORS withdrawal's opt-in to the shared Standard-workflow
 /// lifecycle, the same as add-ORS's
 /// (<see cref="AddOverseasSite.AddOverseasSiteLifecycleStrategy"/>) apart from
-/// the charge and the payment date:
+/// the charge:
 /// <list type="bullet">
 ///   <item>Push target: the operator journey's change-request status route, so
 ///   the decision goes back to the operator backend, which removes the ORS.</item>
