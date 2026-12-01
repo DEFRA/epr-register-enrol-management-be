@@ -95,7 +95,8 @@ projection between the two), so both case types can use the same site helpers:
   payload's shared `chargePence` stays the submission's total.
 - `selected` (RA-681): an ORS update's site carries its ORS's own flag (true is
   approved, false registered), which management-fe labels the request from. An
-  add-ORS site is always sent as true. Items submitted before RA-681 have none.
+  add-ORS site has none, as its ORS isn't approved until the add is granted, and
+  neither do updates submitted before RA-681.
 
 Re-accreditation's site has `selected` too, and adds `isNewSite`,
 `registeredNowAccredited` and the `interimSite` mirror; in-year ORS sites
