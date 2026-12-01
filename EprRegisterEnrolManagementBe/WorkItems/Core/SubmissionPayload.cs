@@ -19,6 +19,13 @@ internal static class SubmissionPayload
     public const string SiteIdField = "siteId";
 
     /// <summary>
+    /// RA-681: on a site, whether its ORS is approved (<c>true</c>) or
+    /// registered. Always saved on a per-site work item: a site sent without
+    /// it takes its type's <see cref="IWorkItemType.DefaultSiteSelected"/>.
+    /// </summary>
+    public const string SiteSelectedField = "selected";
+
+    /// <summary>
     /// RA-739: stamped on every work item a submission creates, so the work
     /// items of one per-site submission share it.
     /// </summary>

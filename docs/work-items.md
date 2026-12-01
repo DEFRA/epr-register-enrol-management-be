@@ -93,10 +93,15 @@ projection between the two), so both case types can use the same site helpers:
   had none, otherwise the ORS's.
 - `chargePence`: this site's own charge (the per-site in-year ORS fee). The
   payload's shared `chargePence` stays the submission's total.
+- `selected` (RA-681): whether the ORS is approved (true) or registered (false).
+  An add is sent as false, as its ORS isn't approved until the add is granted. An
+  ORS update is sent with its ORS's own flag, which management-fe labels the
+  request from. It is always saved: a site sent without it takes its type's
+  `DefaultSiteSelected`. Items saved before RA-681 may have none.
 
-Re-accreditation's site adds `selected`, `isNewSite`,
-`registeredNowAccredited` and the `interimSite` mirror; add-ORS sites don't
-carry them. The service validates only `siteId`, `orsId` and `siteName` and
+Re-accreditation's site has `selected` too, and adds `isNewSite`,
+`registeredNowAccredited` and the `interimSite` mirror; in-year ORS sites
+don't carry those three. The service validates only `siteId`, `orsId` and `siteName` and
 stores the rest of the site as sent.
 
 - **Validation (400, nothing created).** `SubmissionPayload.Validate` requires
@@ -324,10 +329,11 @@ type is configured. Every setting is code, not runtime data:
 
 | Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) |
 | --- | --- | --- | --- | --- | --- |
-| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"New ORS accreditation"` | `"Update ORS Accreditation"` |
+| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` |
 | Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` |
 | In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) |
 | Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` |
+| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated |
 | Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) |
 | Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) |
 | Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` |

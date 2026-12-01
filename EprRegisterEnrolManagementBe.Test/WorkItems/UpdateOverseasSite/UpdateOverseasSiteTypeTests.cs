@@ -18,10 +18,11 @@ public sealed class UpdateOverseasSiteTypeTests
         IWorkItemType type = new UpdateOverseasSiteType();
 
         Assert.Equal("update-overseas-site", type.TypeId);
-        Assert.Equal("Update ORS Accreditation", type.DisplayName);
+        Assert.Equal("Update ORS", type.DisplayName);
         Assert.Equal(WorkItemCategories.InYearChange, type.Category);
         Assert.Equal("ORS", type.InYearChangeCode);
         Assert.True(type.SplitsSubmissionPerSite);
+        Assert.True(type.DefaultSiteSelected);
         Assert.DoesNotContain(SubmissionPayload.PaymentReferenceField, type.RequiredSubmissionFields);
         Assert.Equal("v1", type.TemplateVersion);
         Assert.Equal("submitted", type.InitialState.Id);
