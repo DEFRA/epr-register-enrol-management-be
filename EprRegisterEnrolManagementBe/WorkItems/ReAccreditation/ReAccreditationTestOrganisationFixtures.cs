@@ -59,6 +59,9 @@ internal sealed class ReAccreditationTestOrganisationFixtures : ITestOrganisatio
     /// <summary>RA-691 fixture's number after correction (the stored value).</summary>
     public const string AccreditationNumberCorrectedTo = "A27ER9006910246PL";
 
+    /// <summary>The correction's reason (its ticket), asserted by mgmt-tests.</summary>
+    public const string AccreditationNumberCorrectedReason = "RA-691";
+
     /// <summary>
     /// RA-751 archived fixture id: a <c>withdrawn</c> item whose
     /// <c>payload.archivedAt</c> is set, so the e2e suite can prove the
@@ -291,8 +294,8 @@ internal sealed class ReAccreditationTestOrganisationFixtures : ITestOrganisatio
     /// log holds the correction entry, built by the migration's own
     /// <see cref="ReAccreditationAccreditationNumberCorrectionMigration.BuildAuditEntry"/>
     /// so the Application history the e2e suite asserts is exactly what the
-    /// migration writes. The migration itself is off by default and keyed to
-    /// two production numbers, so it never produces this item on a test stack.
+    /// migration writes. The migration is off unless configured, so it never
+    /// produces this item on a test stack.
     /// </summary>
     private static BsonDocument BuildAccreditationNumberCorrected(IWorkItemType type, DateTime now)
     {
@@ -335,6 +338,7 @@ internal sealed class ReAccreditationTestOrganisationFixtures : ITestOrganisatio
                 ReAccreditationAccreditationNumberCorrectionMigration.BuildAuditEntry(
                     AccreditationNumberCorrectedFrom,
                     AccreditationNumberCorrectedTo,
+                    AccreditationNumberCorrectedReason,
                     now.AddDays(-1)
                 ),
             ],

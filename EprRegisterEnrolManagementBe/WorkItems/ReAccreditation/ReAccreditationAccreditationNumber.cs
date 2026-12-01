@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using MongoDB.Bson;
@@ -21,9 +22,10 @@ internal static class ReAccreditationAccreditationNumber
     // bounded with no nested/overlapping repetition, so catastrophic
     // backtracking isn't reachable — but a fixed timeout costs nothing and is
     // what static analysis (and defence-in-depth) expects of any Regex
-    // applied to a value that originates from a persisted document.
+    // applied to a value that originates from a persisted document. [0-9]
+    // rather than \d, which also matches non-ASCII digits.
     private static readonly Regex s_realFormat = new(
-        @"^A(?<yy>\d{2})(ER|EX|NR|NX|SR|SX|WR|WX)\d{6}\d{4}(AL|FB|GO|GR|PA|PL|ST|WO)$",
+        @"^A(?<yy>[0-9]{2})(ER|EX|NR|NX|SR|SX|WR|WX)[0-9]{6}[0-9]{4}(AL|FB|GO|GR|PA|PL|ST|WO)$",
         RegexOptions.Compiled | RegexOptions.ExplicitCapture,
         TimeSpan.FromMilliseconds(250)
     );
@@ -45,7 +47,7 @@ internal static class ReAccreditationAccreditationNumber
     }
 
     /// <summary>True when <paramref name="accreditationId"/> is a real, backend-issued number.</summary>
-    public static bool IsRealFormat(string? accreditationId) =>
+    public static bool IsRealFormat([NotNullWhen(true)] string? accreditationId) =>
         !string.IsNullOrWhiteSpace(accreditationId) && s_realFormat.IsMatch(accreditationId);
 
     /// <summary>
