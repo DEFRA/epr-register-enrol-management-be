@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using EprRegisterEnrolManagementBe.WorkItems.DeaccreditOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 
 namespace EprRegisterEnrolManagementBe.Test.TestSupport;
 
@@ -9,7 +9,7 @@ namespace EprRegisterEnrolManagementBe.Test.TestSupport;
 /// its <c>previous</c> and <c>proposed</c> values and its interim site changes.
 /// There is no charge, so no <c>paymentReference</c> unless one is given.
 /// </summary>
-internal static class DeaccreditOverseasSiteSubmissions
+internal static class WithdrawOverseasSiteSubmissions
 {
     public static JsonObject Body(
         string operatorRequestId,
@@ -21,7 +21,7 @@ internal static class DeaccreditOverseasSiteSubmissions
         var payload = new JsonObject
         {
             ["operatorRequestId"] = operatorRequestId,
-            ["changeType"] = DeaccreditOverseasSiteType.Id,
+            ["changeType"] = WithdrawOverseasSiteType.Id,
             ["operatorOrganisationId"] = "org-1",
             ["organisationName"] = "Acme Recycling Ltd",
             ["operatorOrgNumber"] = 500500,
@@ -70,7 +70,7 @@ internal static class DeaccreditOverseasSiteSubmissions
 
         return new JsonObject
         {
-            ["typeId"] = DeaccreditOverseasSiteType.Id,
+            ["typeId"] = WithdrawOverseasSiteType.Id,
             ["source"] = "operator-fe",
             ["payload"] = payload,
         };

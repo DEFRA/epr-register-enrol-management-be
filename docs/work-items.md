@@ -53,7 +53,7 @@ are mounted by `MapWorkItemFrameworkEndpoints()`:
 | `POST` | `/work-items/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions. `409` if the work item is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and transitions declared `CallerInvocable: false`. The `CallerInvocable` check and the engine resolve the transition with the same `WorkItemEngineRules.ResolveTransition` lookup (ids match case-insensitively; the declaration for the item's current state wins, else the first), so the guard always checks the transition the engine would apply. |
 
 **Split submissions (RA-739).** For a type that declares
-`SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, the ORS withdrawal, `deaccredit-overseas-site`, and the ORS update,
+`SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, the ORS withdrawal, `withdraw-overseas-site`, and the ORS update,
 `update-overseas-site`), `POST /work-items`
 splits the payload's `sites[]` into one work item per site. Each work item's
 payload is the shared request fields (organisation, `material`, `nation`,
@@ -189,8 +189,8 @@ and `WorkItemReferenceGenerator` picks one from the type's
   gets its own IYC reference (see [Ingestion API](#ingestion-api)). The
   `update-overseas-site` type (RA-682, `WorkItems/UpdateOverseasSite/`) sets
   the same `"ORS"` code.
-- **ORS withdrawal (RA-813).** The `deaccredit-overseas-site` type
-  (`WorkItems/DeaccreditOverseasSite/`, display name "ORS withdrawal") shares the
+- **ORS withdrawal (RA-813).** The `withdraw-overseas-site` type
+  (`WorkItems/WithdrawOverseasSite/`, display name "Withdraw approved ORS") shares the
   `"ORS"` code, so withdrawals take `IYC-ORS-{yyyy}-{seq}` references from the
   same series as add and update.
 - **Decided on RA-682 (26 Nov 2026): the ORS update shares the `ORS` code.**
@@ -495,7 +495,7 @@ type is configured. Every setting is code, not runtime data:
   `payload.effectiveDate` (RA-495 AC6), which the operator journey grants the
   site from and requires on `approved`; re-accreditation stamps none, so its
   body has no `effectiveDate`.
-  The ORS withdrawal (`DeaccreditOverseasSiteLifecycleStrategy`, RA-813) opts
+  The ORS withdrawal (`WithdrawOverseasSiteLifecycleStrategy`, RA-813) opts
   in like add-ORS: same push route and status push hook, no minting, no email
   (notifications for in-year decisions are RA-658), `TakesEffectiveDate` true so
   the caseworker enters the date the ORS leaves the accreditation on approval

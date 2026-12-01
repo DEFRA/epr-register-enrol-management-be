@@ -1,7 +1,7 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.DeaccreditOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 
 /// <summary>
 /// RA-813: the ORS withdrawal's opt-in to the shared Standard-workflow
@@ -22,10 +22,10 @@ namespace EprRegisterEnrolManagementBe.WorkItems.DeaccreditOverseasSite;
 ///   date and changes nothing.</item>
 /// </list>
 /// </summary>
-internal sealed class DeaccreditOverseasSiteLifecycleStrategy(StandardDeterminationWrites determinations)
+internal sealed class WithdrawOverseasSiteLifecycleStrategy(StandardDeterminationWrites determinations)
     : IStandardLifecycleStrategy
 {
-    private static readonly DeaccreditOverseasSiteType s_type = new();
+    private static readonly WithdrawOverseasSiteType s_type = new();
 
     public IWorkItemType Type => s_type;
 

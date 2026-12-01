@@ -1,7 +1,7 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.DeaccreditOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 
 /// <summary>
 /// RA-813: registers the ORS withdrawal case type, as
@@ -11,14 +11,14 @@ namespace EprRegisterEnrolManagementBe.WorkItems.DeaccreditOverseasSite;
 /// closed through the shared Standard-lifecycle routes. It has no endpoints
 /// and, being new, no snapshot migrations.
 /// </summary>
-internal sealed class DeaccreditOverseasSiteModule : IWorkItemModule
+internal sealed class WithdrawOverseasSiteModule : IWorkItemModule
 {
-    private static readonly DeaccreditOverseasSiteType s_type = new();
+    private static readonly WithdrawOverseasSiteType s_type = new();
 
     public IWorkItemType Type => s_type;
 
     public void RegisterServices(IServiceCollection services, IConfiguration configuration) =>
-        services.AddStandardLifecycle<DeaccreditOverseasSiteLifecycleStrategy>();
+        services.AddStandardLifecycle<WithdrawOverseasSiteLifecycleStrategy>();
 
     public void MapEndpoints(IEndpointRouteBuilder endpoints) { }
 }

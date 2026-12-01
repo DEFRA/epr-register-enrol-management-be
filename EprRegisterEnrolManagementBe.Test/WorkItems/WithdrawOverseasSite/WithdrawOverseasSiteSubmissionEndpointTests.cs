@@ -6,10 +6,10 @@ using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
-using EprRegisterEnrolManagementBe.WorkItems.DeaccreditOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
-namespace EprRegisterEnrolManagementBe.Test.WorkItems.DeaccreditOverseasSite;
+namespace EprRegisterEnrolManagementBe.Test.WorkItems.WithdrawOverseasSite;
 
 /// <summary>
 /// RA-813: an ORS withdrawal submission posted to <c>POST /work-items</c>, through
@@ -17,7 +17,7 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.DeaccreditOverseasSite;
 /// ephemeral MongoDB. RA-767: the operator backend sends a request holding both
 /// adds and withdrawals as one POST, each site naming its own type.
 /// </summary>
-public sealed class DeaccreditOverseasSiteSubmissionEndpointTests(MongoIntegrationFixture fixture)
+public sealed class WithdrawOverseasSiteSubmissionEndpointTests(MongoIntegrationFixture fixture)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -42,7 +42,7 @@ public sealed class DeaccreditOverseasSiteSubmissionEndpointTests(MongoIntegrati
 
         var body = await PostCreatedAsync(
             client,
-            DeaccreditOverseasSiteSubmissions.Body("request-1")
+            WithdrawOverseasSiteSubmissions.Body("request-1")
         );
 
         Assert.Equal(["IYC-ORS-2026-00001", "IYC-ORS-2026-00002"], ApplicationReferences(body));
@@ -50,7 +50,7 @@ public sealed class DeaccreditOverseasSiteSubmissionEndpointTests(MongoIntegrati
         {
             var stored = await factory.Persistence.GetByIdAsync(entry.GetProperty("id").GetGuid(), Ct);
             Assert.NotNull(stored);
-            Assert.Equal(DeaccreditOverseasSiteType.Id, stored!.TypeId);
+            Assert.Equal(WithdrawOverseasSiteType.Id, stored!.TypeId);
             Assert.Equal("submitted", stored.StateId);
             // No operator payment reference was sent, so Core's RA-503 fallback stamps the work
             // item's own reference, as for any submission without one.
@@ -96,7 +96,7 @@ public sealed class DeaccreditOverseasSiteSubmissionEndpointTests(MongoIntegrati
         // add-ORS and the ORS withdrawal share the IYC-ORS series (RA-813).
         Assert.Equal(["IYC-ORS-2026-00001", "IYC-ORS-2026-00002", "IYC-ORS-2026-00003"], ApplicationReferences(body));
         Assert.Equal(
-            [AddOverseasSiteSubmissions.TypeId, DeaccreditOverseasSiteType.Id, DeaccreditOverseasSiteType.Id],
+            [AddOverseasSiteSubmissions.TypeId, WithdrawOverseasSiteType.Id, WithdrawOverseasSiteType.Id],
             body.GetProperty("workItems").EnumerateArray().Select(w => w.GetProperty("typeId").GetString())
         );
         var stored = new List<WorkItem>();
@@ -105,12 +105,12 @@ public sealed class DeaccreditOverseasSiteSubmissionEndpointTests(MongoIntegrati
             stored.Add((await factory.Persistence.GetByIdAsync(id, Ct))!);
         }
         Assert.Equal(
-            [AddOverseasSiteSubmissions.TypeId, DeaccreditOverseasSiteType.Id, DeaccreditOverseasSiteType.Id],
+            [AddOverseasSiteSubmissions.TypeId, WithdrawOverseasSiteType.Id, WithdrawOverseasSiteType.Id],
             stored.Select(w => w.TypeId)
         );
         // Each item snapshots its own type's current template.
         IWorkItemType add = new AddOverseasSiteType();
-        IWorkItemType withdrawal = new DeaccreditOverseasSiteType();
+        IWorkItemType withdrawal = new WithdrawOverseasSiteType();
         string addVersion = add.TemplateVersion;
         string withdrawalVersion = withdrawal.TemplateVersion;
         Assert.Equal([addVersion, withdrawalVersion, withdrawalVersion], stored.Select(w => w.TemplateVersion));
@@ -155,7 +155,7 @@ public sealed class DeaccreditOverseasSiteSubmissionEndpointTests(MongoIntegrati
         using var client = factory.CreateClient();
         await PostCreatedAsync(client, MixedRequest("request-reused"));
         var other = MixedRequest("request-reused");
-        other["typeId"] = DeaccreditOverseasSiteType.Id;
+        other["typeId"] = WithdrawOverseasSiteType.Id;
 
         var response = await client.PostAsJsonAsync("/work-items", other, Ct);
 
@@ -169,7 +169,7 @@ public sealed class DeaccreditOverseasSiteSubmissionEndpointTests(MongoIntegrati
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
-        var request = DeaccreditOverseasSiteSubmissions.Body("request-unpaid", siteCount: 1);
+        var request = WithdrawOverseasSiteSubmissions.Body("request-unpaid", siteCount: 1);
         var addSite = AddOverseasSiteSubmissions.Body("unused", siteCount: 1)["payload"]!["sites"]![0]!.DeepClone();
         addSite["typeId"] = AddOverseasSiteSubmissions.TypeId;
         Sites(request).Add(addSite);
@@ -230,11 +230,11 @@ public sealed class DeaccreditOverseasSiteSubmissionEndpointTests(MongoIntegrati
     private static JsonObject MixedRequest(string operatorRequestId)
     {
         var request = AddOverseasSiteSubmissions.Body(operatorRequestId, siteCount: 1);
-        var withdrawals = DeaccreditOverseasSiteSubmissions.Body("unused", siteCount: 2);
+        var withdrawals = WithdrawOverseasSiteSubmissions.Body("unused", siteCount: 2);
         foreach (var site in Sites(withdrawals))
         {
             var withdrawal = site!.DeepClone();
-            withdrawal["typeId"] = DeaccreditOverseasSiteType.Id;
+            withdrawal["typeId"] = WithdrawOverseasSiteType.Id;
             Sites(request).Add(withdrawal);
         }
         return request;

@@ -7,7 +7,7 @@ using EprRegisterEnrolManagementBe.WorkItems.Core;
 using NSubstitute;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
-namespace EprRegisterEnrolManagementBe.Test.WorkItems.DeaccreditOverseasSite;
+namespace EprRegisterEnrolManagementBe.Test.WorkItems.WithdrawOverseasSite;
 
 /// <summary>
 /// RA-813: an ORS withdrawal through the shared Standard-lifecycle routes. It
@@ -16,7 +16,7 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.DeaccreditOverseasSite;
 /// ASP.NET pipeline with the production modules registered, against ephemeral
 /// MongoDB.
 /// </summary>
-public sealed class DeaccreditOverseasSiteLifecycleEndpointTests(MongoIntegrationFixture fixture)
+public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationFixture fixture)
 {
     private const OperatorBackendStatusRoute ChangeRequest = OperatorBackendStatusRoute.ChangeRequest;
     private const OperatorBackendPushPipeline BestEffort = OperatorBackendPushPipeline.BestEffort;
@@ -191,7 +191,7 @@ public sealed class DeaccreditOverseasSiteLifecycleEndpointTests(MongoIntegratio
     {
         var response = await client.PostAsJsonAsync(
             "/work-items",
-            DeaccreditOverseasSiteSubmissions.Body(operatorRequestId, siteCount: 1),
+            WithdrawOverseasSiteSubmissions.Body(operatorRequestId, siteCount: 1),
             Ct
         );
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);

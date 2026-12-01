@@ -1,12 +1,12 @@
 using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
-using EprRegisterEnrolManagementBe.WorkItems.DeaccreditOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows;
 
-namespace EprRegisterEnrolManagementBe.Test.WorkItems.DeaccreditOverseasSite;
+namespace EprRegisterEnrolManagementBe.Test.WorkItems.WithdrawOverseasSite;
 
-public sealed class DeaccreditOverseasSiteTypeTests
+public sealed class WithdrawOverseasSiteTypeTests
 {
     private static bool IsWithdraw(WorkItemTransition t) => t.ActionId.StartsWith("withdraw", StringComparison.Ordinal);
 
@@ -15,10 +15,10 @@ public sealed class DeaccreditOverseasSiteTypeTests
     [Fact]
     public void Declares_its_case_type_configuration()
     {
-        IWorkItemType type = new DeaccreditOverseasSiteType();
+        IWorkItemType type = new WithdrawOverseasSiteType();
 
-        Assert.Equal("deaccredit-overseas-site", type.TypeId);
-        Assert.Equal("ORS withdrawal", type.DisplayName);
+        Assert.Equal("withdraw-overseas-site", type.TypeId);
+        Assert.Equal("Withdraw approved ORS", type.DisplayName);
         Assert.Equal(WorkItemCategories.InYearChange, type.Category);
         Assert.Equal("ORS", type.InYearChangeCode);
         Assert.True(type.SplitsSubmissionPerSite);
@@ -39,9 +39,9 @@ public sealed class DeaccreditOverseasSiteTypeTests
     [Fact]
     public void Follows_the_standard_workflow_with_every_withdraw_transition_not_caller_invocable()
     {
-        IWorkItemType type = new DeaccreditOverseasSiteType();
+        IWorkItemType type = new WithdrawOverseasSiteType();
 
-        Assert.Equal("standard-deaccredit-overseas-site", type.Workflow.Id);
+        Assert.Equal("standard-withdraw-overseas-site", type.Workflow.Id);
         Assert.Same(StandardWorkflow.Definition.InitialState, type.Workflow.InitialState);
         Assert.Same(StandardWorkflow.Definition.States, type.Workflow.States);
         var withdraws = type.Transitions.Where(IsWithdraw).ToList();
@@ -54,10 +54,10 @@ public sealed class DeaccreditOverseasSiteTypeTests
     public void Registers_alongside_add_ORS_and_re_accreditation()
     {
         var registry = new WorkItemRegistry(
-            [new ReAccreditationType(), new AddOverseasSiteType(), new DeaccreditOverseasSiteType()]
+            [new ReAccreditationType(), new AddOverseasSiteType(), new WithdrawOverseasSiteType()]
         );
 
-        Assert.NotNull(registry.Find("deaccredit-overseas-site"));
+        Assert.NotNull(registry.Find("withdraw-overseas-site"));
         Assert.NotNull(registry.Find("add-overseas-site"));
         Assert.NotNull(registry.Find("re-accreditation"));
     }
