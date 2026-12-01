@@ -149,9 +149,13 @@ public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
     }
 
     // RA-681: management-fe labels an ORS update "approved" or "registered" from
-    // its site's selected flag, so each work item keeps the flag the operator sent.
-    [Fact]
-    public async Task Each_work_item_keeps_its_sites_selected_flag()
+    // its site's selected flag, so each work item keeps the flag the operator
+    // sent, and a site sent without a usable one is saved as registered.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("null")]
+    [InlineData("\"true\"")]
+    public async Task Each_work_item_has_a_selected_flag_false_unless_one_was_sent(string? unusable)
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
@@ -159,6 +163,10 @@ public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         Sites(request)[0]!["selected"] = true;
         Sites(request)[1]!["selected"] = false;
         Sites(request)[2]!.AsObject().Remove("selected");
+        if (unusable is not null)
+        {
+            Sites(request)[2]!["selected"] = JsonNode.Parse(unusable);
+        }
 
         var body = await PostCreatedAsync(client, request);
 
@@ -169,7 +177,7 @@ public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         }
         Assert.True(stored[0]["selected"].AsBoolean);
         Assert.False(stored[1]["selected"].AsBoolean);
-        Assert.False(stored[2].Contains("selected"));
+        Assert.Equal(BsonBoolean.False, stored[2]["selected"]);
     }
 
     // The replay guard is still keyed on the request's typeId.

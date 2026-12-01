@@ -178,7 +178,7 @@ public sealed class AddOverseasSiteRelatedWorkItemsEndpointTests(MongoIntegratio
     // RA-681: management-fe labels an ORS update row "approved" or "registered"
     // from its site's selected flag, so each related item carries it.
     [Fact]
-    public async Task Each_item_carries_its_sites_selected_flag_or_null_when_absent()
+    public async Task Each_item_carries_its_sites_selected_flag_or_null_when_saved_without_one()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture);
@@ -190,6 +190,12 @@ public sealed class AddOverseasSiteRelatedWorkItemsEndpointTests(MongoIntegratio
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var created = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         var id = created.GetProperty("workItems")[0].GetProperty("id").GetGuid();
+        // As a work item stored before RA-681 always saved the flag.
+        var old = (
+            await factory.Persistence.GetByIdAsync(created.GetProperty("workItems")[2].GetProperty("id").GetGuid(), ct)
+        )!;
+        old.Payload!["site"].AsBsonDocument.Remove("selected");
+        await factory.Persistence.ReplaceAsync(old, ct);
 
         var body = await GetRelatedAsync(client, id, page: null, ct);
 

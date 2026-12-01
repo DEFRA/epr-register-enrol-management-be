@@ -551,6 +551,11 @@ public sealed class WorkItemService : IWorkItemService
             var itemSite = site.DeepClone().AsBsonDocument;
             // The work item's own TypeId says which type it is.
             itemSite.Remove(SubmissionPayload.SiteTypeIdField);
+            // RA-681: always saved, so a site sent without it is registered, not unknown.
+            if (!itemSite.TryGetValue(SubmissionPayload.SiteSelectedField, out var selected) || !selected.IsBoolean)
+            {
+                itemSite[SubmissionPayload.SiteSelectedField] = false;
+            }
             var itemPayload = requestFields.DeepClone().AsBsonDocument;
             itemPayload[SubmissionPayload.SiteField] = itemSite;
             itemPayload[SubmissionPayload.SubmissionReferenceField] = submissionReference;
