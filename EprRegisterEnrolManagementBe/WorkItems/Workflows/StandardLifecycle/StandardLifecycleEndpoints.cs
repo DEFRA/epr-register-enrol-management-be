@@ -31,6 +31,8 @@ internal static class StandardLifecycleEndpoints
     public const string LogDecisionProblemTitle = "Could not record decision";
     public const string ConfirmContactProblemTitle = "Could not confirm applicant contact";
     public const string ChangeValidFromProblemTitle = "Could not change the valid from date";
+    public const string CardPaymentProblemTitle = "Could not record the card payment";
+    public const string CardPaymentIncompleteErrorCode = "card-payment-incomplete";
 
     /// <summary>
     /// RA-800: the change-valid-from endpoint owns its validation too. A legitimate
@@ -54,7 +56,7 @@ internal static class StandardLifecycleEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes))
             .RequireAuthorization();
 
-        // RA-834: the operator backend records a confirmed GOV.UK Pay card payment on a charged work item.
+        // RA-720: the operator backend records a confirmed GOV.UK Pay card payment on a charged work item.
         group
             .MapPost("/{id:guid}/card-payment", RecordCardPayment)
             .WithName("RecordWorkItemCardPayment")
@@ -161,7 +163,7 @@ internal static class StandardLifecycleEndpoints
         }
 
         var related = await RelatedWorkItemsAsync(workItem, persistence, strategies, cancellationToken);
-        // RA-834: a card payment already confirmed by GOV.UK Pay supplies the payment date, so none is asked for.
+        // RA-720: a card payment already confirmed by GOV.UK Pay supplies the payment date, so none is asked for.
         var cardPayment = strategy.TakesPaymentDate ? CardPaymentDetails.Read(workItem.Payload) : null;
         return TypedResults.Ok(
             new DulyMakeDetailsResponse(
@@ -183,8 +185,11 @@ internal static class StandardLifecycleEndpoints
     }
 
     /// <summary>
-    /// RA-834: records a GOV.UK Pay card payment the operator backend has confirmed. Sets the work item's payment
-    /// date to the day it was paid. A repeat of the same payment is a 200 that changes nothing.
+    /// RA-720: records a GOV.UK Pay card payment the operator backend has confirmed. Sets the work item's payment
+    /// date to the day it was paid, unless it is already past duly making. A repeat of the same payment is a 200 that
+    /// changes nothing. Shape validation happens here, as for <see cref="ChangeValidFrom"/>, so an incomplete body is
+    /// a 400 (<c>card-payment-incomplete</c>); an amount that isn't the work item's charge is a 400
+    /// (<c>card-payment-amount-mismatch</c>); a different payment for an item already paid by card is a 409.
     /// </summary>
     public static async Task<Results<Ok<WorkItemResponse>, NotFound, ProblemHttpResult>> RecordCardPayment(
         [FromRoute] Guid id,
@@ -195,17 +200,25 @@ internal static class StandardLifecycleEndpoints
         CancellationToken cancellationToken
     )
     {
-        var result = await cardPayments.RecordAsync(
-            id,
-            request ?? new CardPaymentRequest(null, null, null, null, null),
-            httpContext.User,
-            cancellationToken
-        );
+        if (CardPaymentDetails.From(request) is not { } details)
+        {
+            return TypedResults.Problem(
+                title: CardPaymentProblemTitle,
+                detail: "A card payment needs amountPence, totalPaidPence, paidAt and govUkPayPaymentId.",
+                statusCode: StatusCodes.Status400BadRequest,
+                extensions: new Dictionary<string, object?>
+                {
+                    [StandardLifecycleProblems.ErrorCodeKey] = CardPaymentIncompleteErrorCode,
+                }
+            );
+        }
+
+        var result = await cardPayments.RecordAsync(id, details, httpContext.User, cancellationToken);
         if (result.IsSuccess)
             return TypedResults.Ok(WorkItemEndpoints.ToResponse(engine.Project(result.WorkItem!)));
         return result.FailureCode == WorkItemActionFailureCode.WorkItemNotFound
             ? TypedResults.NotFound()
-            : StandardLifecycleProblems.ServiceFailure(result, "Could not record the card payment");
+            : StandardLifecycleProblems.ServiceFailure(result, CardPaymentProblemTitle);
     }
 
     /// <summary>
@@ -448,7 +461,7 @@ internal sealed record DulyMakeDetailsResponse(
     DulyMakeCardPaymentResponse? CardPayment = null
 );
 
-/// <summary>RA-834: the card payment GOV.UK Pay confirmed, when there is one: the duly make takes no payment date.</summary>
+/// <summary>RA-720: the card payment GOV.UK Pay confirmed, when there is one: the duly make takes no payment date.</summary>
 internal sealed record DulyMakeCardPaymentResponse(
     int AmountPence,
     int TotalPaidPence,

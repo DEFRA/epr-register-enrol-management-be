@@ -136,6 +136,14 @@ public enum WorkItemActionFailureCode
     /// was changed.
     /// </summary>
     AccreditationYearUnavailable,
+
+    /// <summary>
+    /// RA-720: a card payment whose amount is not the work item's own charge
+    /// (or whose charge can't be read). A client error (400) carrying an
+    /// <see cref="WorkItemActionResult.ErrorCode"/>: a retry would be refused
+    /// the same way, so it is not a conflict. Nothing was changed.
+    /// </summary>
+    CardPaymentAmountMismatch,
 }
 
 /// <summary>

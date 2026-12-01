@@ -6,7 +6,7 @@ using MongoDB.Bson;
 namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
 /// <summary>
-/// RA-834: a GOV.UK Pay card payment the operator backend has confirmed for a work item, kept on the payload as
+/// RA-720: a GOV.UK Pay card payment the operator backend has confirmed for a work item, kept on the payload as
 /// <c>cardPayment</c>. One card payment can cover every work item in a submission: <see cref="AmountPence"/> is
 /// this work item's charge and <see cref="TotalPaidPence"/> what the operator paid for the whole submission.
 /// </summary>
@@ -53,9 +53,29 @@ internal sealed record CardPaymentDetails(
             return null;
         }
     }
+
+    /// <summary>The payment a request describes, or null when any part of it is missing.</summary>
+    public static CardPaymentDetails? From(CardPaymentRequest? request) =>
+        request
+            is
+        {
+            AmountPence: > 0 and var amount,
+            TotalPaidPence: > 0 and var total,
+            PaidAt: { } paidAt,
+            GovUkPayPaymentId: { } paymentId,
+        }
+        && !string.IsNullOrWhiteSpace(paymentId)
+            ? new CardPaymentDetails(
+                amount,
+                total,
+                request.PaymentReference,
+                DateTime.SpecifyKind(paidAt.ToUniversalTime(), DateTimeKind.Utc),
+                paymentId
+            )
+            : null;
 }
 
-/// <summary>RA-834: <c>POST /work-items/{id}/card-payment</c> body, sent by the operator backend.</summary>
+/// <summary>RA-720: <c>POST /work-items/{id}/card-payment</c> body, sent by the operator backend.</summary>
 internal sealed record CardPaymentRequest(
     int? AmountPence,
     int? TotalPaidPence,
@@ -64,12 +84,15 @@ internal sealed record CardPaymentRequest(
     string? GovUkPayPaymentId
 );
 
-/// <summary>RA-834: records a confirmed GOV.UK Pay card payment on a charged work item.</summary>
+/// <summary>
+/// RA-720: records a confirmed GOV.UK Pay card payment on a charged work item. The request's shape is checked
+/// before this is called (<see cref="CardPaymentDetails.From"/>), so an incomplete one is a 400, not a conflict.
+/// </summary>
 internal interface ICardPaymentService
 {
     Task<WorkItemActionResult> RecordAsync(
         Guid workItemId,
-        CardPaymentRequest request,
+        CardPaymentDetails details,
         ClaimsPrincipal user,
         CancellationToken cancellationToken = default
     );
@@ -86,21 +109,22 @@ internal sealed class CardPaymentService(
     private const string AuditAction = "card-payment-recorded";
     private const string AuditActionDisplayName = "Card payment received";
 
+    // The states a work item is in before it has been duly made: the card payment's date becomes its payment date.
+    // Past them (duly made, withdrawn, refused and so on) a date decisions were based on is not rewritten.
+    private static readonly HashSet<string> s_beforeDulyMade = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "submitted",
+        StandardUpdatedOrigin.StateId,
+        StandardQueryActions.QueriedStateId,
+    };
+
     public async Task<WorkItemActionResult> RecordAsync(
         Guid workItemId,
-        CardPaymentRequest request,
+        CardPaymentDetails details,
         ClaimsPrincipal user,
         CancellationToken cancellationToken = default
     )
     {
-        if (DetailsFrom(request) is not { } details)
-        {
-            return WorkItemActionResult.Failure(
-                WorkItemActionFailureCode.InvalidTransition,
-                "A card payment needs amountPence, totalPaidPence, paidAt and govUkPayPaymentId."
-            );
-        }
-
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             var workItem = await persistence.GetByIdAsync(workItemId, cancellationToken);
@@ -137,49 +161,42 @@ internal sealed class CardPaymentService(
         throw new InvalidOperationException("Card payment loop exited unexpectedly.");
     }
 
-    // The payment the request describes, or null when any part of it is missing.
-    private static CardPaymentDetails? DetailsFrom(CardPaymentRequest request) =>
-        request
-            is
-        {
-            AmountPence: > 0 and var amount,
-            TotalPaidPence: > 0 and var total,
-            PaidAt: { } paidAt,
-            GovUkPayPaymentId: { } paymentId,
-        }
-        && !string.IsNullOrWhiteSpace(paymentId)
-            ? new CardPaymentDetails(
-                amount,
-                total,
-                request.PaymentReference,
-                DateTime.SpecifyKind(paidAt.ToUniversalTime(), DateTimeKind.Utc),
-                paymentId
-            )
-            : null;
-
     // The answer when the work item can't take this payment, or already has it; null when it should be recorded.
     private WorkItemActionResult? Settled(Guid workItemId, WorkItem? workItem, CardPaymentDetails details)
     {
         if (workItem is null)
             return WorkItemActionResult.Failure(WorkItemActionFailureCode.WorkItemNotFound, $"No work item has id '{workItemId}'.");
 
-        if (strategies.Find(workItem.TypeId) is not { TakesPaymentDate: true })
+        if (strategies.Find(workItem.TypeId) is not { TakesPaymentDate: true } strategy)
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.UnknownAction,
                 $"Work item {workItemId} of type '{workItem.TypeId}' is not charged, so takes no card payment."
             );
 
         // A retry of the same payment changes nothing; a different payment for an already paid item is refused.
-        return CardPaymentDetails.Read(workItem.Payload) switch
-        {
-            null => null,
-            var existing when existing.GovUkPayPaymentId == details.GovUkPayPaymentId => WorkItemActionResult.Success(workItem),
-            var existing => WorkItemActionResult.Failure(
-                WorkItemActionFailureCode.InvalidTransition,
-                $"Work item {workItemId} has already been paid by card ({existing.GovUkPayPaymentId})."
-            ),
-        };
+        if (CardPaymentDetails.Read(workItem.Payload) is { } existing)
+            return existing.GovUkPayPaymentId == details.GovUkPayPaymentId
+                ? WorkItemActionResult.Success(workItem)
+                : WorkItemActionResult.Failure(
+                    WorkItemActionFailureCode.InvalidTransition,
+                    $"Work item {workItemId} has already been paid by card ({existing.GovUkPayPaymentId})."
+                );
+
+        // Paid in full means this work item's own charge: once a card payment is recorded, duly making asks for no
+        // payment date, so a payment of any other amount (or one whose charge can't be read) is refused.
+        var charge = strategy.ReadChargePence(workItem);
+        return charge == details.AmountPence
+            ? null
+            : WorkItemActionResult.Failure(
+                WorkItemActionFailureCode.CardPaymentAmountMismatch,
+                $"Work item {workItemId} is charged {charge?.ToString(CultureInfo.InvariantCulture) ?? "an unknown amount"} pence, "
+                    + $"but the card payment is for {details.AmountPence.ToString(CultureInfo.InvariantCulture)}.",
+                CardPaymentAmountMismatchErrorCode
+            );
     }
+
+    /// <summary>The <c>errorCode</c> of a card payment refused because its amount isn't the work item's charge.</summary>
+    public const string CardPaymentAmountMismatchErrorCode = "card-payment-amount-mismatch";
 
     private void Apply(WorkItem workItem, CardPaymentDetails details, ClaimsPrincipal user)
     {
@@ -187,7 +204,8 @@ internal sealed class CardPaymentService(
         var paidOn = details.PaidOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var payload = (workItem.Payload ?? new BsonDocument()).DeepClone().AsBsonDocument;
         payload[CardPaymentDetails.Field] = details.ToBson();
-        payload[IStandardDulyMakingRules.PaymentDateField] = paidOn;
+        if (s_beforeDulyMade.Contains(workItem.StateId) && payload.GetValue(IStandardDulyMakingRules.PaymentDateField, BsonNull.Value).IsBsonNull)
+            payload[IStandardDulyMakingRules.PaymentDateField] = paidOn;
         workItem.ReplacePayload(payload);
         workItem.LastModifiedAt = now;
         workItem.AuditLog.Add(

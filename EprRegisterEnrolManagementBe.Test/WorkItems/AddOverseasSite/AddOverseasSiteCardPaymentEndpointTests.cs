@@ -9,17 +9,17 @@ using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactor
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 
 /// <summary>
-/// RA-834: the operator backend records a GOV.UK Pay card payment on an add-ORS work item
+/// RA-720: the operator backend records a GOV.UK Pay card payment on an add-ORS work item
 /// (<c>POST /work-items/{id}/card-payment</c>), after which duly making takes the card payment's date and asks for none.
 /// </summary>
 public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixture fixture)
 {
     private static readonly DateTime PaidAt = new(2026, 11, 30, 14, 26, 53, DateTimeKind.Utc);
 
-    private static object CardPayment(string govUkPayPaymentId = "govpay-1") =>
+    private static object CardPayment(string govUkPayPaymentId = "govpay-1", int amountPence = SiteChargePence) =>
         new
         {
-            amountPence = SiteChargePence,
+            amountPence,
             totalPaidPence = SiteChargePence * 2,
             paymentReference = "PR/PK/EXP/50019",
             paidAt = PaidAt,
@@ -112,9 +112,55 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
             ct
         );
 
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal("card-payment-incomplete", problem.GetProperty("errorCode").GetString());
         var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
         Assert.False(item!.Payload.Contains("cardPayment"));
+    }
+
+    [Theory]
+    [InlineData(SiteChargePence - 100)]
+    [InlineData(SiteChargePence + 100)]
+    public async Task A_card_payment_that_is_not_the_work_items_charge_is_refused(int amountPence)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, $"card-pay-short-{Guid.NewGuid()}", siteCount: 1, ct);
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/{ids[0]}/card-payment",
+            CardPayment(amountPence: amountPence),
+            ct
+        );
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal("card-payment-amount-mismatch", problem.GetProperty("errorCode").GetString());
+        var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
+        Assert.False(item!.Payload.Contains("cardPayment"));
+        Assert.False(item.Payload.Contains("paymentDate"));
+        Assert.DoesNotContain(item.AuditLog, a => a.Action == "card-payment-recorded");
+    }
+
+    [Fact]
+    public async Task A_card_payment_after_duly_making_is_recorded_but_keeps_the_entered_payment_date()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, "card-pay-late", siteCount: 1, ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, ids[0], ct)).StatusCode);
+
+        var response = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
+        Assert.Equal("duly-made", item!.StateId);
+        Assert.Equal(PaymentDate.ToString("yyyy-MM-dd"), item.Payload["paymentDate"].AsString);
+        Assert.Equal("govpay-1", item.Payload["cardPayment"]["govUkPayPaymentId"].AsString);
+        Assert.Single(item.AuditLog, a => a.Action == "card-payment-recorded");
     }
 
     [Fact]

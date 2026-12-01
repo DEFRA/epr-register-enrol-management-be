@@ -97,7 +97,7 @@ internal sealed class StandardDulyMakingService(
     private const int MaxAttempts = 3;
     private const string FromStateId = "submitted";
     private const string ToStateId = "duly-made";
-    private const string ActionId = "duly-make";
+    internal const string ActionId = "duly-make";
     private const string ActionDisplayName = "Duly make";
     private const string ContinueReviewActionId = "continue-review-during-duly-making";
     private const string AnchoredToPaymentDate = "payment-date";
@@ -365,7 +365,7 @@ internal sealed class StandardDulyMakingService(
                 : NotTaken(workItem);
         }
 
-        // RA-834: GOV.UK Pay has confirmed a card payment, so its date is the payment date and none is entered.
+        // RA-720: GOV.UK Pay has confirmed a card payment, so its date is the payment date and none is entered.
         if (CardPaymentDetails.Read(workItem.Payload) is { } cardPayment)
         {
             return string.IsNullOrWhiteSpace(enteredPaymentDate)
