@@ -137,5 +137,7 @@ public sealed record OperatorJourneyStatusChange(
     string ActionId,
     string ActionDisplayName,
     DateTime OccurredAt,
-    DateOnly? EffectiveDate = null
+    DateOnly? EffectiveDate = null,
+    // RA-834: on a duly make, the payment date it recorded (entered for a bank transfer, or the card payment's).
+    DateOnly? PaymentDate = null
 );

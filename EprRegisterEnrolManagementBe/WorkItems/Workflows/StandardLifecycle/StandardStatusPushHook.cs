@@ -197,7 +197,8 @@ internal sealed class StandardStatusPushHook(
             ResolveStateDisplayName(workItem, workItem.StateId),
             actionId,
             ResolveActionDisplayName(workItem, actionId),
-            workItem.LastModifiedAt);
+            workItem.LastModifiedAt,
+            PaymentDate: DulyMakePaymentDate(workItem, actionId));
 
         // RA-519 follow-up: snapshot the allow-listed propagated headers
         // (tracing/correlation ids only) while still inside the request's
@@ -485,5 +486,18 @@ internal sealed class StandardStatusPushHook(
         }
 
         return actionId;
+    }
+
+    // RA-834: a duly make tells the operator backend the payment date it recorded, so a payment the operator
+    // backend never saw (a bank transfer) is recorded there too.
+    private static DateOnly? DulyMakePaymentDate(WorkItem workItem, string actionId)
+    {
+        if (!string.Equals(actionId, "duly-make", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var value = workItem.Payload?.GetValue(IStandardDulyMakingRules.PaymentDateField, MongoDB.Bson.BsonNull.Value);
+        return value is { IsString: true }
+            && DateOnly.TryParseExact(value.AsString, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date)
+            ? date
+            : null;
     }
 }

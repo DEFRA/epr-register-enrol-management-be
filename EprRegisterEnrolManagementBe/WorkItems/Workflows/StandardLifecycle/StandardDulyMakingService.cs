@@ -365,6 +365,17 @@ internal sealed class StandardDulyMakingService(
                 : NotTaken(workItem);
         }
 
+        // RA-834: GOV.UK Pay has confirmed a card payment, so its date is the payment date and none is entered.
+        if (CardPaymentDetails.Read(workItem.Payload) is { } cardPayment)
+        {
+            return string.IsNullOrWhiteSpace(enteredPaymentDate)
+                ? new PaymentDateCheck(cardPayment.PaidOn, null)
+                : Refused(
+                    StandardDulyMakingValidator.CodeNotTaken,
+                    $"Work item {workItem.Id} has been paid by card, so its duly make takes no payment date."
+                );
+        }
+
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
         var validation = StandardDulyMakingValidator.Validate(enteredPaymentDate, today);
         return validation.IsValid

@@ -54,6 +54,14 @@ internal static class StandardLifecycleEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes))
             .RequireAuthorization();
 
+        // RA-834: the operator backend records a confirmed GOV.UK Pay card payment on a charged work item.
+        group
+            .MapPost("/{id:guid}/card-payment", RecordCardPayment)
+            .WithName("RecordWorkItemCardPayment")
+            .DisableValidation()
+            .WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes))
+            .RequireAuthorization();
+
         group
             .MapPost("/{id:guid}/decision", LogDecision)
             .WithName("LogWorkItemDecision")
@@ -153,9 +161,51 @@ internal static class StandardLifecycleEndpoints
         }
 
         var related = await RelatedWorkItemsAsync(workItem, persistence, strategies, cancellationToken);
+        // RA-834: a card payment already confirmed by GOV.UK Pay supplies the payment date, so none is asked for.
+        var cardPayment = strategy.TakesPaymentDate ? CardPaymentDetails.Read(workItem.Payload) : null;
         return TypedResults.Ok(
-            new DulyMakeDetailsResponse(id, strategy.ReadChargePence(workItem), strategy.TakesPaymentDate, related)
+            new DulyMakeDetailsResponse(
+                id,
+                strategy.ReadChargePence(workItem),
+                strategy.TakesPaymentDate && cardPayment is null,
+                related,
+                cardPayment is null
+                    ? null
+                    : new DulyMakeCardPaymentResponse(
+                        cardPayment.AmountPence,
+                        cardPayment.TotalPaidPence,
+                        cardPayment.PaymentReference,
+                        cardPayment.PaidOn.ToString("yyyy-MM-dd"),
+                        cardPayment.GovUkPayPaymentId
+                    )
+            )
         );
+    }
+
+    /// <summary>
+    /// RA-834: records a GOV.UK Pay card payment the operator backend has confirmed. Sets the work item's payment
+    /// date to the day it was paid. A repeat of the same payment is a 200 that changes nothing.
+    /// </summary>
+    public static async Task<Results<Ok<WorkItemResponse>, NotFound, ProblemHttpResult>> RecordCardPayment(
+        [FromRoute] Guid id,
+        HttpContext httpContext,
+        [FromBody] CardPaymentRequest? request,
+        [FromServices] ICardPaymentService cardPayments,
+        [FromServices] IWorkItemService engine,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = await cardPayments.RecordAsync(
+            id,
+            request ?? new CardPaymentRequest(null, null, null, null, null),
+            httpContext.User,
+            cancellationToken
+        );
+        if (result.IsSuccess)
+            return TypedResults.Ok(WorkItemEndpoints.ToResponse(engine.Project(result.WorkItem!)));
+        return result.FailureCode == WorkItemActionFailureCode.WorkItemNotFound
+            ? TypedResults.NotFound()
+            : StandardLifecycleProblems.ServiceFailure(result, "Could not record the card payment");
     }
 
     /// <summary>
@@ -394,5 +444,15 @@ internal sealed record DulyMakeDetailsResponse(
     Guid WorkItemId,
     int? ChargePence,
     bool TakesPaymentDate,
-    IReadOnlyList<RelatedWorkItemResponse> RelatedWorkItems
+    IReadOnlyList<RelatedWorkItemResponse> RelatedWorkItems,
+    DulyMakeCardPaymentResponse? CardPayment = null
+);
+
+/// <summary>RA-834: the card payment GOV.UK Pay confirmed, when there is one: the duly make takes no payment date.</summary>
+internal sealed record DulyMakeCardPaymentResponse(
+    int AmountPence,
+    int TotalPaidPence,
+    string? PaymentReference,
+    string PaymentDate,
+    string GovUkPayPaymentId
 );

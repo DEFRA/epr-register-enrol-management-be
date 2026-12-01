@@ -35,6 +35,12 @@ internal static class StandardLifecycleServiceCollectionExtensions
             Logger<StandardDulyMakingService>(sp),
             new StandardLifecycleStrategies<IStandardDulyMakingRules>(sp.GetServices<IStandardLifecycleStrategy>())
         ));
+        services.AddSingleton<ICardPaymentService>(sp => new CardPaymentService(
+            sp.GetRequiredService<IWorkItemPersistence>(),
+            sp.GetRequiredService<StandardLifecycleStrategies>(),
+            sp.GetRequiredService<TimeProvider>(),
+            Logger<CardPaymentService>(sp)
+        ));
         services.AddSingleton<IStandardLogDecisionService>(sp => new StandardLogDecisionService(
             sp.GetRequiredService<IWorkItemPersistence>(),
             sp.GetRequiredService<IWorkItemService>(),
