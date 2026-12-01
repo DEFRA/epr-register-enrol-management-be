@@ -189,6 +189,7 @@ internal sealed class StandardStatusPushHook(
         // services (adapter, audit appender) fresh, since it runs after this
         // request — and its DI scope — has ended.
         var workItemId = workItem.Id;
+        var paymentDate = DulyMakePaymentDate(workItem, actionId);
         var change = new OperatorJourneyStatusChange(
             workItemId,
             correlationId,
@@ -198,7 +199,9 @@ internal sealed class StandardStatusPushHook(
             actionId,
             ResolveActionDisplayName(workItem, actionId),
             workItem.LastModifiedAt,
-            PaymentDate: DulyMakePaymentDate(workItem, actionId));
+            PaymentDate: paymentDate,
+            PaymentRecordedById: paymentDate is null ? null : user.FindFirstValue("user:id"),
+            PaymentRecordedByName: paymentDate is null ? null : user.FindFirstValue("user:name"));
 
         // RA-519 follow-up: snapshot the allow-listed propagated headers
         // (tracing/correlation ids only) while still inside the request's

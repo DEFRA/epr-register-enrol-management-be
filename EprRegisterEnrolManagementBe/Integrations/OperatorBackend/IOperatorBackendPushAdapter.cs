@@ -139,5 +139,8 @@ public sealed record OperatorJourneyStatusChange(
     DateTime OccurredAt,
     DateOnly? EffectiveDate = null,
     // RA-834: on a duly make, the payment date it recorded (entered for a bank transfer, or the card payment's).
-    DateOnly? PaymentDate = null
+    DateOnly? PaymentDate = null,
+    // RA-834: on a duly make that recorded a payment date, the caseworker who recorded it.
+    string? PaymentRecordedById = null,
+    string? PaymentRecordedByName = null
 );
