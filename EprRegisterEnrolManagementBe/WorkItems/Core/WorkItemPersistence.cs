@@ -919,9 +919,10 @@ public sealed class WorkItemPersistence
         return result.ModifiedCount > 0;
     }
 
-    // RA-764: the same dotted-path / operator guard as the other payload-field
-    // methods, kept as its own helper so RA-764's methods can be removed with
-    // it without touching the others.
+    // The same dotted-path / operator guard as the other payload-field methods,
+    // for FindByPayloadFieldAsync and CompareAndSetPayloadFieldAsync. Both
+    // came with RA-764; FindByPayloadFieldAsync (and so this guard) stays when
+    // RA-764 goes, because the accreditation number correction uses it.
     private static void ThrowIfNotSinglePayloadField(string fieldName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldName);

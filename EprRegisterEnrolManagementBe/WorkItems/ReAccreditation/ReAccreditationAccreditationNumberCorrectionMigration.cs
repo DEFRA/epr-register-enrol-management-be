@@ -20,7 +20,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 ///   <c>Apply</c>. Any other value logs an error and does nothing.</item>
 ///   <item><c>Ticket</c>: the ticket that asked for the correction, a Jira key
 ///   such as <c>RA-785</c> or an incident such as <c>INC1234567</c>. It is the
-///   audit entry's reason, and starts every log line.</item>
+///   audit entry's reason and, once the config is valid, starts every log
+///   line.</item>
 ///   <item><c>OldNumber</c> and <c>NewNumber</c>: the number the work item
 ///   holds now and the number it should hold. Both must be real-format
 ///   accreditation numbers with the same year, agency, process and material;
@@ -98,8 +99,8 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         Apply,
     }
 
-    // The same names as the operator backend's migration, so the two read the
-    // same in the logs and tests.
+    // The same names as the operator backend's migration's outcomes, so the
+    // two services' tests read the same.
     internal enum Outcome
     {
         Off,
@@ -173,11 +174,12 @@ internal sealed class ReAccreditationAccreditationNumberCorrectionMigration(
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Planning writes nothing and the write is atomic, so nothing was
-            // written; the next start plans again. The type only: a driver
-            // message can quote a document.
+            // Planning writes nothing and the write is one atomic update, so
+            // nothing more was written. (A write-concern or network error can
+            // arrive after the update was applied; the next start then finds it
+            // already done.) The type only: a driver message can quote a document.
             logger.LogError(
-                "{Ticket} Accreditation number correction failed with {ExceptionType}; the number was not corrected.",
+                "{Ticket} Accreditation number correction failed with {ExceptionType}; nothing more was written.",
                 correction.Ticket,
                 ex.GetType().Name
             );

@@ -158,5 +158,7 @@ name.
 ## Removal
 
 One-off: once applied in prod, remove the migration, its tests, this runbook
-and the two `IWorkItemPersistence` methods only it calls
-(`FindByPayloadFieldAsync`, `CompareAndSetPayloadFieldAsync`), as RA-691 did.
+and `IWorkItemPersistence.CompareAndSetPayloadFieldAsync`, which only it calls.
+Keep `FindByPayloadFieldAsync` and its `ThrowIfNotSinglePayloadField` guard:
+the accreditation number correction (RA-785), which stays, finds its work
+item with it.

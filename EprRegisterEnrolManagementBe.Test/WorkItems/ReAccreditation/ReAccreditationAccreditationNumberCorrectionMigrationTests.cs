@@ -164,6 +164,9 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
     [InlineData(Ticket, OldNumber, "A27WR9999990456PL", "year, agency or process")]
     [InlineData(Ticket, OldNumber, "A27EX9999990456PL", "year, agency or process")]
     [InlineData(Ticket, OldNumber, "A27ER9999990456GR", "different materials")]
+    // A non-ASCII digit (Arabic-Indic three) is not a digit here.
+    [InlineData(Ticket, OldNumber, "A27ER999999045\u0663PL", "NewNumber")]
+    [InlineData("RA-\u0663", OldNumber, NewNumber, "Ticket")]
     public async Task Settings_that_cannot_be_used_log_an_error_and_do_nothing(
         string? ticket,
         string? oldNumber,
@@ -466,6 +469,34 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         Assert.DoesNotContain("could quote a document", error.Message, StringComparison.Ordinal);
     }
 
+    // The audit entry's "by" name carries whichever ticket asked for it.
+    [Fact]
+    public async Task The_audit_entry_names_the_ticket_that_asked_for_it()
+    {
+        var item = await SeedAsync(OldNumber);
+
+        await RunAsync(BuildSut(ticket: "INC1234567"));
+
+        var entry = (await ReloadAsync(item)).AuditLog[^1];
+        Assert.Equal("Migration: INC1234567 accreditation number correction", entry.CreatedByName);
+        Assert.Equal("INC1234567", entry.Details!["reason"]);
+    }
+
+    // Shutting down mid-run isn't a failure to report: the exception goes on to
+    // the runner, which stops.
+    [Fact]
+    public async Task A_failure_while_shutting_down_is_not_caught()
+    {
+        await SeedAsync(OldNumber);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            BuildSut().RunAsync(new FailingPersistence(_persistence, failTheRead: true), cancelled.Token)
+        );
+        Assert.DoesNotContain(_logger.Records, r => r.Level == LogLevel.Error);
+    }
+
     [Fact]
     public async Task ApplyAsync_runs_the_migration()
     {
@@ -492,7 +523,7 @@ public sealed class ReAccreditationAccreditationNumberCorrectionMigrationTests :
         }
     }
 
-    /// <summary>Fails the migration's write.</summary>
+    /// <summary>Fails the migration's read (planning) or its write.</summary>
     private sealed class FailingPersistence(WorkItemPersistence inner, bool failTheRead)
         : ForwardingWorkItemPersistence(inner)
     {

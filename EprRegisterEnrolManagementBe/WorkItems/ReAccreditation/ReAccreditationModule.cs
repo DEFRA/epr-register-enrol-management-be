@@ -221,9 +221,8 @@ internal sealed class ReAccreditationModule : IWorkItemModule
         // register unconditionally. Writes only payload.accreditationId plus an
         // audit entry; no state change.
         services.AddSingleton<IWorkItemMigration, ReAccreditationAccreditationNumberCorrectionMigration>();
-        // RA-764: one-off rename of organisation 500069's 2027 cases. Gated like
-        // the correction above (off by default, spot-check required, dry run unless apply is
-        // set). A hosted LIFECYCLE service rather than an IWorkItemMigration so
+        // RA-764: one-off rename of organisation 500069's 2027 cases. Off by
+        // default, spot-check required, dry run unless Apply is set. A hosted LIFECYCLE service rather than an IWorkItemMigration so
         // it runs in StartedAsync, after TestOrganisationFixtureHostedService
         // has reset the e2e fixtures; see the class remarks. No audit entry.
         services.AddHostedService<ReAccreditationOrganisationNameCorrectionMigration>();

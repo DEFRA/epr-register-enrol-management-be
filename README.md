@@ -415,20 +415,24 @@ migration and settings and applies first.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Migrations__AccreditationNumberCorrection__Mode` | `Off` | `Off`, `DryRun` or `Apply`. Anything else logs an error and does nothing |
-| `Migrations__AccreditationNumberCorrection__Ticket` | _(blank)_ | A Jira key (`RA-785`) or an incident (`INC1234567`). The audit entry's reason; starts every log line |
+| `Migrations__AccreditationNumberCorrection__Ticket` | _(blank)_ | A Jira key (`RA-785`) or an incident (`INC1234567`). The audit entry's reason; once the config is valid, starts every log line |
 | `Migrations__AccreditationNumberCorrection__OldNumber` | _(blank)_ | The number the work item holds now |
 | `Migrations__AccreditationNumberCorrection__NewNumber` | _(blank)_ | The number it should hold: same year, agency, process and material |
 | `Migrations__AccreditationNumberCorrection__SpotCheckConfirmedBy` | _(blank)_ | Whoever reviewed the dry run. `Apply` without it runs as a dry run. Not logged |
 
 Per correction: `DryRun` and check the `DRY RUN would correct` line; then, once
 the backend has logged `APPLIED`, `Apply` here and check the `APPLIED` line and
-the Application history entry; then set `Mode=Off`. Every line starts with the
-ticket.
+the Application history entry; then set `Mode=Off`. Once the config is valid,
+every line starts with the ticket. The work-item migration runner logs
+`Applying work item migration: {MigrationName}` before it runs.
 
-**Migrations are temporary** (except the correction above). Once a migration has run in every environment,
-delete it (and its registration) but leave the harness in place for the next
-one. Confirm it ran from the `Running startup migration {Migration}` /
-`Startup migration {Migration} complete` log lines before removing it.
+**Migrations are temporary** (except the correction above). Once a migration
+has run in every environment, delete it (and its registration) but leave the
+harness in place for the next one. Confirm a `StartupMigrationRunner` migration
+ran from the `Running startup migration {Migration}` / `Startup migration
+{Migration} complete` log lines, and an `IWorkItemMigration` from the runner's
+`Applying work item migration: {MigrationName}` line and the migration's own,
+before removing it.
 
 ## Licence
 
