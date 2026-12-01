@@ -39,6 +39,9 @@ internal sealed class UpdateOverseasSiteType : IWorkItemType
 
     public bool SplitsSubmissionPerSite => true;
 
+    /// <summary>RA-681: the operator backend only accepts an update to an approved ORS.</summary>
+    public bool DefaultSiteSelected => true;
+
     /// <summary>RA-682 AC05: no charge, so nothing is paid and there is no payment reference.</summary>
     public IReadOnlyCollection<string> RequiredSubmissionFields => SubmissionPayload.UnchargedRequiredFields;
 

@@ -150,34 +150,62 @@ public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
 
     // RA-681: management-fe labels an ORS update "approved" or "registered" from
     // its site's selected flag, so each work item keeps the flag the operator
-    // sent, and a site sent without a usable one is saved as registered.
+    // sent.
     [Theory]
-    [InlineData(null)]
-    [InlineData("null")]
-    [InlineData("\"true\"")]
-    public async Task Each_work_item_has_a_selected_flag_false_unless_one_was_sent(string? unusable)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Each_work_item_keeps_the_selected_flag_it_was_sent_with(bool sent)
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
         var request = MixedRequest("request-selected");
-        Sites(request)[0]!["selected"] = true;
-        Sites(request)[1]!["selected"] = false;
-        Sites(request)[2]!.AsObject().Remove("selected");
-        if (unusable is not null)
+        foreach (var site in Sites(request))
         {
-            Sites(request)[2]!["selected"] = JsonNode.Parse(unusable);
+            site!["selected"] = sent;
         }
 
         var body = await PostCreatedAsync(client, request);
 
-        var stored = new List<BsonDocument>();
+        Assert.All(await StoredSelectedAsync(factory, body), selected => Assert.Equal((BsonBoolean)sent, selected));
+    }
+
+    // RA-681: a site sent without a usable flag takes its own type's: an add's
+    // ORS is registered, and only an approved ORS can be updated.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("null")]
+    [InlineData("\"false\"")]
+    public async Task A_work_item_sent_without_a_usable_selected_flag_takes_its_types(string? unusable)
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var request = MixedRequest("request-not-selected");
+        foreach (var site in Sites(request))
+        {
+            site!.AsObject().Remove("selected");
+            if (unusable is not null)
+            {
+                site["selected"] = JsonNode.Parse(unusable);
+            }
+        }
+
+        var body = await PostCreatedAsync(client, request);
+
+        // The add, then the two updates.
+        Assert.Equal(
+            [BsonBoolean.False, BsonBoolean.True, BsonBoolean.True],
+            await StoredSelectedAsync(factory, body)
+        );
+    }
+
+    private static async Task<List<BsonValue>> StoredSelectedAsync(OverseasSiteAppFactory factory, JsonElement body)
+    {
+        var stored = new List<BsonValue>();
         foreach (var id in WorkItemIds(body))
         {
-            stored.Add((await factory.Persistence.GetByIdAsync(id, Ct))!.Payload["site"].AsBsonDocument);
+            stored.Add((await factory.Persistence.GetByIdAsync(id, Ct))!.Payload["site"]["selected"]);
         }
-        Assert.True(stored[0]["selected"].AsBoolean);
-        Assert.False(stored[1]["selected"].AsBoolean);
-        Assert.Equal(BsonBoolean.False, stored[2]["selected"]);
+        return stored;
     }
 
     // The replay guard is still keyed on the request's typeId.

@@ -22,6 +22,7 @@ public sealed class UpdateOverseasSiteTypeTests
         Assert.Equal(WorkItemCategories.InYearChange, type.Category);
         Assert.Equal("ORS", type.InYearChangeCode);
         Assert.True(type.SplitsSubmissionPerSite);
+        Assert.True(type.DefaultSiteSelected);
         Assert.DoesNotContain(SubmissionPayload.PaymentReferenceField, type.RequiredSubmissionFields);
         Assert.Equal("v1", type.TemplateVersion);
         Assert.Equal("submitted", type.InitialState.Id);

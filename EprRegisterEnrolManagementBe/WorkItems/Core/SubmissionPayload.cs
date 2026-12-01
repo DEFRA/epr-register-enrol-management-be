@@ -21,7 +21,7 @@ internal static class SubmissionPayload
     /// <summary>
     /// RA-681: on a site, whether its ORS is approved (<c>true</c>) or
     /// registered. Always saved on a per-site work item: a site sent without
-    /// it is saved as <c>false</c>.
+    /// it takes its type's <see cref="IWorkItemType.DefaultSiteSelected"/>.
     /// </summary>
     public const string SiteSelectedField = "selected";
 
