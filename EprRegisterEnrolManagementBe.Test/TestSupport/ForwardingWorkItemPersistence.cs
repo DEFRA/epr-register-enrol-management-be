@@ -46,13 +46,6 @@ public abstract class ForwardingWorkItemPersistence(IWorkItemPersistence inner) 
         CancellationToken cancellationToken = default
     ) => Inner.SetPayloadFieldAsync(workItemId, fieldName, value, cancellationToken);
 
-    public virtual Task<IReadOnlyList<WorkItem>> FindByPayloadFieldPrefixAsync(
-        string typeId,
-        string fieldName,
-        string prefix,
-        CancellationToken cancellationToken = default
-    ) => Inner.FindByPayloadFieldPrefixAsync(typeId, fieldName, prefix, cancellationToken);
-
     public virtual Task<IReadOnlyList<WorkItem>> FindByPayloadFieldAsync(
         string typeId,
         string fieldName,

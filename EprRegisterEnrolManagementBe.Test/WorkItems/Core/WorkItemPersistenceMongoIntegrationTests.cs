@@ -1280,7 +1280,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         await _persistence.CreateAsync(item, TestContext.Current.CancellationToken);
     }
 
-    // ----------------- RA-691 FindByPayloadFieldPrefixAsync / CorrectPayloadFieldAsync -----------------
+    // ----------------- CorrectPayloadFieldAsync (accreditation number correction) -----------------
 
     private async Task<WorkItem> CreateWithAccreditationIdAsync(
         string accreditationId,
@@ -1308,44 +1308,6 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         );
         await _persistence.CreateAsync(workItem, ct);
         return workItem;
-    }
-
-    [Fact]
-    public async Task FindByPayloadFieldPrefixAsync_matches_the_literal_prefix_only_within_the_type()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var match = await CreateWithAccreditationIdAsync("A27ER5005270322PL", ct: ct);
-        await CreateWithAccreditationIdAsync("A26ER5005270246PL", ct: ct);
-        await CreateWithAccreditationIdAsync("XA27ER5005270999PL", ct: ct);
-        await CreateWithAccreditationIdAsync("A27ER5005270111PL", typeId: "other-type", ct: ct);
-
-        var found = await _persistence.FindByPayloadFieldPrefixAsync(
-            "re-accreditation",
-            "accreditationId",
-            "A27ER500527",
-            ct
-        );
-
-        var item = Assert.Single(found);
-        Assert.Equal(match.Id, item.Id);
-        // Returned in full, unlike QueryAsync.
-        Assert.Single(item.AuditLog);
-    }
-
-    [Fact]
-    public async Task FindByPayloadFieldPrefixAsync_treats_regex_metacharacters_literally()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await CreateWithAccreditationIdAsync("A27ER5005270322PL", ct: ct);
-
-        var found = await _persistence.FindByPayloadFieldPrefixAsync(
-            "re-accreditation",
-            "accreditationId",
-            "A27.*",
-            ct
-        );
-
-        Assert.Empty(found);
     }
 
     [Fact]
@@ -1425,7 +1387,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         );
     }
 
-    // RA-764: own seeding helper on purpose; PR #236 removes RA-691's.
+    // RA-764: own seeding helper, so it can be removed with RA-764's tests.
     private async Task<WorkItem> CreateWithOrganisationAsync(
         string organisationName,
         string registrationNumber,

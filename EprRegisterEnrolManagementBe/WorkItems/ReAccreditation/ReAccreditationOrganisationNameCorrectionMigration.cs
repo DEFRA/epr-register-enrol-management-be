@@ -38,8 +38,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// numbers (<c>A26NR5000690003GR</c>, <c>A26ER5002260023GR</c>) are not held
 /// on the 2027 cases, so they cannot be checked here.</para>
 ///
-/// <para><strong>Gates</strong> (as RA-691, keys mirroring the operator
-/// backend's RA-764 migration), all required before a single write:</para>
+/// <para><strong>Gates</strong> (keys mirroring the operator backend's RA-764
+/// migration), all required before a single write:</para>
 /// <list type="number">
 ///   <item><see cref="EnabledConfigKey"/>: off by default. On its own it is a
 ///   dry run that logs each planned rename and writes nothing.</item>
