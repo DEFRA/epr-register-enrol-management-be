@@ -22,6 +22,8 @@ public sealed class WithdrawOverseasSiteTypeTests
         Assert.Equal(WorkItemCategories.InYearChange, type.Category);
         Assert.Equal("ORS", type.InYearChangeCode);
         Assert.True(type.SplitsSubmissionPerSite);
+        // RA-681: only an approved ORS can be withdrawn.
+        Assert.True(type.DefaultSiteSelected);
         Assert.DoesNotContain(SubmissionPayload.PaymentReferenceField, type.RequiredSubmissionFields);
         Assert.Equal("v1", type.TemplateVersion);
         Assert.Equal("submitted", type.InitialState.Id);

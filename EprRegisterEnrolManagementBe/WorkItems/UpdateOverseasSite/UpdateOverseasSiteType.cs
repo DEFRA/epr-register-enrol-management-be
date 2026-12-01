@@ -11,10 +11,12 @@ namespace EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 /// references from the same series as add-ORS. Unlike add-ORS it carries no
 /// charge, so a submission needs no payment reference (AC05); that, and the
 /// rest it shares with the ORS withdrawal, is
-/// <see cref="UnchargedOrsChangeType"/>.
+/// <see cref="UnchargedOrsChangeType"/>. RA-681: its name is "Update ORS", kept in step with
+/// management-fe, which labels each item "Update approved ORS" or "Update registered ORS" from its
+/// site's selected flag.
 /// </summary>
 internal sealed class UpdateOverseasSiteType()
-    : UnchargedOrsChangeType(Id, "Update ORS Accreditation", "standard-update-overseas-site")
+    : UnchargedOrsChangeType(Id, "Update ORS", "standard-update-overseas-site")
 {
     public const string Id = "update-overseas-site";
 }

@@ -28,6 +28,12 @@ internal abstract class UnchargedOrsChangeType(string typeId, string displayName
 
     public bool SplitsSubmissionPerSite => true;
 
+    /// <summary>
+    /// RA-681: a site sent without a <c>selected</c> flag is saved as an approved ORS. The operator backend
+    /// only accepts an update or a withdrawal of an approved ORS.
+    /// </summary>
+    public bool DefaultSiteSelected => true;
+
     /// <summary>No charge, so nothing is paid and there is no payment reference.</summary>
     public IReadOnlyCollection<string> RequiredSubmissionFields => SubmissionPayload.UnchargedRequiredFields;
 

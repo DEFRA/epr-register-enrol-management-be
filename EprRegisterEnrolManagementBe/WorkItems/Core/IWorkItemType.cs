@@ -43,6 +43,14 @@ public interface IWorkItemType : IWorkItemTemplate
     bool SplitsSubmissionPerSite => false;
 
     /// <summary>
+    /// RA-681: the <see cref="SubmissionPayload.SiteSelectedField"/> saved on
+    /// a site of this type that was sent without one: <c>true</c> for a type
+    /// whose ORS is approved, <c>false</c> (the default) for one whose ORS is
+    /// registered. A flag that was sent is kept.
+    /// </summary>
+    bool DefaultSiteSelected => false;
+
+    /// <summary>
     /// RA-739: the workflow this type follows. A type that follows a shared
     /// workflow returns it here (re-accreditation returns
     /// <c>StandardWorkflow.Definition</c>) and takes <see cref="InitialState"/>,
