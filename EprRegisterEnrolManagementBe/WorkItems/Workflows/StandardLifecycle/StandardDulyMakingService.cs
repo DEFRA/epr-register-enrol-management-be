@@ -151,16 +151,16 @@ internal sealed class StandardDulyMakingService(
             return loadFailure;
         }
 
-        // The type cannot change between attempts, so neither can this.
-        var paymentDate = checkPaymentDate(loaded.WorkItem!, loaded.Strategy!);
-        if (paymentDate.Failure is { } dateFailure)
-        {
-            return dateFailure;
-        }
-
         WorkItemConcurrencyException? lastConflict = null;
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
+            // Checked on every load: a card payment recorded between attempts sets the payment date.
+            var paymentDate = checkPaymentDate(loaded.WorkItem!, loaded.Strategy!);
+            if (paymentDate.Failure is { } dateFailure)
+            {
+                return dateFailure;
+            }
+
             var outcome = await AttemptAsync(loaded, paymentDate.Date, user, cancellationToken);
             if (outcome.Failure is { } attemptFailure)
             {

@@ -20,7 +20,8 @@ internal sealed record CardPaymentDetails(
 {
     public const string Field = "cardPayment";
 
-    public DateOnly PaidOn => DateOnly.FromDateTime(PaidAt);
+    /// <summary>The UK calendar date it was paid: a payment just after midnight BST is that day, not the one before.</summary>
+    public DateOnly PaidOn => UkCalendar.DateOf(PaidAt);
 
     public BsonDocument ToBson() =>
         new()

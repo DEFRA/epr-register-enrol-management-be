@@ -548,6 +548,53 @@ public class ReAccreditationDulyMakingServiceTests
     }
 
     /// <summary>
+    /// RA-720: a card payment recorded while a duly make is retrying a lost race sets the payment date, so the
+    /// retry checks the reloaded work item again and refuses the date the caseworker entered.
+    /// </summary>
+    [Fact]
+    public async Task A_card_payment_recorded_between_attempts_is_checked_again_on_the_retry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var id = Guid.NewGuid();
+        var reads = 0;
+
+        var persistence = Substitute.For<IWorkItemPersistence>();
+        persistence
+            .GetByIdAsync(id, Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                var item = BuildWorkItem(id: id);
+                if (++reads > 1)
+                {
+                    item.Payload[CardPaymentDetails.Field] = new CardPaymentDetails(
+                        327600,
+                        327600,
+                        "PR/PK/EXP/1",
+                        new DateTime(2026, 7, 20, 9, 0, 0, DateTimeKind.Utc),
+                        "govpay-1"
+                    ).ToBson();
+                }
+                return item;
+            });
+        persistence
+            .ReplaceAsync(Arg.Any<WorkItem>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException(new WorkItemConcurrencyException(id, expectedVersion: 0)));
+
+        var service = ReAccreditationLifecycleTestServices.DulyMakingService(
+            persistence,
+            new WorkItemRegistry([new ReAccreditationType()]),
+            [],
+            new FakeTimeProvider(new DateTimeOffset(2026, 8, 11, 10, 0, 0, TimeSpan.Zero))
+        );
+
+        var result = await service.CompleteDulyMakingAsync(id, "2026-07-15", User(), ct);
+
+        Assert.False(result.IsSuccess);
+        Assert.NotEqual(WorkItemActionFailureCode.ConcurrencyConflict, result.FailureCode);
+        await persistence.Received(1).ReplaceAsync(Arg.Any<WorkItem>(), ct);
+    }
+
+    /// <summary>
     /// A Notify outage or an operator-backend failure must never unwind a duly
     /// making that is already committed to the database.
     /// </summary>
