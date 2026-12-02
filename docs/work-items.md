@@ -506,10 +506,14 @@ type is configured. Every setting is code, not runtime data:
   takes effect from the approval date (AC6): its confirm-contact push carries
   `effectiveDate`, the UK calendar date of the Approved `determination-made`
   audit entry (`IStandardLifecycleStrategy.AutomaticEffectiveDate`). A
-  refusal's push has no `effectiveDate` (null is omitted on the wire). It takes no payment date (`TakesPaymentDate`
-  false, as it is never charged): `GET /work-items/{id}/duly-make` returns
-  `takesPaymentDate: false` (true for every other type) so the page asks for
-  none; `POST /work-items/{id}/duly-make` needs no `paymentDate` and refuses
+  refusal's push has no `effectiveDate` (null is omitted on the wire). It takes no payment date, as it is never charged.
+  RA-659: whether duly making takes a payment date follows the work item's
+  charge, for every Standard-lifecycle type, not a per-type flag
+  (`StandardDulyMakingRulesExtensions.TakesPaymentDate`): a charge of 0 takes
+  none, and any other charge, or none recorded, takes one. For a work item
+  with no charge (an ORS update, or any other type whose charge is 0)
+  `GET /work-items/{id}/duly-make` returns `takesPaymentDate: false` so the
+  page asks for none; `POST /work-items/{id}/duly-make` needs no `paymentDate` and refuses
   any non-blank one that is sent, well-formed or not, with
   `400 errorCode: payment-date-not-taken` (`field: paymentDate`); nothing is
   stamped on `payload.paymentDate`, and the SLA clock starts at midnight UTC

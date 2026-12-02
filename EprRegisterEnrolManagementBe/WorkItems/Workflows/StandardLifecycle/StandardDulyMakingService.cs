@@ -7,9 +7,9 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 /// <summary>
 /// RA-495: completes duly making for a Standard-workflow work item: the
 /// <c>submitted → duly-made</c> transition with the payment date the caseworker
-/// entered. Whether a payment date is taken is the type's rule
-/// (<see cref="IStandardDulyMakingRules.TakesPaymentDate"/>), so it is checked
-/// once the work item's type is known.
+/// entered. Whether a payment date is taken follows the work item's charge
+/// (<see cref="StandardDulyMakingRulesExtensions.TakesPaymentDate"/>), so it is checked
+/// once the work item is loaded.
 /// </summary>
 internal interface IStandardDulyMakingService
 {
@@ -331,16 +331,16 @@ internal sealed class StandardDulyMakingService(
     }
 
     /// <summary>
-    /// A payment date must be given for a type that takes one and must not be
+    /// A payment date must be given for a work item that takes one and must not be
     /// for one that takes none: accepting it would stamp a payment on a change
-    /// that is never charged.
+    /// with no charge.
     /// </summary>
     private static PaymentDateCheck CheckPaymentDateTaken(
         WorkItem workItem,
         IStandardDulyMakingRules strategy,
         DateOnly? paymentDate
     ) =>
-        (strategy.TakesPaymentDate, paymentDate.HasValue) switch
+        (strategy.TakesPaymentDate(workItem), paymentDate.HasValue) switch
         {
             (true, false) => Refused(StandardDulyMakingValidator.CodeRequired, "A payment date is required."),
             (false, true) => NotTaken(workItem),
@@ -358,7 +358,7 @@ internal sealed class StandardDulyMakingService(
         string? enteredPaymentDate
     )
     {
-        if (!strategy.TakesPaymentDate)
+        if (!strategy.TakesPaymentDate(workItem))
         {
             return string.IsNullOrWhiteSpace(enteredPaymentDate)
                 ? new PaymentDateCheck(null, null)
@@ -375,7 +375,7 @@ internal sealed class StandardDulyMakingService(
     private static PaymentDateCheck NotTaken(WorkItem workItem) =>
         Refused(
             StandardDulyMakingValidator.CodeNotTaken,
-            $"Work item {workItem.Id} is of type '{workItem.TypeId}', which is not charged, "
+            $"Work item {workItem.Id} ({workItem.TypeId}) has no charge, "
                 + "so its duly make takes no payment date."
         );
 

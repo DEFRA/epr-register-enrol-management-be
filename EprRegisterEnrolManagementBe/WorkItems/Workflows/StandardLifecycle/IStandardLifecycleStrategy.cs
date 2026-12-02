@@ -90,14 +90,6 @@ internal interface IStandardDulyMakingRules
     int? ReadChargePence(WorkItem workItem);
 
     /// <summary>
-    /// Whether duly making records the date the operator paid, which the SLA
-    /// clock is anchored to. False for a type that is never charged: a date
-    /// sent anyway is refused (<see cref="StandardDulyMakingValidator.CodeNotTaken"/>)
-    /// and the clock starts when the work item is duly made.
-    /// </summary>
-    bool TakesPaymentDate => true;
-
-    /// <summary>
     /// Records the payment date entered at duly making on the payload.
     /// Returns false (logged) when the payload cannot be read, which refuses
     /// the duly make with nothing written. The default writes a top-level
@@ -114,4 +106,20 @@ internal interface IStandardDulyMakingRules
 
     /// <summary>The top-level payload field the payment date is stamped on.</summary>
     const string PaymentDateField = "paymentDate";
+}
+
+/// <summary>Rules derived from an <see cref="IStandardDulyMakingRules"/>, the same for every type.</summary>
+internal static class StandardDulyMakingRulesExtensions
+{
+    /// <summary>
+    /// RA-659: whether duly making <paramref name="workItem"/> records the date
+    /// the operator paid, which the SLA clock is anchored to. It follows the
+    /// charge (<see cref="IStandardDulyMakingRules.ReadChargePence"/>) rather
+    /// than the type: a charge of 0 means nothing was paid, so no date is taken,
+    /// a date sent anyway is refused (<see cref="StandardDulyMakingValidator.CodeNotTaken"/>)
+    /// and the clock starts when the work item is duly made. Any other charge,
+    /// or none recorded on the payload, takes one.
+    /// </summary>
+    public static bool TakesPaymentDate(this IStandardDulyMakingRules rules, WorkItem workItem) =>
+        rules.ReadChargePence(workItem) is not 0;
 }

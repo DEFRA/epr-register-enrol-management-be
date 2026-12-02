@@ -103,6 +103,62 @@ public sealed class AddOverseasSiteDulyMakingEndpointTests(MongoIntegrationFixtu
         Assert.True(details.GetProperty("takesPaymentDate").GetBoolean());
     }
 
+    // RA-659: whether a payment date is taken comes from the charge, not the
+    // type. A site with no charge takes none.
+    [Fact]
+    public async Task Duly_make_details_for_a_site_with_no_charge_say_no_payment_date_is_taken()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, "duly-make-no-charge", siteCount: 1, ct, siteChargePence: 0);
+
+        var details = await client.GetFromJsonAsync<JsonElement>($"/work-items/{ids[0]}/duly-make", ct);
+
+        Assert.Equal(0, details.GetProperty("chargePence").GetInt32());
+        Assert.False(details.GetProperty("takesPaymentDate").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Duly_making_a_site_with_no_charge_without_a_payment_date_starts_the_clock_when_duly_made()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, "duly-make-no-charge-ok", siteCount: 1, ct, siteChargePence: 0);
+
+        var before = DateTime.UtcNow.Date;
+        var response = await PostDulyMakeAsync(client, ids[0], null, ct);
+        var after = DateTime.UtcNow.Date;
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var dulyMade = await factory.Persistence.GetByIdAsync(ids[0], ct);
+        Assert.Equal("duly-made", dulyMade!.StateId);
+        Assert.False(dulyMade.Payload.Contains("paymentDate"));
+        Assert.InRange(dulyMade.SlaClock!.StartedAt, before, after);
+        var clock = Assert.Single(dulyMade.AuditLog, a => a.Action == "sla-clock-started");
+        Assert.Equal("duly-made", clock.Details["anchoredTo"]);
+    }
+
+    [Fact]
+    public async Task Duly_making_a_site_with_no_charge_refuses_a_payment_date_with_nothing_changed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, "duly-make-no-charge-date", siteCount: 1, ct, siteChargePence: 0);
+
+        var response = await PostDulyMakeAsync(client, ids[0], PaymentDate.ToString("yyyy-MM-dd"), ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal("payment-date-not-taken", problem.GetProperty("errorCode").GetString());
+        Assert.Equal("paymentDate", problem.GetProperty("field").GetString());
+        var untouched = await factory.Persistence.GetByIdAsync(ids[0], ct);
+        Assert.Equal("submitted", untouched!.StateId);
+        Assert.False(untouched.Payload.Contains("paymentDate"));
+    }
+
     [Fact]
     public async Task Duly_make_details_list_every_work_item_from_the_same_submission_with_their_current_status()
     {

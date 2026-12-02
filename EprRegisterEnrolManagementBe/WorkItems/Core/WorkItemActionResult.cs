@@ -120,9 +120,9 @@ public enum WorkItemActionFailureCode
     InvalidEffectiveDate,
 
     /// <summary>
-    /// A duly make whose payment date does not suit the type: missing for a
-    /// type that takes one, or sent for a type that takes none
-    /// (<c>IStandardDulyMakingRules.TakesPaymentDate</c>). A client error (400)
+    /// A duly make whose payment date does not suit the charge: missing for a
+    /// charged work item, or sent for one with no charge
+    /// (<c>StandardDulyMakingRulesExtensions.TakesPaymentDate</c>). A client error (400)
     /// whose <see cref="WorkItemActionResult.ErrorCode"/> the frontend binds to
     /// the payment date field. Nothing was changed.
     /// </summary>

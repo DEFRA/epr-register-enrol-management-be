@@ -47,12 +47,10 @@ internal sealed class UpdateOverseasSiteLifecycleStrategy(StandardDeterminationW
     public DateOnly? AutomaticEffectiveDate(WorkItem workItem, StandardDecisionOutcome outcome) =>
         outcome == StandardDecisionOutcome.Approved ? StandardEffectiveDate.OfApprovedDetermination(workItem) : null;
 
-    /// <summary>RA-682 AC05: an ORS update is never charged.</summary>
-    public int? ReadChargePence(WorkItem workItem) => 0;
-
     /// <summary>
-    /// Nothing is paid, so there is no payment date to enter; the SLA runs from
-    /// when the update is duly made.
+    /// RA-682 AC05: an ORS update is never charged, so no payment date is
+    /// taken at duly making (RA-659: it follows the charge) and the SLA runs
+    /// from when the update is duly made.
     /// </summary>
-    public bool TakesPaymentDate => false;
+    public int? ReadChargePence(WorkItem workItem) => 0;
 }
