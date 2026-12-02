@@ -87,10 +87,7 @@ public sealed class AddNewOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
-        var id = (await SubmitAsync(client, "assign"))[0];
-        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
-        // The duly-made push lands in the background; let it settle so the writes below don't race it.
-        await factory.WaitForAuditAsync(id, "status-push-sent", Ct);
+        var id = await DulyMadeAndStartedAsync(factory, client, "assign");
 
         var assign = await client.PostAsJsonAsync(
             $"/work-items/{id}/assign",
@@ -102,6 +99,8 @@ public sealed class AddNewOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
             new { additionalDuration = "P14D", reason = "Waiting for the site's details" },
             Ct
         );
+        // On a started case the due date change moves it to Updated, pushed in the background; let that settle.
+        await factory.WaitForAuditAsync(id, "status-push-sent", Ct, count: 2);
         var unassign = await client.PostAsync($"/work-items/{id}/unassign", content: null, Ct);
 
         Assert.Equal(HttpStatusCode.OK, assign.StatusCode);
