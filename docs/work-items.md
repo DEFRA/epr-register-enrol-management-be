@@ -160,11 +160,9 @@ stores the rest of the site as sent.
 
 **Release.** Deploy management-be and management-fe before the operator
 backend (`epr-register-enrol-backend`). With
-`AccreditationChanges__SubmitToCaseManagement` on, the operator backend sends
-the add-overseas-site shape above and parses the split response, which an
-older management-be does not have. The flag is off in every CDP environment
-(cdp-app-config) until it is switched on for dev and test; keep it off in
-prod.
+`FeatureFlags__InYearChangesEnabled` on, the operator backend sends the
+add-overseas-site shape above and parses the split response, which an older
+management-be does not have. cdp-app-config sets the flag per environment.
 
 All three endpoints require authentication via the CDP client id
 header (`x-cdp-client-id`) per RA-89/RA-85b.
