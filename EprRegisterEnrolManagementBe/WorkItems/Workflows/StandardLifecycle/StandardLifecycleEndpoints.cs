@@ -1,3 +1,5 @@
+using System.Globalization;
+using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -57,12 +59,13 @@ internal static class StandardLifecycleEndpoints
             .RequireAuthorization();
 
         // RA-720: the operator backend records a confirmed GOV.UK Pay card payment on a charged work item.
+        // Only the operator backend may (ADR-0006): any other caller is 403.
         group
             .MapPost("/{id:guid}/card-payment", RecordCardPayment)
             .WithName("RecordWorkItemCardPayment")
             .DisableValidation()
             .WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes))
-            .RequireAuthorization();
+            .RequireAuthorization(CallerAccessPolicies.OperatorBackendOnly);
 
         group
             .MapPost("/{id:guid}/decision", LogDecision)
@@ -177,7 +180,7 @@ internal static class StandardLifecycleEndpoints
                         cardPayment.AmountPence,
                         cardPayment.TotalPaidPence,
                         cardPayment.PaymentReference,
-                        cardPayment.PaidOn.ToString("yyyy-MM-dd"),
+                        cardPayment.PaidOn.ToString(StandardDulyMakingValidator.DateFormat, CultureInfo.InvariantCulture),
                         cardPayment.GovUkPayPaymentId
                     )
             )

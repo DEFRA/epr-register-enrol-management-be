@@ -201,7 +201,7 @@ internal sealed class CardPaymentService(
     private void Apply(WorkItem workItem, CardPaymentDetails details, ClaimsPrincipal user)
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var paidOn = details.PaidOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var paidOn = details.PaidOn.ToString(StandardDulyMakingValidator.DateFormat, CultureInfo.InvariantCulture);
         var payload = (workItem.Payload ?? new BsonDocument()).DeepClone().AsBsonDocument;
         payload[CardPaymentDetails.Field] = details.ToBson();
         if (s_beforeDulyMade.Contains(workItem.StateId) && payload.GetValue(IStandardDulyMakingRules.PaymentDateField, BsonNull.Value).IsBsonNull)

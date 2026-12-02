@@ -504,7 +504,7 @@ internal sealed class StandardStatusPushHook(
             return null;
         var value = workItem.Payload?.GetValue(IStandardDulyMakingRules.PaymentDateField, BsonNull.Value);
         return value is { IsString: true }
-            && DateOnly.TryParseExact(value.AsString, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            && DateOnly.TryParseExact(value.AsString, StandardDulyMakingValidator.DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             ? date
             : null;
     }

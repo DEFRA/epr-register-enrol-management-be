@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace EprRegisterEnrolManagementBe.Auth;
 
@@ -17,6 +18,10 @@ namespace EprRegisterEnrolManagementBe.Auth;
 /// An endpoint opts in with <c>RequireAuthorization(CallerAccessPolicies.ReadOnlyCallerAllowed)</c>.
 /// That policy lets every other caller through unchanged and lets a read-only
 /// caller through only for GET or HEAD.
+///
+/// RA-600 / ADR-0006: an endpoint only the operator backend may call uses
+/// <c>RequireAuthorization(CallerAccessPolicies.OperatorBackendOnly)</c>, which
+/// also refuses every other full-access caller (management-fe included).
 /// </summary>
 public static class CallerAccessPolicies
 {
@@ -26,6 +31,25 @@ public static class CallerAccessPolicies
     /// for GET or HEAD.
     /// </summary>
     public const string ReadOnlyCallerAllowed = "ReadOnlyCallerAllowed";
+
+    /// <summary>
+    /// RA-600: policy for endpoints only the operator backend may call, such as
+    /// recording a GOV.UK Pay card payment. Passes only a caller whose clientId is in
+    /// <see cref="ClientIdAuthenticationOptions.OperatorBackendClientIds"/>.
+    /// </summary>
+    public const string OperatorBackendOnly = "OperatorBackendOnly";
+
+    /// <summary>Config key overriding the operator backend's clientId (env var <c>Auth__BackendClientId</c>).</summary>
+    public const string BackendClientIdKey = "Auth:BackendClientId";
+
+    /// <summary>The operator backend's caller name in Program.cs's caller list.</summary>
+    internal const string BackendCallerName = "Backend";
+
+    /// <summary>The mgmt-tests journey suite's caller name in Program.cs's caller list (ADR-0009).</summary>
+    internal const string MgmtTestsCallerName = "MgmtTests";
+
+    /// <summary>The clientId the operator backend asserts by default.</summary>
+    public const string BackendClientIdDefault = "epr-register-enrol-backend";
 
     /// <summary>
     /// Claim added by <see cref="ClientIdAuthenticationHandler"/> to a caller
@@ -62,6 +86,15 @@ public static class CallerAccessPolicies
                     .RequireAuthenticatedUser()
                     .AddRequirements(new ReadOnlyCallerMethodRequirement())
         );
+
+        options.AddPolicy(
+            OperatorBackendOnly,
+            policy =>
+                policy
+                    .AddAuthenticationSchemes(ClientIdDefaults.AuthenticationScheme)
+                    .RequireAuthenticatedUser()
+                    .AddRequirements(new FullAccessCallerRequirement(), new OperatorBackendCallerRequirement())
+        );
     }
 
     internal static bool IsReadOnlyCaller(ClaimsPrincipal user) =>
@@ -74,14 +107,18 @@ public sealed class FullAccessCallerRequirement : IAuthorizationRequirement;
 /// <summary>Refuses a read-only caller unless the request is GET or HEAD.</summary>
 public sealed class ReadOnlyCallerMethodRequirement : IAuthorizationRequirement;
 
+/// <summary>Refuses any caller that is not the operator backend.</summary>
+public sealed class OperatorBackendCallerRequirement : IAuthorizationRequirement;
+
 /// <summary>
-/// Handles both requirements. Every refusal of a read-only caller is logged at
+/// Handles all three requirements. Every refusal of a read-only caller is logged at
 /// Error with the caller, user, method and path: a read-only client asking for
 /// anything it may not have is either a defect in that client or a stolen
 /// credential, and both need to be noticed.
 /// </summary>
 internal sealed class CallerAccessAuthorizationHandler(
-    ILogger<CallerAccessAuthorizationHandler> logger
+    ILogger<CallerAccessAuthorizationHandler> logger,
+    IOptionsMonitor<ClientIdAuthenticationOptions> authOptions
 ) : IAuthorizationHandler
 {
     private const string UnknownValue = "(unknown)";
@@ -107,10 +144,37 @@ internal sealed class CallerAccessAuthorizationHandler(
                     Log(LogLevel.Error, "refused", context.User, http);
                     context.Fail(new AuthorizationFailureReason(this, "Read-only caller"));
                     break;
+                case OperatorBackendCallerRequirement when IsOperatorBackend(context.User):
+                    context.Succeed(requirement);
+                    break;
+                case OperatorBackendCallerRequirement:
+                    LogNotOperatorBackend(context.User, http);
+                    context.Fail(new AuthorizationFailureReason(this, "Not the operator backend"));
+                    break;
             }
         }
 
         return Task.CompletedTask;
+    }
+
+    private bool IsOperatorBackend(ClaimsPrincipal user) =>
+        user.FindFirstValue("client_id") is { } clientId
+        && authOptions
+            .Get(ClientIdDefaults.AuthenticationScheme)
+            .OperatorBackendClientIds.Contains(clientId);
+
+    // RA-600: another full-access caller asking for an operator-backend-only route is a
+    // defect in that caller; Warning, so it is noticed without paging like a read-only refusal.
+    private void LogNotOperatorBackend(ClaimsPrincipal user, HttpContext? http)
+    {
+        var caller = CallerIdentity.From(user);
+        logger.LogWarning(
+            "Caller {ClientId} (user {UserId}) refused: {Method} {Path} is for the operator backend only.",
+            caller.ClientId,
+            caller.UserId,
+            http?.Request.Method ?? UnknownValue,
+            http?.Request.Path.Value ?? UnknownValue
+        );
     }
 
     private static bool IsReadMethod(HttpContext? http) =>

@@ -269,7 +269,7 @@ internal sealed class StandardDulyMakingService(
             persisted.Id,
             persisted.TypeId,
             user.FindFirstValue("user:id"),
-            paymentDate?.ToString("yyyy-MM-dd") ?? "(none)",
+            paymentDate?.ToString(StandardDulyMakingValidator.DateFormat, CultureInfo.InvariantCulture) ?? "(none)",
             paymentDate is null ? AnchoredToDulyMade : AnchoredToPaymentDate,
             dischargedWaypoint
                 ? ", having first left the 'updated' waypoint via continue-review-during-duly-making"
@@ -552,7 +552,7 @@ internal sealed class StandardDulyMakingService(
         {
             // AC08: the entered date is part of the auditable record of
             // what the regulator did, not just an input to the clock.
-            appliedDetails["paymentDate"] = entered.ToString("yyyy-MM-dd");
+            appliedDetails["paymentDate"] = entered.ToString(StandardDulyMakingValidator.DateFormat, CultureInfo.InvariantCulture);
         }
 
         AppendAudit(workItem, "action-applied", "Action applied", user, now, appliedDetails);

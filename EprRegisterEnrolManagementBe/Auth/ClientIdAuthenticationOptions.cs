@@ -74,6 +74,15 @@ public class ClientIdAuthenticationOptions : AuthenticationSchemeOptions
         new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>
+    /// RA-600: the clientIds that may call routes under
+    /// <see cref="CallerAccessPolicies.OperatorBackendOnly"/>: the operator backend
+    /// and, where test organisations are enabled (never prod), the mgmt-tests
+    /// journey suite, which stands in for the backend (ADR-0009).
+    /// </summary>
+    public IReadOnlySet<string> OperatorBackendClientIds { get; set; } =
+        new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
     /// Maximum permitted absolute difference between the BFF-supplied
     /// timestamp header and the backend's clock. Enforced in both
     /// directions to bound replay windows even if a request is captured

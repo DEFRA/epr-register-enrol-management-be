@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +27,66 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
             govUkPayPaymentId,
         };
 
+    /// <summary>
+    /// Posts a card payment as <paramref name="clientId"/>, by default the operator backend, the only caller the
+    /// route lets in (RA-600, ADR-0006). The factory's client otherwise asserts <c>test-client</c>.
+    /// </summary>
+    private static Task<HttpResponseMessage> PostCardPaymentAsync(
+        HttpClient client,
+        string url,
+        object body,
+        CancellationToken ct,
+        string clientId = CallerAccessPolicies.BackendClientIdDefault
+    )
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
+        request.Headers.Add(ClientIdDefaults.DefaultHeaderName, clientId);
+        return client.SendAsync(request, ct);
+    }
+
+    [Fact]
+    public async Task The_operator_backend_may_record_a_card_payment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, "card-pay-backend", siteCount: 1, ct);
+
+        var response = await PostCardPaymentAsync(
+            client,
+            $"/work-items/{ids[0]}/card-payment",
+            CardPayment(),
+            ct,
+            clientId: "epr-register-enrol-backend"
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("frontend")]
+    [InlineData("test-client")]
+    public async Task Any_other_full_access_caller_is_forbidden_and_nothing_is_recorded(string clientId)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var ids = await factory.SubmitAsync(client, $"card-pay-refused-{clientId}", siteCount: 1, ct);
+
+        var response = await PostCardPaymentAsync(
+            client,
+            $"/work-items/{ids[0]}/card-payment",
+            CardPayment(),
+            ct,
+            clientId
+        );
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
+        Assert.False(item!.Payload.Contains("cardPayment"));
+        Assert.DoesNotContain(item.AuditLog, a => a.Action == "card-payment-recorded");
+    }
+
     [Fact]
     public async Task Recording_a_card_payment_sets_the_payment_date_and_audits_it()
     {
@@ -34,7 +95,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, "card-pay-1", siteCount: 2, ct);
 
-        var response = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+        var response = await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
@@ -53,10 +114,10 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, "card-pay-2", siteCount: 1, ct);
-        await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+        await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
 
-        var again = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
-        var other = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment("govpay-2"), ct);
+        var again = await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+        var other = await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment("govpay-2"), ct);
 
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         Assert.NotEqual(HttpStatusCode.OK, other.StatusCode);
@@ -71,7 +132,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, "card-pay-3", siteCount: 1, ct);
-        await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+        await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
 
         var details = await client.GetFromJsonAsync<JsonElement>($"/work-items/{ids[0]}/duly-make", ct);
         Assert.False(details.GetProperty("takesPaymentDate").GetBoolean());
@@ -106,7 +167,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, $"card-pay-bad-{Guid.NewGuid()}", siteCount: 1, ct);
 
-        var response = await client.PostAsJsonAsync(
+        var response = await PostCardPaymentAsync(client,
             $"/work-items/{ids[0]}/card-payment",
             new { amountPence, totalPaidPence, paidAt, govUkPayPaymentId },
             ct
@@ -129,7 +190,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, $"card-pay-short-{Guid.NewGuid()}", siteCount: 1, ct);
 
-        var response = await client.PostAsJsonAsync(
+        var response = await PostCardPaymentAsync(client,
             $"/work-items/{ids[0]}/card-payment",
             CardPayment(amountPence: amountPence),
             ct
@@ -153,7 +214,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         var ids = await factory.SubmitAsync(client, "card-pay-late", siteCount: 1, ct);
         Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, ids[0], ct)).StatusCode);
 
-        var response = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+        var response = await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
@@ -170,7 +231,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
 
-        var response = await client.PostAsJsonAsync($"/work-items/{Guid.NewGuid()}/card-payment", CardPayment(), ct);
+        var response = await PostCardPaymentAsync(client, $"/work-items/{Guid.NewGuid()}/card-payment", CardPayment(), ct);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -192,7 +253,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
             .GetProperty("id")
             .GetGuid();
 
-        var response = await client.PostAsJsonAsync($"/work-items/{id}/card-payment", CardPayment(), ct);
+        var response = await PostCardPaymentAsync(client, $"/work-items/{id}/card-payment", CardPayment(), ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -209,7 +270,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         var ids = await factory.SubmitAsync(client, "card-pay-retry", siteCount: 1, ct);
         ConflictingWrites.Arm(ids[0]);
 
-        var response = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+        var response = await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(1, ConflictingWrites.Thrown);
@@ -229,7 +290,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         var ids = await factory.SubmitAsync(client, "card-pay-conflict", siteCount: 1, ct);
         ConflictingWrites.Arm(ids[0]);
 
-        var response = await client.PostAsJsonAsync($"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
+        var response = await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(3, ConflictingWrites.Thrown);
