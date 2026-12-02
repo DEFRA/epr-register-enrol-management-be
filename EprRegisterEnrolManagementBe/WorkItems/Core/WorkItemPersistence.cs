@@ -107,25 +107,6 @@ public interface IWorkItemPersistence
     );
 
     /// <summary>
-    /// Every work item of <paramref name="typeId"/> (archived included) whose
-    /// string <c>payload.{fieldName}</c> starts with <paramref name="prefix"/>,
-    /// returned in full (notes and audit log included). The prefix is matched
-    /// literally (regex-escaped and anchored), so an indexed payload field is
-    /// searched by index range rather than by collection scan.
-    ///
-    /// <para>
-    /// RA-691: lets a one-off correction locate its targets by a stable
-    /// identity instead of scanning the collection.
-    /// </para>
-    /// </summary>
-    Task<IReadOnlyList<WorkItem>> FindByPayloadFieldPrefixAsync(
-        string typeId,
-        string fieldName,
-        string prefix,
-        CancellationToken cancellationToken = default
-    );
-
-    /// <summary>
     /// Atomically replace <c>payload.{fieldName}</c> with
     /// <paramref name="newValue"/> AND append <paramref name="auditEntry"/>,
     /// but only while the field still holds <paramref name="expectedValue"/>.
@@ -162,12 +143,10 @@ public interface IWorkItemPersistence
     ///
     /// <para>
     /// RA-764: lets a one-off correction locate its targets by an exact
-    /// identity (the registration number) rather than by the value it is about
-    /// to change. RA-784 uses it to find the 2027 cases by accreditation year.
-    /// Temporary: it exists only for
-    /// <c>ReAccreditationOrganisationNameCorrectionMigration</c> and
-    /// <c>ReAccreditationLastYearsAccreditationBackfillMigration</c>, and is
-    /// removed with them. Do not use it elsewhere.
+    /// identity (the registration number). RA-785's config-driven
+    /// <c>ReAccreditationAccreditationNumberCorrectionMigration</c> finds the
+    /// work item holding an accreditation number with it. For data corrections
+    /// only; do not use it elsewhere.
     /// </para>
     /// </summary>
     Task<IReadOnlyList<WorkItem>> FindByPayloadFieldAsync(
@@ -866,30 +845,6 @@ public sealed class WorkItemPersistence
         return result.MatchedCount > 0;
     }
 
-    public async Task<IReadOnlyList<WorkItem>> FindByPayloadFieldPrefixAsync(
-        string typeId,
-        string fieldName,
-        string prefix,
-        CancellationToken cancellationToken = default
-    )
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(typeId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
-        EnsureTopLevelPayloadField(fieldName);
-
-        // Anchored + escaped: a literal prefix, never a caller-supplied
-        // pattern, and an index-range scan on an indexed field.
-        var pattern = new BsonRegularExpression(
-            "^" + System.Text.RegularExpressions.Regex.Escape(prefix)
-        );
-        var filter = Builders<WorkItem>.Filter.And(
-            Builders<WorkItem>.Filter.Eq(w => w.TypeId, typeId),
-            Builders<WorkItem>.Filter.Regex($"payload.{fieldName}", pattern)
-        );
-
-        return await Collection.Find(filter).ToListAsync(cancellationToken);
-    }
-
     public async Task<bool> CorrectPayloadFieldAsync(
         Guid workItemId,
         string fieldName,
@@ -964,9 +919,10 @@ public sealed class WorkItemPersistence
         return result.ModifiedCount > 0;
     }
 
-    // RA-764: the same dotted-path / operator guard as the other payload-field
-    // methods, kept separate on purpose: PR #236 removes the shared RA-691
-    // helper, and these methods must not depend on it.
+    // The same dotted-path / operator guard as the other payload-field methods,
+    // for FindByPayloadFieldAsync and CompareAndSetPayloadFieldAsync. Both
+    // came with RA-764; FindByPayloadFieldAsync (and so this guard) stays when
+    // RA-764 goes, because the accreditation number correction uses it.
     private static void ThrowIfNotSinglePayloadField(string fieldName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldName);
