@@ -89,6 +89,8 @@ public sealed class AddNewOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
         using var client = factory.CreateClient();
         var id = (await SubmitAsync(client, "assign"))[0];
         Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
+        // The duly-made push lands in the background; let it settle so the writes below don't race it.
+        await factory.WaitForAuditAsync(id, "status-push-sent", Ct);
 
         var assign = await client.PostAsJsonAsync(
             $"/work-items/{id}/assign",
