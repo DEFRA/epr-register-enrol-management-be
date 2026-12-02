@@ -7,6 +7,7 @@ using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
+using MongoDB.Bson;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.UpdateOverseasSite;
@@ -145,6 +146,66 @@ public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         Assert.Equal(3, replayed.GetProperty("workItems").GetArrayLength());
         Assert.Equal(3, await factory.CountAsync("workItems", Ct));
         Assert.Equal(1, await factory.CountAsync("submissions", Ct));
+    }
+
+    // RA-681: management-fe labels an ORS update "approved" or "registered" from
+    // its site's selected flag, so each work item keeps the flag the operator
+    // sent.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Each_work_item_keeps_the_selected_flag_it_was_sent_with(bool sent)
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var request = MixedRequest("request-selected");
+        foreach (var site in Sites(request))
+        {
+            site!["selected"] = sent;
+        }
+
+        var body = await PostCreatedAsync(client, request);
+
+        Assert.All(await StoredSelectedAsync(factory, body), selected => Assert.Equal((BsonBoolean)sent, selected));
+    }
+
+    // RA-681: a site sent without a usable flag takes its own type's: an add's
+    // ORS is registered, and only an approved ORS can be updated.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("null")]
+    [InlineData("\"false\"")]
+    public async Task A_work_item_sent_without_a_usable_selected_flag_takes_its_types(string? unusable)
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var request = MixedRequest("request-not-selected");
+        foreach (var site in Sites(request))
+        {
+            site!.AsObject().Remove("selected");
+            if (unusable is not null)
+            {
+                site["selected"] = JsonNode.Parse(unusable);
+            }
+        }
+
+        var body = await PostCreatedAsync(client, request);
+
+        // The add, then the two updates.
+        Assert.Equal(
+            [BsonBoolean.False, BsonBoolean.True, BsonBoolean.True],
+            await StoredSelectedAsync(factory, body)
+        );
+    }
+
+    private static async Task<List<BsonValue>> StoredSelectedAsync(OverseasSiteAppFactory factory, JsonElement body)
+    {
+        var stored = new List<BsonValue>();
+        foreach (var id in WorkItemIds(body))
+        {
+            stored.Add((await factory.Persistence.GetByIdAsync(id, Ct))!.Payload["site"]["selected"]);
+        }
+        return stored;
     }
 
     // The replay guard is still keyed on the request's typeId.
