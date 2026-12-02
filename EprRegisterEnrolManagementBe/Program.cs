@@ -9,6 +9,7 @@ using EprRegisterEnrolManagementBe.Utils.Background;
 using EprRegisterEnrolManagementBe.Utils.Http;
 using EprRegisterEnrolManagementBe.Utils.Logging;
 using EprRegisterEnrolManagementBe.Utils.Mongo;
+using EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
@@ -240,6 +241,7 @@ static void ConfigureWorkItems(WebApplicationBuilder builder)
     services.AddWorkItemModule<ReAccreditationModule>(builder.Configuration);
     services.AddWorkItemModule<AddOverseasSiteModule>(builder.Configuration);
     services.AddWorkItemModule<UpdateOverseasSiteModule>(builder.Configuration);
+    services.AddWorkItemModule<AddNewOverseasSiteModule>(builder.Configuration);
     services.AddHostedService<SlaBreachBackgroundService>();
     services.AddHostedService<ArchiveBackgroundService>();
 

@@ -54,7 +54,7 @@ are mounted by `MapWorkItemFrameworkEndpoints()`:
 
 **Split submissions (RA-739).** For a type that declares
 `SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, and the ORS update,
-`update-overseas-site`), `POST /work-items`
+`update-overseas-site`, and, RA-659, the new registered ORS, `add-new-overseas-site`), `POST /work-items`
 splits the payload's `sites[]` into one work item per site. Each work item's
 payload is the shared request fields (organisation, `material`, `nation`,
 `accreditationYear` and so on, which the list's filters read as for
@@ -327,16 +327,16 @@ That is still a module-only change.
 The work item type definition (`IWorkItemType`) is the single place a case
 type is configured. Every setting is code, not runtime data:
 
-| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) |
-| --- | --- | --- | --- | --- | --- |
-| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` |
-| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` |
-| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) |
-| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` |
-| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated |
-| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) |
-| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) |
-| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` |
+| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | New registered ORS (`add-new-overseas-site`, RA-659) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"New registered ORS"` |
+| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` |
+| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared) |
+| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` |
+| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | the default: a new ORS on a registration is registered |
+| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) |
+| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` |
+| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` |
 
 - **Required submission fields** leave out `paymentReference` only for a type
   that is never charged. Its submission may leave `paymentReference` out, and its work
