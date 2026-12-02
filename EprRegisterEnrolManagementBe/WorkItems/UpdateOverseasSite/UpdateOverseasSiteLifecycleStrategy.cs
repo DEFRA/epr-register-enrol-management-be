@@ -44,7 +44,11 @@ internal sealed class UpdateOverseasSiteLifecycleStrategy(StandardDeterminationW
     public bool TakesEffectiveDate => false;
 
     /// <summary>RA-782 AC6: an approved update takes effect from the date it was determined.</summary>
-    public DateOnly? AutomaticEffectiveDate(WorkItem workItem, StandardDecisionOutcome outcome) =>
+    public DateOnly? AutomaticEffectiveDate(
+        WorkItem workItem,
+        StandardDecisionOutcome outcome,
+        DateTimeOffset confirmedAt
+    ) =>
         outcome == StandardDecisionOutcome.Approved ? StandardEffectiveDate.OfApprovedDetermination(workItem) : null;
 
     /// <summary>

@@ -118,7 +118,7 @@ internal sealed class StandardConfirmContactService(
             new StandardDecisionPush.PushDetails(
                 StandardWorkflow.ConfirmContactDisplayName,
                 appliedAt.UtcDateTime,
-                stampedEffectiveDate ?? strategy.AutomaticEffectiveDate(workItem, step.Outcome)
+                stampedEffectiveDate ?? strategy.AutomaticEffectiveDate(workItem, step.Outcome, appliedAt)
             ),
             user,
             cancellationToken

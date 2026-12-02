@@ -12,8 +12,10 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 ///   the decision goes back to the operator backend, which adds the ORS to the
 ///   registration on a grant.</item>
 ///   <item>Charge: always 0, so duly making takes no payment date.</item>
-///   <item>Valid-from: a grant takes effect from the UK date it was determined;
-///   the caseworker enters no date.</item>
+///   <item>Valid-from: a grant takes effect from the GRANT date, the UK date
+///   the caseworker confirms contact after the approval (when the registration
+///   changes), not the date the approval was determined (user, 2026-12-02).
+///   The caseworker enters no date.</item>
 /// </list>
 /// </summary>
 internal sealed class AddNewOverseasSiteLifecycleStrategy(StandardDeterminationWrites determinations)
@@ -30,9 +32,12 @@ internal sealed class AddNewOverseasSiteLifecycleStrategy(StandardDeterminationW
     /// <summary>No caseworker-entered valid-from date (see <see cref="AutomaticEffectiveDate"/>).</summary>
     public bool TakesEffectiveDate => false;
 
-    /// <summary>A granted new ORS is registered from the date it was determined.</summary>
-    public DateOnly? AutomaticEffectiveDate(WorkItem workItem, StandardDecisionOutcome outcome) =>
-        outcome == StandardDecisionOutcome.Approved ? StandardEffectiveDate.OfApprovedDetermination(workItem) : null;
+    /// <summary>A granted new ORS is registered from the UK date it is granted (contact confirmed).</summary>
+    public DateOnly? AutomaticEffectiveDate(
+        WorkItem workItem,
+        StandardDecisionOutcome outcome,
+        DateTimeOffset confirmedAt
+    ) => outcome == StandardDecisionOutcome.Approved ? UkCalendar.DateOf(confirmedAt.UtcDateTime) : null;
 
     /// <summary>A new registered ORS is never charged.</summary>
     public int? ReadChargePence(WorkItem workItem) => 0;

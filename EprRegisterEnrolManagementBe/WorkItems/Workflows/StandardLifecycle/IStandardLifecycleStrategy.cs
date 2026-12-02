@@ -55,8 +55,14 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     /// outcome when the determination stamped none, so a type whose approval
     /// takes effect without an entered date can still tell the operator
     /// journey from when. Null (the default) pushes no date.
+    /// <paramref name="confirmedAt"/> is when contact is being confirmed: the
+    /// grant date, for a type whose grant takes effect then (RA-659).
     /// </summary>
-    DateOnly? AutomaticEffectiveDate(WorkItem workItem, StandardDecisionOutcome outcome) => null;
+    DateOnly? AutomaticEffectiveDate(
+        WorkItem workItem,
+        StandardDecisionOutcome outcome,
+        DateTimeOffset confirmedAt
+    ) => null;
 
     /// <summary>
     /// RA-698: whether the post-commit status push also reports a query

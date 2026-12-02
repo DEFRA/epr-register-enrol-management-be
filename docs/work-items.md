@@ -510,6 +510,11 @@ type is configured. Every setting is code, not runtime data:
   `effectiveDate`, the UK calendar date of the Approved `determination-made`
   audit entry (`IStandardLifecycleStrategy.AutomaticEffectiveDate`). A
   refusal's push has no `effectiveDate` (null is omitted on the wire). It takes no payment date, as it is never charged.
+  The new registered ORS (`AddNewOverseasSiteLifecycleStrategy`, RA-659) opts
+  in like the ORS update, except that a grant takes effect from the GRANT
+  date: its confirm-contact push carries the UK calendar date contact is
+  confirmed (when the registration changes), not the approval's determination
+  date (user, 2026-12-02). `AutomaticEffectiveDate` is handed that instant.
   RA-659: whether duly making takes a payment date follows the work item's
   charge, for every Standard-lifecycle type, not a per-type flag
   (`StandardDulyMakingRulesExtensions.TakesPaymentDate`): a charge of 0 takes
