@@ -104,7 +104,7 @@ internal static class AccreditationSummaryEndpoints
         var read = await adapter.GetAccreditationSummaryAsync(
             new AccreditationSummaryReadRequest(
                 ReadString(workItem.Payload, OrganisationIdField),
-                ReadString(workItem.Payload, ApplicationIdField),
+                ReadApplicationId(workItem.Payload),
                 Guid.NewGuid()
             ),
             cancellationToken
@@ -166,6 +166,16 @@ internal static class AccreditationSummaryEndpoints
         );
         return new AccreditationSummaryResponse(summary, fallback);
     }
+
+    /// <summary>
+    /// RA-659: the case's accreditation application id is its own site's, as one submission may mix accreditation and
+    /// registration-only items: a site that names none (or names it as null) is registration-only. A work item
+    /// submitted before sites carried one has the submission's, at the payload's top level.
+    /// </summary>
+    internal static string? ReadApplicationId(BsonDocument payload) =>
+        SubmissionPayload.ReadSite(payload) is { } site && site.Contains(ApplicationIdField)
+            ? ReadString(site, ApplicationIdField)
+            : ReadString(payload, ApplicationIdField);
 
     private static string? ReadString(BsonDocument payload, string field) =>
         payload.TryGetValue(field, out var value) && value.IsString && !string.IsNullOrWhiteSpace(value.AsString)

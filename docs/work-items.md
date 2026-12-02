@@ -397,8 +397,11 @@ type is configured. Every setting is code, not runtime data:
   (`WorkItems/InYearChanges`) serves an In-Year Change case's Accreditation
   summary tab: the accreditation as it stands today, read live from the
   operator backend (`IAccreditationSummaryAdapter`, typed outcomes, never
-  throws) by `payload.operatorOrganisationId` and
-  `payload.accreditationApplicationId`.
+  throws) by `payload.operatorOrganisationId` and the case's own site's
+  `payload.site.accreditationApplicationId` (RA-659: one submission may mix
+  accreditation and registration-only items, so a site naming none, or null,
+  is registration-only). A work item submitted before sites carried it falls
+  back to the top-level `payload.accreditationApplicationId`.
   - **Which types.** Any type whose category is `in-year-change` has it;
     another type is a 400 `wrong-work-item-type`. A new In-Year Change type
     must be added deliberately to management-fe's tab list too.
