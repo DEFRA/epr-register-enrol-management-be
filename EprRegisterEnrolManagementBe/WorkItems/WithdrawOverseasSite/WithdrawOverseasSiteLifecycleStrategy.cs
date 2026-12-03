@@ -38,4 +38,7 @@ internal sealed class WithdrawOverseasSiteLifecycleStrategy(StandardDeterminatio
 
     /// <summary>RA-813: a withdrawal is never charged.</summary>
     public int? ReadChargePence(WorkItem workItem) => 0;
+
+    /// <summary>RA-813 AC4: duly making a withdrawal still asks for the payment date.</summary>
+    public bool TakesPaymentDateWithoutCharge => true;
 }
