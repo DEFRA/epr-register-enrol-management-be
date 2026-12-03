@@ -76,8 +76,8 @@ public class WorkItemAvailableActionsWireContractTests
         // The seeder also populates demo re-accreditation items, so pick ours
         // out by id rather than assuming a single-element list.
         var item = Assert.Single(
-            document.RootElement.GetProperty("items").EnumerateArray()
-                .Where(i => i.GetProperty("id").GetString() == workItemId.ToString()));
+            document.RootElement.GetProperty("items").EnumerateArray(),
+            i => i.GetProperty("id").GetString() == workItemId.ToString());
 
         AssertContractHolds(item.GetProperty("availableActions"));
     }

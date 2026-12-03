@@ -161,6 +161,7 @@ docker compose down -v
 | POST   | `/work-items/{id}/notes`                     | Add a note to a work item              |
 | GET    | `/work-items/{id}/duly-make`                 | Duly-make details: charge, whether a payment date is taken (`takesPaymentDate`) and related work items (Standard-lifecycle types) |
 | POST   | `/work-items/{id}/duly-make`                 | Duly make a work item (Standard-lifecycle types) |
+| POST   | `/work-items/{id}/card-payment`              | Record a confirmed GOV.UK Pay card payment on a charged work item. Operator backend only (and mgmt-tests where `TestOrganisations__Enabled=true`); any other caller is `403`. `400` `card-payment-incomplete` (body missing a field) or `card-payment-amount-mismatch` (amount isn't the charge), `404` no such item, `409` a different card payment is already recorded |
 | POST   | `/work-items/{id}/decision`                  | Make the determination; an add-ORS approval also takes `effectiveDate` (`yyyy-MM-dd`) |
 | POST   | `/work-items/{id}/confirm-contact`           | Confirm applicant contact, applying the final outcome |
 

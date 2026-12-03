@@ -97,7 +97,7 @@ internal sealed class StandardDulyMakingService(
     private const int MaxAttempts = 3;
     private const string FromStateId = "submitted";
     private const string ToStateId = "duly-made";
-    private const string ActionId = "duly-make";
+    internal const string ActionId = "duly-make";
     private const string ActionDisplayName = "Duly make";
     private const string ContinueReviewActionId = "continue-review-during-duly-making";
     private const string AnchoredToPaymentDate = "payment-date";
@@ -151,16 +151,16 @@ internal sealed class StandardDulyMakingService(
             return loadFailure;
         }
 
-        // The type cannot change between attempts, so neither can this.
-        var paymentDate = checkPaymentDate(loaded.WorkItem!, loaded.Strategy!);
-        if (paymentDate.Failure is { } dateFailure)
-        {
-            return dateFailure;
-        }
-
         WorkItemConcurrencyException? lastConflict = null;
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
+            // Checked on every load: a card payment recorded between attempts sets the payment date.
+            var paymentDate = checkPaymentDate(loaded.WorkItem!, loaded.Strategy!);
+            if (paymentDate.Failure is { } dateFailure)
+            {
+                return dateFailure;
+            }
+
             var outcome = await AttemptAsync(loaded, paymentDate.Date, user, cancellationToken);
             if (outcome.Failure is { } attemptFailure)
             {
@@ -269,7 +269,7 @@ internal sealed class StandardDulyMakingService(
             persisted.Id,
             persisted.TypeId,
             user.FindFirstValue("user:id"),
-            paymentDate?.ToString("yyyy-MM-dd") ?? "(none)",
+            paymentDate?.ToString(StandardDulyMakingValidator.DateFormat, CultureInfo.InvariantCulture) ?? "(none)",
             paymentDate is null ? AnchoredToDulyMade : AnchoredToPaymentDate,
             dischargedWaypoint
                 ? ", having first left the 'updated' waypoint via continue-review-during-duly-making"
@@ -363,6 +363,17 @@ internal sealed class StandardDulyMakingService(
             return string.IsNullOrWhiteSpace(enteredPaymentDate)
                 ? new PaymentDateCheck(null, null)
                 : NotTaken(workItem);
+        }
+
+        // RA-720: GOV.UK Pay has confirmed a card payment, so its date is the payment date and none is entered.
+        if (CardPaymentDetails.Read(workItem.Payload) is { } cardPayment)
+        {
+            return string.IsNullOrWhiteSpace(enteredPaymentDate)
+                ? new PaymentDateCheck(cardPayment.PaidOn, null)
+                : Refused(
+                    StandardDulyMakingValidator.CodeNotTaken,
+                    $"Work item {workItem.Id} has been paid by card, so its duly make takes no payment date."
+                );
         }
 
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
@@ -541,7 +552,7 @@ internal sealed class StandardDulyMakingService(
         {
             // AC08: the entered date is part of the auditable record of
             // what the regulator did, not just an input to the clock.
-            appliedDetails["paymentDate"] = entered.ToString("yyyy-MM-dd");
+            appliedDetails["paymentDate"] = entered.ToString(StandardDulyMakingValidator.DateFormat, CultureInfo.InvariantCulture);
         }
 
         AppendAudit(workItem, "action-applied", "Action applied", user, now, appliedDetails);

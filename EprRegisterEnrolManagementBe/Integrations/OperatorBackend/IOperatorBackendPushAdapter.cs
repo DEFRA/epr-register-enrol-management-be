@@ -137,5 +137,11 @@ public sealed record OperatorJourneyStatusChange(
     string ActionId,
     string ActionDisplayName,
     DateTime OccurredAt,
-    DateOnly? EffectiveDate = null
+    DateOnly? EffectiveDate = null,
+    // RA-723: on a duly make, the payment date it recorded (entered for a bank transfer, or the card payment's).
+    DateOnly? PaymentDate = null,
+    // RA-723: on a duly make whose payment date was entered (a bank transfer), the caseworker who entered it.
+    // Null for a card payment, whose date GOV.UK Pay supplied.
+    string? PaymentRecordedById = null,
+    string? PaymentRecordedByName = null
 );

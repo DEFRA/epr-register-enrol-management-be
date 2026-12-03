@@ -16,6 +16,7 @@ using EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx.Http;
+using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -242,6 +243,7 @@ static void ConfigureWorkItems(WebApplicationBuilder builder)
     services.AddWorkItemModule<AddOverseasSiteModule>(builder.Configuration);
     services.AddWorkItemModule<UpdateOverseasSiteModule>(builder.Configuration);
     services.AddWorkItemModule<AddNewOverseasSiteModule>(builder.Configuration);
+    services.AddWorkItemModule<WithdrawOverseasSiteModule>(builder.Configuration);
     services.AddHostedService<SlaBreachBackgroundService>();
     services.AddHostedService<ArchiveBackgroundService>();
 
@@ -273,6 +275,7 @@ static void ConfigureAuth(IServiceCollection services, IConfiguration configurat
                 // Resolved first so an Admin UI client-id collision reports
                 // its own, clearer error.
                 options.ReadOnlyClientIds = BuildReadOnlyClientIds(config);
+                options.OperatorBackendClientIds = BuildOperatorBackendClientIds(config);
                 options.ClientSecrets = BuildClientSecrets(config);
                 options.MaxClientIdLength = config.GetValue(
                     "Auth:MaxClientIdLength",
@@ -341,7 +344,12 @@ static IEnumerable<(string CallerName, string ClientIdKey, string ClientIdDefaul
 )
 {
     yield return ("ManagementFe", "Auth:ManagementFeClientId", "frontend", "AUTH_SHARED_SECRET:MANAGEMENT_FE");
-    yield return ("Backend", "Auth:BackendClientId", "epr-register-enrol-backend", "AUTH_SHARED_SECRET:BACKEND");
+    yield return (
+        CallerAccessPolicies.BackendCallerName,
+        CallerAccessPolicies.BackendClientIdKey,
+        CallerAccessPolicies.BackendClientIdDefault,
+        "AUTH_SHARED_SECRET:BACKEND"
+    );
     // RA-000: the mgmt-tests journey suite creates its own work items on CDP
     // test. Its caller exists only where test organisations are enabled, which
     // startup refuses in prod (TestOrganisations.EnsureNotEnabledInProd), so a
@@ -349,7 +357,7 @@ static IEnumerable<(string CallerName, string ClientIdKey, string ClientIdDefaul
     if (TestOrganisations.IsEnabled(config))
     {
         yield return (
-            "MgmtTests",
+            CallerAccessPolicies.MgmtTestsCallerName,
             "Auth:MgmtTestsClientId",
             "epr-register-enrol-mgmt-tests",
             "AUTH_SHARED_SECRET:MGMT_TESTS"
@@ -405,6 +413,17 @@ static IReadOnlySet<string> BuildReadOnlyClientIds(IConfiguration config)
     }
     return new HashSet<string>(StringComparer.Ordinal) { adminUiClientId };
 }
+
+// RA-600: who may call CallerAccessPolicies.OperatorBackendOnly routes. The
+// operator backend, plus the mgmt-tests suite where it is registered at all
+// (test organisations enabled, refused in prod), since it posts card payments
+// in the backend's place (ADR-0009).
+[ExcludeFromCodeCoverage]
+static IReadOnlySet<string> BuildOperatorBackendClientIds(IConfiguration config) =>
+    Callers(config)
+        .Where(c => c.CallerName is CallerAccessPolicies.BackendCallerName or CallerAccessPolicies.MgmtTestsCallerName)
+        .Select(c => ClientIdOf(config, c.ClientIdKey, c.ClientIdDefault))
+        .ToHashSet(StringComparer.Ordinal);
 
 [ExcludeFromCodeCoverage]
 static string ClientIdOf(IConfiguration config, string clientIdKey, string clientIdDefault) =>

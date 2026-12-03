@@ -53,7 +53,7 @@ are mounted by `MapWorkItemFrameworkEndpoints()`:
 | `POST` | `/work-items/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions. `409` if the work item is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and transitions declared `CallerInvocable: false`. The `CallerInvocable` check and the engine resolve the transition with the same `WorkItemEngineRules.ResolveTransition` lookup (ids match case-insensitively; the declaration for the item's current state wins, else the first), so the guard always checks the transition the engine would apply. |
 
 **Split submissions (RA-739).** For a type that declares
-`SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, and the ORS update,
+`SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, the ORS withdrawal, `withdraw-overseas-site`, the ORS update,
 `update-overseas-site`, and, RA-659, the new registered ORS, `add-new-overseas-site`), `POST /work-items`
 splits the payload's `sites[]` into one work item per site. Each work item's
 payload is the shared request fields (organisation, `material`, `nation`,
@@ -107,7 +107,7 @@ stores the rest of the site as sent.
 - **Validation (400, nothing created).** `SubmissionPayload.Validate` requires
   `operatorRequestId`, `operatorOrganisationId`, `organisationName`,
   `material` and, when any site's type has it in its `RequiredSubmissionFields`
-  (every type but the ORS update, which is never charged), `paymentReference`
+  (every type but the ORS update and the ORS withdrawal, which are never charged), `paymentReference`
   (non-blank strings), a 4-digit
   `accreditationYear`, and at least one site, each with a `siteId` (string or
   whole number), `orsId` and `siteName`. `siteId`s must be unique within the
@@ -160,11 +160,9 @@ stores the rest of the site as sent.
 
 **Release.** Deploy management-be and management-fe before the operator
 backend (`epr-register-enrol-backend`). With
-`AccreditationChanges__SubmitToCaseManagement` on, the operator backend sends
-the add-overseas-site shape above and parses the split response, which an
-older management-be does not have. The flag is off in every CDP environment
-(cdp-app-config) until it is switched on for dev and test; keep it off in
-prod.
+`FeatureFlags__InYearChangesEnabled` on, the operator backend sends the
+add-overseas-site shape above and parses the split response, which an older
+management-be does not have. cdp-app-config sets the flag per environment.
 
 All three endpoints require authentication via the CDP client id
 header (`x-cdp-client-id`) per RA-89/RA-85b.
@@ -194,6 +192,12 @@ and `WorkItemReferenceGenerator` picks one from the type's
   gets its own IYC reference (see [Ingestion API](#ingestion-api)). The
   `update-overseas-site` type (RA-682, `WorkItems/UpdateOverseasSite/`) sets
   the same `"ORS"` code.
+- **ORS withdrawal (RA-813).** The `withdraw-overseas-site` type
+  (`WorkItems/WithdrawOverseasSite/`, display name "Withdraw approved ORS") shares the
+  `"ORS"` code, so withdrawals take `IYC-ORS-{yyyy}-{seq}` references from the
+  same series as add and update. It and the update share
+  `InYearChanges/UnchargedOrsChangeType`, which sets `DefaultSiteSelected => true`
+  (RA-681): only an approved ORS can be updated or withdrawn.
 - **Decided on RA-682 (26 Nov 2026): the ORS update shares the `ORS` code.**
   Adds and updates are both ORS changes and take numbers from one
   `IYC-ORS-{yyyy}` counter. The reference identifies the ORS change; whether it
@@ -327,16 +331,16 @@ That is still a module-only change.
 The work item type definition (`IWorkItemType`) is the single place a case
 type is configured. Every setting is code, not runtime data:
 
-| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | New registered ORS (`add-new-overseas-site`, RA-659) |
-| --- | --- | --- | --- | --- | --- | --- |
-| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"New registered ORS"` |
-| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` |
-| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared) |
-| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` |
-| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | the default: a new ORS on a registration is registered |
-| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) |
-| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` |
-| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` |
+| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New registered ORS (`add-new-overseas-site`, RA-659) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` | `"New registered ORS"` |
+| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` |
+| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) | `"ORS"` (shared) |
+| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` |
+| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn | the default: a new ORS on a registration is registered |
+| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) |
+| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` |
+| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` | `v1` |
 
 - **Required submission fields** leave out `paymentReference` only for a type
   that is never charged. Its submission may leave `paymentReference` out, and its work
@@ -348,7 +352,7 @@ type is configured. Every setting is code, not runtime data:
 
 - **Category** groups related types so the list can filter on the group
   without naming each type: `GET /work-items?category=in-year-change`
-  (repeatable, and unioned with any `typeId`). In-year change types (add-ORS and the ORS update now;
+  (repeatable, and unioned with any `typeId`). In-year change types (add-ORS, the ORS update, the ORS withdrawal and the new registered ORS now;
   tonnage band upgrade later) declare `WorkItemCategories.InYearChange`
   (`in-year-change`). Each change type still has its own `TypeId`, so a
   type's workflow can change on its own.
@@ -500,6 +504,13 @@ type is configured. Every setting is code, not runtime data:
   `payload.effectiveDate` (RA-495 AC6), which the operator journey grants the
   site from and requires on `approved`; re-accreditation stamps none, so its
   body has no `effectiveDate`.
+  The ORS withdrawal (`WithdrawOverseasSiteLifecycleStrategy`, RA-813) opts
+  in like add-ORS: same push route and status push hook, no minting, no email
+  (notifications for in-year decisions are RA-658), `TakesEffectiveDate` true so
+  the caseworker enters the date the ORS leaves the accreditation on approval
+  (past or future, within the accreditation year, as add-ORS). A refusal records
+  the submission date. The charge is always 0 and the type declares
+  `UnchargedRequiredFields`, but duly making still takes a mandatory payment date.
   The ORS update (`UpdateOverseasSiteLifecycleStrategy`, RA-682) opts in like
   add-ORS (same push route and status push hook, no minting, no GOV.UK Notify
   email, as add-ORS has none) with two differences (RA-782). The caseworker
@@ -902,6 +913,23 @@ An endpoint opens itself to read-only callers with
 `RequireAuthorization(CallerAccessPolicies.ReadOnlyCallerAllowed)`; a plain
 `RequireAuthorization()` keeps them out. See
 [ADR-0010](adr/0010-read-only-admin-ui-caller.md).
+
+An endpoint only the operator backend may call uses
+`RequireAuthorization(CallerAccessPolicies.OperatorBackendOnly)` (RA-600,
+ADR-0006). It passes a caller whose `clientId` is the operator backend's
+(`Auth:BackendClientId`, default `epr-register-enrol-backend`) or, where test
+organisations are enabled (never prod), the mgmt-tests suite's, which stands in
+for the backend (ADR-0009). Every other caller, management-fe included, is
+`403`: a read-only caller is logged at Error as above, any other at Warning.
+The only such route is `POST /work-items/{id}/card-payment`, which records a
+confirmed GOV.UK Pay card payment on a charged work item. If the item is not
+yet duly made and has no payment date, its payment date becomes the UK day it
+was paid; otherwise the payment is recorded and the date left alone. A repeat
+of the same payment is `200` and changes nothing. An incomplete body is `400`
+`card-payment-incomplete`; an amount that isn't the work item's charge is `400`
+`card-payment-amount-mismatch`; a work item type that takes no charge is `400`;
+an unknown id is `404`; a different card payment on an item already paid by
+card, or repeated concurrent writes, is `409`.
 
 `GET /work-items` also takes `q` for the Admin UI: at most 100 characters
 after trimming, sent once; otherwise `400` (errors keyed `q`). `sort` and `dir`

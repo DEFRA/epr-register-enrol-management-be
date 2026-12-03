@@ -80,7 +80,7 @@ public interface IWorkItemType : IWorkItemTemplate
     /// <see cref="SubmissionPayload.Validate"/>). Defaults to
     /// <see cref="SubmissionPayload.ChargedRequiredFields"/>, which include
     /// <c>paymentReference</c>, so existing types need no change. A type that
-    /// is never charged (the ORS update) returns
+    /// is never charged (the ORS update and the ORS withdrawal) returns
     /// <see cref="SubmissionPayload.UnchargedRequiredFields"/>.
     /// </summary>
     IReadOnlyCollection<string> RequiredSubmissionFields => SubmissionPayload.ChargedRequiredFields;
