@@ -91,7 +91,7 @@ internal interface IStandardDulyMakingRules
 
     /// <summary>
     /// Whether duly making records the date the operator paid, which the SLA
-    /// clock is anchored to. False for a type that is never charged: a date
+    /// clock is anchored to. False for a type that takes none (the ORS update, which is never charged): a date
     /// sent anyway is refused (<see cref="StandardDulyMakingValidator.CodeNotTaken"/>)
     /// and the clock starts when the work item is duly made.
     /// </summary>

@@ -53,7 +53,7 @@ are mounted by `MapWorkItemFrameworkEndpoints()`:
 | `POST` | `/work-items/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions. `409` if the work item is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and transitions declared `CallerInvocable: false`. The `CallerInvocable` check and the engine resolve the transition with the same `WorkItemEngineRules.ResolveTransition` lookup (ids match case-insensitively; the declaration for the item's current state wins, else the first), so the guard always checks the transition the engine would apply. |
 
 **Split submissions (RA-739).** For a type that declares
-`SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, and the ORS update,
+`SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, the ORS withdrawal, `withdraw-overseas-site`, and the ORS update,
 `update-overseas-site`), `POST /work-items`
 splits the payload's `sites[]` into one work item per site. Each work item's
 payload is the shared request fields (organisation, `material`, `nation`,
@@ -107,7 +107,7 @@ stores the rest of the site as sent.
 - **Validation (400, nothing created).** `SubmissionPayload.Validate` requires
   `operatorRequestId`, `operatorOrganisationId`, `organisationName`,
   `material` and, when any site's type has it in its `RequiredSubmissionFields`
-  (every type but the ORS update, which is never charged), `paymentReference`
+  (every type but the ORS update and the ORS withdrawal, which are never charged), `paymentReference`
   (non-blank strings), a 4-digit
   `accreditationYear`, and at least one site, each with a `siteId` (string or
   whole number), `orsId` and `siteName`. `siteId`s must be unique within the
@@ -192,6 +192,12 @@ and `WorkItemReferenceGenerator` picks one from the type's
   gets its own IYC reference (see [Ingestion API](#ingestion-api)). The
   `update-overseas-site` type (RA-682, `WorkItems/UpdateOverseasSite/`) sets
   the same `"ORS"` code.
+- **ORS withdrawal (RA-813).** The `withdraw-overseas-site` type
+  (`WorkItems/WithdrawOverseasSite/`, display name "Withdraw approved ORS") shares the
+  `"ORS"` code, so withdrawals take `IYC-ORS-{yyyy}-{seq}` references from the
+  same series as add and update. It and the update share
+  `InYearChanges/UnchargedOrsChangeType`, which sets `DefaultSiteSelected => true`
+  (RA-681): only an approved ORS can be updated or withdrawn.
 - **Decided on RA-682 (26 Nov 2026): the ORS update shares the `ORS` code.**
   Adds and updates are both ORS changes and take numbers from one
   `IYC-ORS-{yyyy}` counter. The reference identifies the ORS change; whether it
@@ -325,16 +331,16 @@ That is still a module-only change.
 The work item type definition (`IWorkItemType`) is the single place a case
 type is configured. Every setting is code, not runtime data:
 
-| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) |
-| --- | --- | --- | --- | --- | --- |
-| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` |
-| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` |
-| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) |
-| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` |
-| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated |
-| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) |
-| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) |
-| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` |
+| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` |
+| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` |
+| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) |
+| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` |
+| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn |
+| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) |
+| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) |
+| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` |
 
 - **Required submission fields** leave out `paymentReference` only for a type
   that is never charged. Its submission may leave `paymentReference` out, and its work
@@ -346,7 +352,7 @@ type is configured. Every setting is code, not runtime data:
 
 - **Category** groups related types so the list can filter on the group
   without naming each type: `GET /work-items?category=in-year-change`
-  (repeatable, and unioned with any `typeId`). In-year change types (add-ORS and the ORS update now;
+  (repeatable, and unioned with any `typeId`). In-year change types (add-ORS, the ORS update and the ORS withdrawal now;
   tonnage band upgrade later) declare `WorkItemCategories.InYearChange`
   (`in-year-change`). Each change type still has its own `TypeId`, so a
   type's workflow can change on its own.
@@ -495,6 +501,13 @@ type is configured. Every setting is code, not runtime data:
   `payload.effectiveDate` (RA-495 AC6), which the operator journey grants the
   site from and requires on `approved`; re-accreditation stamps none, so its
   body has no `effectiveDate`.
+  The ORS withdrawal (`WithdrawOverseasSiteLifecycleStrategy`, RA-813) opts
+  in like add-ORS: same push route and status push hook, no minting, no email
+  (notifications for in-year decisions are RA-658), `TakesEffectiveDate` true so
+  the caseworker enters the date the ORS leaves the accreditation on approval
+  (past or future, within the accreditation year, as add-ORS). A refusal records
+  the submission date. The charge is always 0 and the type declares
+  `UnchargedRequiredFields`, but duly making still takes a mandatory payment date.
   The ORS update (`UpdateOverseasSiteLifecycleStrategy`, RA-682) opts in like
   add-ORS (same push route and status push hook, no minting, no GOV.UK Notify
   email, as add-ORS has none) with two differences (RA-782). The caseworker

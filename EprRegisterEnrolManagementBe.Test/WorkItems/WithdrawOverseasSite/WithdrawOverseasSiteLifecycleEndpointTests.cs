@@ -1,0 +1,215 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
+using EprRegisterEnrolManagementBe.Test.TestSupport;
+using EprRegisterEnrolManagementBe.WorkItems.Core;
+using NSubstitute;
+using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
+
+namespace EprRegisterEnrolManagementBe.Test.WorkItems.WithdrawOverseasSite;
+
+/// <summary>
+/// RA-813: an ORS withdrawal through the shared Standard-lifecycle routes. It
+/// is never charged, takes a payment date at duly making, and an approval
+/// names the date the ORS leaves the accreditation. Driven through the real
+/// ASP.NET pipeline with the production modules registered, against ephemeral
+/// MongoDB.
+/// </summary>
+public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationFixture fixture)
+{
+    private const OperatorBackendStatusRoute ChangeRequest = OperatorBackendStatusRoute.ChangeRequest;
+    private const OperatorBackendPushPipeline BestEffort = OperatorBackendPushPipeline.BestEffort;
+    private const OperatorBackendPushPipeline Decision = OperatorBackendPushPipeline.Decision;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Duly_make_details_take_a_payment_date_and_show_no_charge()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "details");
+
+        var details = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}/duly-make", Ct);
+
+        Assert.True(details.GetProperty("takesPaymentDate").GetBoolean());
+        Assert.Equal(0, details.GetProperty("chargePence").GetInt32());
+    }
+
+    [Fact]
+    public async Task Duly_make_requires_a_payment_date_and_changes_nothing_without_one()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "no-payment-date");
+
+        var response = await PostDulyMakeAsync(client, id, paymentDate: null, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal("payment-date-required", problem.GetProperty("errorCode").GetString());
+        Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+    }
+
+    [Fact]
+    public async Task Duly_make_records_the_payment_date()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "duly-make");
+
+        var response = await PostDulyMakeAsync(client, id, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var dulyMade = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.Equal("duly-made", dulyMade!.StateId);
+        Assert.Equal(PaymentDate.ToString("yyyy-MM-dd"), dulyMade.Payload["paymentDate"].AsString);
+    }
+
+    [Fact]
+    public async Task Approving_requires_the_effective_date()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, "approve-no-date");
+
+        var response = await PostDecisionAsync(client, id, "approved", effectiveDate: null, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal("effectiveDate", problem.GetProperty("field").GetString());
+        var untouched = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.NotEqual("approved-pending-contact", untouched!.StateId);
+        Assert.False(untouched.Payload.Contains("effectiveDate"));
+    }
+
+    // Q6: the date can be in the past or the future, within the accreditation year.
+    [Theory]
+    [InlineData("2026-01-01")]
+    [InlineData("2026-06-15")]
+    [InlineData("2026-12-31")]
+    public async Task Approving_records_the_entered_effective_date_and_pushes_it(string effectiveDate)
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, $"approve-{effectiveDate}");
+
+        var decision = await PostDecisionAsync(client, id, "approved", effectiveDate, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, decision.StatusCode);
+        var pending = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.Equal("approved-pending-contact", pending!.StateId);
+        Assert.Equal(effectiveDate, pending.Payload["effectiveDate"].AsString);
+        Assert.Contains(
+            pending.AuditLog,
+            a => a.Action == "determination-made" && a.Details["effectiveDate"] == effectiveDate
+        );
+
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, Ct)).StatusCode);
+
+        var closed = await factory.WaitForAuditAsync(id, "status-push-sent", Ct, count: 2);
+        Assert.Equal("approved", closed.StateId);
+        Assert.Equal(
+            [
+                new Push(ChangeRequest, BestEffort, id, "submitted", "duly-made", "duly-make"),
+                new Push(
+                    ChangeRequest,
+                    Decision,
+                    id,
+                    "approved-pending-contact",
+                    "approved",
+                    "confirm-contact-approved",
+                    DateOnly.Parse(effectiveDate)
+                ),
+            ],
+            factory.Pushes
+        );
+        // No number is minted and no email is sent (notifications are RA-658).
+        await factory.NumberAdapter.DidNotReceiveWithAnyArgs().GenerateOrUpdateAccreditationNumberAsync(default!, Ct);
+        Assert.Empty(factory.NotifyClient.ReceivedCalls());
+    }
+
+    [Theory]
+    [InlineData("2025-12-31")]
+    [InlineData("2027-01-01")]
+    public async Task Approving_refuses_an_effective_date_outside_the_accreditation_year(string effectiveDate)
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, $"out-of-year-{effectiveDate}");
+
+        var response = await PostDecisionAsync(client, id, "approved", effectiveDate, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var untouched = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.NotEqual("approved-pending-contact", untouched!.StateId);
+        Assert.False(untouched.Payload.Contains("effectiveDate"));
+    }
+
+    // AC8: a refusal pushes Rejected with the submission date it recorded; the
+    // operator backend changes nothing on a rejection.
+    [Fact]
+    public async Task Refusing_records_the_submission_date_and_pushes_rejected()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, "refuse");
+
+        var decision = await PostDecisionAsync(client, id, "rejected", effectiveDate: null, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, decision.StatusCode);
+        var pending = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.Equal("rejected-pending-contact", pending!.StateId);
+        Assert.Equal(
+            UkCalendar.DateOf(pending.SubmittedAt).ToString("yyyy-MM-dd"),
+            pending.Payload["effectiveDate"].AsString
+        );
+
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, Ct)).StatusCode);
+
+        var closed = await factory.WaitForAuditAsync(id, "status-push-sent", Ct, count: 2);
+        Assert.Equal("rejected", closed.StateId);
+        Assert.Equal(
+            [
+                new Push(ChangeRequest, BestEffort, id, "submitted", "duly-made", "duly-make"),
+                new Push(
+                    ChangeRequest,
+                    Decision,
+                    id,
+                    "rejected-pending-contact",
+                    "rejected",
+                    "confirm-contact-rejected",
+                    UkCalendar.DateOf(pending.SubmittedAt)
+                ),
+            ],
+            factory.Pushes
+        );
+    }
+
+    private static async Task<Guid> SubmitAsync(HttpClient client, string operatorRequestId)
+    {
+        var response = await client.PostAsJsonAsync(
+            "/work-items",
+            WithdrawOverseasSiteSubmissions.Body(operatorRequestId, siteCount: 1),
+            Ct
+        );
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        return body.GetProperty("workItems").EnumerateArray().Single().GetProperty("id").GetGuid();
+    }
+
+    private static async Task<Guid> DulyMadeAndStartedAsync(
+        OverseasSiteAppFactory factory,
+        HttpClient client,
+        string operatorRequestId
+    )
+    {
+        var id = await SubmitAsync(client, operatorRequestId);
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, Ct)).StatusCode);
+        // The duly-made push lands in the background; let it settle first.
+        await factory.WaitForAuditAsync(id, "status-push-sent", Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostStartAssessmentAsync(client, id, Ct)).StatusCode);
+        return id;
+    }
+}
