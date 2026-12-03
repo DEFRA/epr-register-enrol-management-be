@@ -889,6 +889,23 @@ An endpoint opens itself to read-only callers with
 `RequireAuthorization()` keeps them out. See
 [ADR-0010](adr/0010-read-only-admin-ui-caller.md).
 
+An endpoint only the operator backend may call uses
+`RequireAuthorization(CallerAccessPolicies.OperatorBackendOnly)` (RA-600,
+ADR-0006). It passes a caller whose `clientId` is the operator backend's
+(`Auth:BackendClientId`, default `epr-register-enrol-backend`) or, where test
+organisations are enabled (never prod), the mgmt-tests suite's, which stands in
+for the backend (ADR-0009). Every other caller, management-fe included, is
+`403`: a read-only caller is logged at Error as above, any other at Warning.
+The only such route is `POST /work-items/{id}/card-payment`, which records a
+confirmed GOV.UK Pay card payment on a charged work item. If the item is not
+yet duly made and has no payment date, its payment date becomes the UK day it
+was paid; otherwise the payment is recorded and the date left alone. A repeat
+of the same payment is `200` and changes nothing. An incomplete body is `400`
+`card-payment-incomplete`; an amount that isn't the work item's charge is `400`
+`card-payment-amount-mismatch`; a work item type that takes no charge is `400`;
+an unknown id is `404`; a different card payment on an item already paid by
+card, or repeated concurrent writes, is `409`.
+
 `GET /work-items` also takes `q` for the Admin UI: at most 100 characters
 after trimming, sent once; otherwise `400` (errors keyed `q`). `sort` and `dir`
 must each be sent at most once. These client mistakes are logged at Warning.

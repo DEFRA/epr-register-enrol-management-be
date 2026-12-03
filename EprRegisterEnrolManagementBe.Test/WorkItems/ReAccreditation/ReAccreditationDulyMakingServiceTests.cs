@@ -590,7 +590,8 @@ public class ReAccreditationDulyMakingServiceTests
         var result = await service.CompleteDulyMakingAsync(id, "2026-07-15", User(), ct);
 
         Assert.False(result.IsSuccess);
-        Assert.NotEqual(WorkItemActionFailureCode.ConcurrencyConflict, result.FailureCode);
+        Assert.Equal(WorkItemActionFailureCode.InvalidPaymentDate, result.FailureCode);
+        Assert.Equal(StandardDulyMakingValidator.CodeNotTaken, result.ErrorCode);
         await persistence.Received(1).ReplaceAsync(Arg.Any<WorkItem>(), ct);
     }
 
