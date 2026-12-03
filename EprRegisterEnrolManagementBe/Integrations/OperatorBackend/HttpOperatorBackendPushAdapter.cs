@@ -259,7 +259,10 @@ internal sealed class HttpOperatorBackendPushAdapter(
             change.ActionId,
             change.ActionDisplayName,
             change.OccurredAt,
-            change.EffectiveDate
+            change.EffectiveDate,
+            change.PaymentDate,
+            change.PaymentRecordedById,
+            change.PaymentRecordedByName
         );
         return await ExecutePushAsync(
             change.WorkItemId,
@@ -549,6 +552,9 @@ internal sealed class HttpOperatorBackendPushAdapter(
         string ActionId,
         string ActionDisplayName,
         DateTime OccurredAt,
-        DateOnly? EffectiveDate
+        DateOnly? EffectiveDate,
+        DateOnly? PaymentDate,
+        string? PaymentRecordedById,
+        string? PaymentRecordedByName
     );
 }

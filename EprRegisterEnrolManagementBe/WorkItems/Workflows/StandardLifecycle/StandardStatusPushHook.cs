@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Security.Claims;
 using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.Utils.Background;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.AspNetCore.HeaderPropagation;
 using Microsoft.Extensions.Primitives;
+using MongoDB.Bson;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
@@ -189,6 +191,10 @@ internal sealed class StandardStatusPushHook(
         // services (adapter, audit appender) fresh, since it runs after this
         // request — and its DI scope — has ended.
         var workItemId = workItem.Id;
+        var paymentDate = DulyMakePaymentDate(workItem, actionId);
+        // RA-723: who recorded the payment date, only when a caseworker entered it. A card payment's date came from
+        // GOV.UK Pay, so the caseworker who duly made it did not record it.
+        var paymentEntered = paymentDate is not null && CardPaymentDetails.Read(workItem.Payload) is null;
         var change = new OperatorJourneyStatusChange(
             workItemId,
             correlationId,
@@ -197,7 +203,10 @@ internal sealed class StandardStatusPushHook(
             ResolveStateDisplayName(workItem, workItem.StateId),
             actionId,
             ResolveActionDisplayName(workItem, actionId),
-            workItem.LastModifiedAt);
+            workItem.LastModifiedAt,
+            PaymentDate: paymentDate,
+            PaymentRecordedById: paymentEntered ? user.FindFirstValue("user:id") : null,
+            PaymentRecordedByName: paymentEntered ? user.FindFirstValue("user:name") : null);
 
         // RA-519 follow-up: snapshot the allow-listed propagated headers
         // (tracing/correlation ids only) while still inside the request's
@@ -485,5 +494,18 @@ internal sealed class StandardStatusPushHook(
         }
 
         return actionId;
+    }
+
+    // RA-723: a duly make tells the operator backend the payment date it recorded, so a payment the operator
+    // backend never saw (a bank transfer) is recorded there too.
+    private static DateOnly? DulyMakePaymentDate(WorkItem workItem, string actionId)
+    {
+        if (!string.Equals(actionId, StandardDulyMakingService.ActionId, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var value = workItem.Payload?.GetValue(IStandardDulyMakingRules.PaymentDateField, BsonNull.Value);
+        return value is { IsString: true }
+            && DateOnly.TryParseExact(value.AsString, StandardDulyMakingValidator.DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? date
+            : null;
     }
 }

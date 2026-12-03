@@ -75,8 +75,14 @@ internal static class StandardLifecycleProblems
             title: title,
             detail: result.Message,
             statusCode: status,
-            extensions: FieldErrorExtensions(result) ?? WrongTypeExtensions(result)
+            extensions: FieldErrorExtensions(result) ?? WrongTypeExtensions(result) ?? AmountMismatchExtensions(result)
         );
+
+    // RA-720: a card payment refused for its amount names why, so the operator backend never parses prose.
+    private static Dictionary<string, object?>? AmountMismatchExtensions(WorkItemActionResult result) =>
+        result is { FailureCode: WorkItemActionFailureCode.CardPaymentAmountMismatch, ErrorCode: { } errorCode }
+            ? new Dictionary<string, object?> { [ErrorCodeKey] = errorCode }
+            : null;
 
     // RA-495 AC6: a failure the frontend binds to a form field carries its
     // errorCode and the field it belongs to.

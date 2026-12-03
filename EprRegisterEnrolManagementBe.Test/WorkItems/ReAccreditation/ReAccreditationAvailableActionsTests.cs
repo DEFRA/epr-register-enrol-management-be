@@ -87,7 +87,7 @@ public class ReAccreditationAvailableActionsTests
         var projection = ProjectInState("queried");
 
         var slaExtend = Assert.Single(
-            projection.AvailableActions.Where(a => a.ActionId == "sla-extend"));
+            projection.AvailableActions, a => a.ActionId == "sla-extend");
         Assert.True(slaExtend.CallerInvocable);
         Assert.Equal("Extend SLA", slaExtend.DisplayName);
     }

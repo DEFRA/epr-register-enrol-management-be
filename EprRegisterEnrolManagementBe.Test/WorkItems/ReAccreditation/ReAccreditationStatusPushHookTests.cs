@@ -171,6 +171,81 @@ public class ReAccreditationStatusPushHookTests
             ct);
     }
 
+    private static readonly ClaimsPrincipal s_caseworker = new(
+        new ClaimsIdentity([new Claim("user:id", "alice-1"), new Claim("user:name", "Alice Smith")], "test"));
+
+    private static async Task<OperatorJourneyStatusChange> PushedChangeAsync(
+        WorkItem workItem, string actionId, string fromStateId, CancellationToken ct)
+    {
+        var sut = BuildSut();
+        OperatorJourneyStatusChange? pushed = null;
+        sut.Adapter
+            .PushStatusChangedAsync(
+                OperatorBackendStatusRoute.AccreditationApplication, OperatorBackendPushPipeline.BestEffort,
+                Arg.Do<OperatorJourneyStatusChange>(c => pushed = c), Arg.Any<CancellationToken>())
+            .Returns(OperatorBackendPushResult.Success());
+
+        await ActAndRunQueuedJobAsync(
+            sut, () => sut.Hook.OnActionAppliedAsync(workItem, actionId, fromStateId, s_caseworker, ct), ct);
+
+        Assert.NotNull(pushed);
+        return pushed!;
+    }
+
+    // RA-723: a bank transfer's payment date is entered at duly making, so the push names it and who entered it.
+    [Fact]
+    public async Task OnActionAppliedAsync_sends_an_entered_payment_date_and_who_entered_it_on_a_duly_make()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = BuildWorkItem("duly-made", "duly-make", "Mark as duly made", "submitted");
+        workItem.Payload["paymentDate"] = "2026-01-12";
+
+        var change = await PushedChangeAsync(workItem, "duly-make", "submitted", ct);
+
+        Assert.Equal(new DateOnly(2026, 1, 12), change.PaymentDate);
+        Assert.Equal("alice-1", change.PaymentRecordedById);
+        Assert.Equal("Alice Smith", change.PaymentRecordedByName);
+    }
+
+    // RA-720: a card payment's date came from GOV.UK Pay, so the push sends the date but no caseworker.
+    [Fact]
+    public async Task OnActionAppliedAsync_sends_a_card_payments_date_without_a_recorder_on_a_duly_make()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = BuildWorkItem("duly-made", "duly-make", "Mark as duly made", "submitted");
+        workItem.Payload["paymentDate"] = "2026-01-10";
+        workItem.Payload["cardPayment"] = new BsonDocument
+        {
+            ["amountPence"] = 32800,
+            ["totalPaidPence"] = 32800,
+            ["paymentReference"] = "PR/PK/EXP/50019",
+            ["paidAt"] = "2026-01-10T14:26:53.0000000Z",
+            ["govUkPayPaymentId"] = "govpay-1",
+        };
+
+        var change = await PushedChangeAsync(workItem, "duly-make", "submitted", ct);
+
+        Assert.Equal(new DateOnly(2026, 1, 10), change.PaymentDate);
+        Assert.Null(change.PaymentRecordedById);
+        Assert.Null(change.PaymentRecordedByName);
+    }
+
+    // Only a duly make sends a payment date, even when the payload holds one.
+    [Fact]
+    public async Task OnActionAppliedAsync_sends_no_payment_fields_on_any_other_action()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = BuildWorkItem(
+            "assessment-in-progress", "sla-extend", "Extend deadline", "assessment-in-progress");
+        workItem.Payload["paymentDate"] = "2026-01-12";
+
+        var change = await PushedChangeAsync(workItem, "sla-extend", "assessment-in-progress", ct);
+
+        Assert.Null(change.PaymentDate);
+        Assert.Null(change.PaymentRecordedById);
+        Assert.Null(change.PaymentRecordedByName);
+    }
+
     [Fact]
     public async Task OnActionAppliedAsync_defers_the_push_via_the_background_queue_rather_than_calling_it_inline()
     {
