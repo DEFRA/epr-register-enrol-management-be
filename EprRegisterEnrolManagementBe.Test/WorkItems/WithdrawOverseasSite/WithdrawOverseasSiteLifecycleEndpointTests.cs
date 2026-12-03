@@ -190,7 +190,7 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
     // bd epr-register-enrol-wt9: a withdrawal's date is when the ORS leaves the
     // accreditation, so its history names it as management-fe labels it.
     [Fact]
-    public async Task Changing_the_effective_date_is_audited_as_the_withdrawal_effective_date()
+    public async Task Changing_the_date_is_audited_as_the_valid_to_date()
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
@@ -206,7 +206,7 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var after = await factory.Persistence.GetByIdAsync(id, Ct);
         var entry = Assert.Single(after!.AuditLog, a => a.Action == "valid-from-changed");
-        Assert.Equal("Withdrawal effective date changed", entry.ActionDisplayName);
+        Assert.Equal("Valid to date changed", entry.ActionDisplayName);
     }
 
     private static async Task<Guid> SubmitAsync(HttpClient client, string operatorRequestId)

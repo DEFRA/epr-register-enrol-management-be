@@ -37,7 +37,7 @@ internal sealed class WithdrawOverseasSiteLifecycleStrategy(StandardDeterminatio
     public bool TakesEffectiveDate => true;
 
     /// <summary>RA-676 AC03: the date is the ORS's valid-to date, as management-fe labels it.</summary>
-    public string EffectiveDateLabel => "Withdrawal effective date";
+    public string EffectiveDateLabel => "Valid to date";
 
     /// <summary>RA-813: a withdrawal is never charged.</summary>
     public int? ReadChargePence(WorkItem workItem) => 0;
