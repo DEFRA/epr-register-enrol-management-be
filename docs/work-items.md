@@ -403,9 +403,12 @@ type is configured. Every setting is code, not runtime data:
   operator backend (`IAccreditationSummaryAdapter`, typed outcomes, never
   throws) by `payload.operatorOrganisationId` and the case's own site's
   `payload.site.accreditationApplicationId` (RA-659: one submission may mix
-  accreditation and registration-only items, so a site naming none, or null,
-  is registration-only). A work item submitted before sites carried it falls
-  back to the top-level `payload.accreditationApplicationId`.
+  accreditation and registration-only items). The operator backend always
+  sends the key on each site: a value for an accreditation site, an explicit
+  `null` for a registration-only one, which is registration-only whatever the
+  top level names. Only a site without the key, from a payload sent before
+  sites carried it, falls back to the top-level
+  `payload.accreditationApplicationId`.
   - **Which types.** Any type whose category is `in-year-change` has it;
     another type is a 400 `wrong-work-item-type`. A new In-Year Change type
     must be added deliberately to management-fe's tab list too.

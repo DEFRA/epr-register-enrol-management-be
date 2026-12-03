@@ -8,7 +8,7 @@ namespace EprRegisterEnrolManagementBe.Test.TestSupport;
 /// the registration as the applicant (no accreditation reference), no charge
 /// and no payment reference. Each site is a brand-new ORS with the ORS id the
 /// operator backend gave it at submission, a draft-local (negative) site id,
-/// <c>selected</c> false and no accreditation application id.
+/// <c>selected</c> false and an explicit null accreditation application id.
 /// </summary>
 internal static class AddNewOverseasSiteSubmissions
 {
@@ -43,6 +43,7 @@ internal static class AddNewOverseasSiteSubmissions
             ["siteId"] = -n,
             ["orsId"] = $"{15 + n:D3}",
             ["selected"] = false,
+            ["accreditationApplicationId"] = null,
             ["siteName"] = $"New site {n}",
             ["siteAddress"] = "1 Rua Nova, Lisbon, Portugal",
             ["addressLine1"] = "1 Rua Nova",

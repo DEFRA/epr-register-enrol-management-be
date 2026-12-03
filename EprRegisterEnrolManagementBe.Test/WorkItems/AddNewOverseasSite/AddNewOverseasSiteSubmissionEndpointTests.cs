@@ -75,7 +75,7 @@ public sealed class AddNewOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
             Assert.Equal($"{16 + index:D3}", site["orsId"].AsString);
             Assert.Equal($"New site {index + 1}", site["siteName"].AsString);
             Assert.Equal(BsonBoolean.False, site["selected"]);
-            Assert.False(site.Contains("accreditationApplicationId"));
+            Assert.Equal(BsonNull.Value, site["accreditationApplicationId"]);
             Assert.False(site.Contains("typeId"));
             Assert.Equal(0, site["chargePence"].AsInt32);
         }
@@ -124,7 +124,7 @@ public sealed class AddNewOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
 
         Assert.Equal([AddOverseasSiteSubmissions.TypeId, AddNewOverseasSiteType.Id], stored.Select(w => w.TypeId));
         Assert.Equal("app-1", stored[0].Payload["site"]["accreditationApplicationId"].AsString);
-        Assert.False(stored[1].Payload["site"].AsBsonDocument.Contains("accreditationApplicationId"));
+        Assert.Equal(BsonNull.Value, stored[1].Payload["site"]["accreditationApplicationId"]);
         // The operator paid for the add; the new ORS is free, so takes its own reference.
         Assert.Equal("PR/PK/REP/500500", stored[0].Payload["paymentReference"].AsString);
         Assert.Equal("IYC-ORS-2026-00002", stored[1].Payload["paymentReference"].AsString);

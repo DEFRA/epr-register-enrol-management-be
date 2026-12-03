@@ -126,22 +126,18 @@ public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fi
         string organisationId = "org-1",
         string? applicationId = ApplicationId,
         string? requestApplicationId = null,
-        bool siteNamesNone = false
+        bool siteOmitsApplicationId = false
     )
     {
         var body = AddOverseasSiteSubmissions.Body(operatorRequestId, siteCount: 1);
         var payload = body["payload"]!.AsObject();
         payload["operatorOrganisationId"] = organisationId;
-        // RA-659: the operator backend sends each site's own accreditation application id; a registration-only site
-        // has none. Before RA-659 it was sent once, for the whole submission.
+        // RA-659: the operator backend sends each site's own accreditation application id, as an explicit null for a
+        // registration-only site. Before RA-659 sites had no such key: it was sent once, for the whole submission.
         var site = payload["sites"]![0]!.AsObject();
-        if (applicationId is not null)
+        if (!siteOmitsApplicationId)
         {
             site["accreditationApplicationId"] = applicationId;
-        }
-        else if (siteNamesNone)
-        {
-            site["accreditationApplicationId"] = null;
         }
         if (requestApplicationId is not null)
         {
@@ -473,7 +469,8 @@ public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fi
             client,
             "summary-legacy",
             applicationId: null,
-            requestApplicationId: ApplicationId
+            requestApplicationId: ApplicationId,
+            siteOmitsApplicationId: true
         );
 
         await client.GetAsync($"/work-items/{id}/accreditation-summary", Ct);
@@ -486,8 +483,8 @@ public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fi
             );
     }
 
-    // RA-659: a site that names no accreditation is registration-only, whatever the submission names: one submission
-    // may mix accreditation and registration-only items.
+    // RA-659: one submission may mix accreditation and registration-only items, so a site's explicit null is
+    // registration-only even though the submission names an accreditation.
     [Fact]
     public async Task A_site_naming_no_accreditation_is_registration_only_whatever_the_submission_names()
     {
@@ -499,8 +496,56 @@ public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fi
             client,
             "summary-mixed",
             applicationId: null,
-            requestApplicationId: ApplicationId,
-            siteNamesNone: true
+            requestApplicationId: ApplicationId
+        );
+
+        var response = await client.GetAsync($"/work-items/{id}/accreditation-summary", Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        await adapter
+            .Received(1)
+            .GetAccreditationSummaryAsync(
+                Arg.Is<AccreditationSummaryReadRequest>(r => r.ApplicationId == null),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
+    public async Task A_site_naming_its_accreditation_reads_its_own_whatever_the_submission_names()
+    {
+        var adapter = AdapterReturning(AccreditationSummaryReadResult.NotFound());
+        await using var factory = NewFactory(fixture, adapter);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(
+            factory,
+            client,
+            "summary-own-id",
+            applicationId: ApplicationId,
+            requestApplicationId: "app-of-another-site"
+        );
+
+        await client.GetAsync($"/work-items/{id}/accreditation-summary", Ct);
+
+        await adapter
+            .Received(1)
+            .GetAccreditationSummaryAsync(
+                Arg.Is<AccreditationSummaryReadRequest>(r => r.ApplicationId == ApplicationId),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
+    public async Task A_site_without_the_key_and_no_submission_id_is_registration_only()
+    {
+        var adapter = AdapterReturning(AccreditationSummaryReadResult.NotFound());
+        await using var factory = NewFactory(fixture, adapter);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(
+            factory,
+            client,
+            "summary-no-key",
+            applicationId: null,
+            siteOmitsApplicationId: true
         );
 
         var response = await client.GetAsync($"/work-items/{id}/accreditation-summary", Ct);

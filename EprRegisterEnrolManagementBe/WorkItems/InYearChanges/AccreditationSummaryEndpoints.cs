@@ -169,8 +169,9 @@ internal static class AccreditationSummaryEndpoints
 
     /// <summary>
     /// RA-659: the case's accreditation application id is its own site's, as one submission may mix accreditation and
-    /// registration-only items: a site that names none (or names it as null) is registration-only. A work item
-    /// submitted before sites carried one has the submission's, at the payload's top level.
+    /// registration-only items. The operator backend always sends each site's key: a value for an accreditation site,
+    /// an explicit null for a registration-only one, which is then registration-only whatever the top level names. A
+    /// site without the key is from a payload sent before sites carried one, so it reads the payload's top-level id.
     /// </summary>
     internal static string? ReadApplicationId(BsonDocument payload) =>
         SubmissionPayload.ReadSite(payload) is { } site && site.Contains(ApplicationIdField)
