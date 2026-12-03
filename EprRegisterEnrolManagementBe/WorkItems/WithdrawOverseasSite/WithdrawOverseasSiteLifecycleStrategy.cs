@@ -36,6 +36,9 @@ internal sealed class WithdrawOverseasSiteLifecycleStrategy(StandardDeterminatio
     /// <summary>RA-813: an approval names the date the ORS leaves the accreditation.</summary>
     public bool TakesEffectiveDate => true;
 
+    /// <summary>RA-676 AC03: the date is the ORS's valid-to date, as management-fe labels it.</summary>
+    public string EffectiveDateLabel => "Withdrawal effective date";
+
     /// <summary>RA-813: a withdrawal is never charged.</summary>
     public int? ReadChargePence(WorkItem workItem) => 0;
 

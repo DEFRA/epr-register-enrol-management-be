@@ -51,6 +51,13 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     bool TakesEffectiveDate => false;
 
     /// <summary>
+    /// bd epr-register-enrol-wt9: what the effective date is called, as
+    /// management-fe labels it (`effectiveDateLabel`), so the history entry for
+    /// a changed date names it the same way.
+    /// </summary>
+    string EffectiveDateLabel => "Valid from date";
+
+    /// <summary>
     /// RA-782 AC6: the effective date the confirm-contact push carries for an
     /// outcome when the determination stamped none, so a type whose approval
     /// takes effect without an entered date can still tell the operator
