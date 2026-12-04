@@ -371,6 +371,21 @@ public sealed class WorkItemPersistence
 
     private const string SubmissionReferencePath = "payload." + SubmissionPayload.SubmissionReferenceField;
 
+    // RA-755: where each type keeps its accreditation number. Re-accreditation
+    // stamps payload.accreditationId at approval; the overseas reprocessing
+    // site change types arrive with payload.accreditationReference from the
+    // operator backend's change-request submission.
+    internal const string AccreditationIdPath = "payload.accreditationId";
+    internal const string AccreditationReferencePath = "payload.accreditationReference";
+
+    // RA-755: where each type keeps its registration number (re-accreditation:
+    // registrationNumber; the overseas site change types: registrationReference,
+    // both sent by the operator backend) and the ReEx organisation id, which
+    // every type keeps in operatorOrganisationId.
+    internal const string RegistrationNumberPath = "payload.registrationNumber";
+    internal const string RegistrationReferencePath = "payload.registrationReference";
+    internal const string OperatorOrganisationIdPath = "payload." + SubmissionPayload.OperatorOrganisationIdField;
+
     /// <summary>
     /// RA-770: the work items of one submission. The <c>$type</c> condition
     /// is what lets MongoDB use the partial index on the submission reference
@@ -550,7 +565,7 @@ public sealed class WorkItemPersistence
             clauses.Add(
                 builder.Or(
                     builder.Regex("payload.organisationName", contains),
-                    builder.Regex("payload.operatorOrganisationId", contains)
+                    builder.Regex(OperatorOrganisationIdPath, contains)
                 )
             );
         }
@@ -702,6 +717,36 @@ public sealed class WorkItemPersistence
             yield return adminSearch;
         }
 
+        if (query.NormalisedAccreditationNumber is { } accreditationNumber)
+        {
+            // RA-755: exact and case-sensitive, so each branch is an index
+            // equality lookup; an $or with an unindexed branch scans the
+            // collection. Both indexes are partial on "is a string", and the
+            // planner only uses a partial index when the predicate states
+            // that condition itself (an equality on a string does not imply
+            // it), so each branch repeats it. It changes nothing about which
+            // items match: the value is a string.
+            yield return builder.Or(
+                StringEquals(builder, AccreditationIdPath, accreditationNumber),
+                StringEquals(builder, AccreditationReferencePath, accreditationNumber)
+            );
+        }
+
+        if (query.NormalisedRegistrationNumber is { } registrationNumber)
+        {
+            // RA-755: as accreditationNumber, over the registration number fields.
+            yield return builder.Or(
+                StringEquals(builder, RegistrationNumberPath, registrationNumber),
+                StringEquals(builder, RegistrationReferencePath, registrationNumber)
+            );
+        }
+
+        if (query.NormalisedOperatorOrganisationId is { } operatorOrganisationId)
+        {
+            // RA-755: as accreditationNumber; every type uses the one field.
+            yield return StringEquals(builder, OperatorOrganisationIdPath, operatorOrganisationId);
+        }
+
         if (query.Assigned is { } assigned)
         {
             // Any assignee, or none.
@@ -720,6 +765,13 @@ public sealed class WorkItemPersistence
             );
         }
     }
+
+    // RA-755: an exact match that can use an index partial on "is a string".
+    private static FilterDefinition<WorkItem> StringEquals(
+        FilterDefinitionBuilder<WorkItem> builder,
+        string path,
+        string value
+    ) => builder.And(builder.Type(path, BsonType.String), builder.Eq(path, value));
 
     // A case-insensitive "contains" match on a needle taken literally (regex
     // metacharacters escaped, so no injection and no catastrophic pattern).
@@ -743,9 +795,9 @@ public sealed class WorkItemPersistence
         var contains = ContainsRegex(needle);
         return builder.Or(
             builder.Regex("_id", contains),
-            builder.Regex("payload.accreditationId", contains),
+            builder.Regex(AccreditationIdPath, contains),
             builder.Regex(ApplicationReferencePath, contains),
-            builder.Regex("payload.operatorOrganisationId", contains),
+            builder.Regex(OperatorOrganisationIdPath, contains),
             builder.Regex("payload.organisationName", contains)
         );
     }
@@ -1091,12 +1143,12 @@ public sealed class WorkItemPersistence
         // keeping uniqueness over real ids, so the backstop against two
         // concurrent approvals stamping the same id survives.
         var accreditationId = new CreateIndexModel<WorkItem>(
-            builder.Ascending("payload.accreditationId"),
+            builder.Ascending(AccreditationIdPath),
             new CreateIndexOptions<WorkItem>
             {
                 Unique = true,
                 PartialFilterExpression = Builders<WorkItem>.Filter.Type(
-                    "payload.accreditationId",
+                    AccreditationIdPath,
                     BsonType.String
                 ),
             }
@@ -1116,6 +1168,18 @@ public sealed class WorkItemPersistence
                 ),
             }
         );
+        // RA-755: the accreditationNumber filter's second branch. Not unique:
+        // one accreditation has a work item per overseas site change. Partial
+        // on "is a string" like accreditationId above, so re-accreditation
+        // items (which have no accreditationReference) and a registration-only
+        // change request's explicit null are left out.
+        var accreditationReference = StringFieldIndex(AccreditationReferencePath);
+        // RA-755: the registrationNumber and operatorOrganisationId filters,
+        // likewise non-unique (one registration or organisation has many work
+        // items) and partial on "is a string".
+        var registrationNumber = StringFieldIndex(RegistrationNumberPath);
+        var registrationReference = StringFieldIndex(RegistrationReferencePath);
+        var operatorOrganisationId = StringFieldIndex(OperatorOrganisationIdPath);
         return
         [
             typeAndSubmitted,
@@ -1129,9 +1193,25 @@ public sealed class WorkItemPersistence
             operatorApplicationId,
             operatorRequestId,
             accreditationId,
+            accreditationReference,
+            registrationNumber,
+            registrationReference,
+            operatorOrganisationId,
             submissionReference,
         ];
     }
+
+    // RA-755: a non-unique ascending index on one payload field, partial on
+    // "is a string" so items without the field, or with an explicit null, are
+    // left out. Served by StringEquals, which states the same condition.
+    private static CreateIndexModel<WorkItem> StringFieldIndex(string path) =>
+        new(
+            Builders<WorkItem>.IndexKeys.Ascending(path),
+            new CreateIndexOptions<WorkItem>
+            {
+                PartialFilterExpression = Builders<WorkItem>.Filter.Type(path, BsonType.String),
+            }
+        );
 }
 
 /// <summary>
