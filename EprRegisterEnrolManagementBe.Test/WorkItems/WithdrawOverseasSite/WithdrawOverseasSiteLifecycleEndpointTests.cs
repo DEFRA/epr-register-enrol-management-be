@@ -187,7 +187,7 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
         );
     }
 
-    // bd epr-register-enrol-wt9: a withdrawal's date is when the ORS leaves the
+    // RA-676 AC03: a withdrawal's date is when the ORS leaves the
     // accreditation, so its history names it as management-fe labels it.
     [Fact]
     public async Task Changing_the_date_is_audited_as_the_valid_to_date()

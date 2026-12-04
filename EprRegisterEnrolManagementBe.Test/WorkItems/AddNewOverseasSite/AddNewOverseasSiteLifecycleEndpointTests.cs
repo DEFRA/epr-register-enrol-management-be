@@ -16,7 +16,7 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddNewOverseasSite;
 /// through the shared routes: assign, due date and unassign (AC3), duly making
 /// with no payment date (AC4), approve or refuse with optional notes (AC5,
 /// AC7), and confirm contact, whose approval push carries the GRANT date, the
-/// day contact was confirmed (AC6, user decision 2026-12-02), and whose refusal
+/// day contact was confirmed (AC6), and whose refusal
 /// closes the case (AC8). Driven through the real ASP.NET pipeline with the
 /// production modules registered, against ephemeral MongoDB; the operator
 /// backend push is faked.
@@ -145,7 +145,7 @@ public sealed class AddNewOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
         Assert.Equal(note is null ? 0 : 1, pending.AuditLog.Count(a => a.Action == "note-added"));
     }
 
-    // RA-797 AC6, user decision 2026-12-02: the registered ORS is valid from
+    // RA-797 AC6: the registered ORS is valid from
     // the GRANT date, the day the caseworker confirms contact, not the day the
     // approval was determined.
     [Fact]

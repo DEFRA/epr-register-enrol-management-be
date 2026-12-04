@@ -528,7 +528,7 @@ type is configured. Every setting is code, not runtime data:
   in like the ORS update, except that a grant takes effect from the GRANT
   date: its confirm-contact push carries the UK calendar date contact is
   confirmed (when the registration changes), not the approval's determination
-  date (user, 2026-12-02). `AutomaticEffectiveDate` is handed that instant.
+  date (RA-797 AC6). `AutomaticEffectiveDate` is handed that instant.
   RA-659: whether duly making takes a payment date follows the work item's
   charge, for every Standard-lifecycle type, not a per-type flag
   (`StandardDulyMakingRulesExtensions.TakesPaymentDate`): a charge of 0 takes

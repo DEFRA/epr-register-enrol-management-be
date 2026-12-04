@@ -14,7 +14,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 ///   <item>Charge: always 0, so duly making takes no payment date.</item>
 ///   <item>Valid-from: a grant takes effect from the GRANT date, the UK date
 ///   the caseworker confirms contact after the approval (when the registration
-///   changes), not the date the approval was determined (user, 2026-12-02).
+///   changes), not the date the approval was determined (RA-797 AC6).
 ///   The caseworker enters no date.</item>
 /// </list>
 /// </summary>

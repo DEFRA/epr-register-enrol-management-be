@@ -51,7 +51,7 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     bool TakesEffectiveDate => false;
 
     /// <summary>
-    /// bd epr-register-enrol-wt9: what the effective date is called, as
+    /// RA-676 AC03: what the effective date is called, as
     /// management-fe labels it (`effectiveDateLabel`), so the history entry for
     /// a changed date names it the same way.
     /// </summary>
