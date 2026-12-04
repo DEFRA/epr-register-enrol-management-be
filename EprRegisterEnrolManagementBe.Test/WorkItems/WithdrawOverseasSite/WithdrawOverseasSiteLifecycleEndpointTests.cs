@@ -85,6 +85,8 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
     }
 
     // Q6: the date can be in the past or the future, within the accreditation year.
+    // RA-812 AC03: 1 January is before every fixture submission, so it also
+    // covers a date before the submission date.
     [Theory]
     [InlineData("2026-01-01")]
     [InlineData("2026-06-15")]
@@ -185,26 +187,6 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
             ],
             factory.Pushes
         );
-    }
-
-    // RA-812 AC03: no lower bound other than the accreditation year, so a date
-    // before the request was submitted is accepted.
-    [Fact]
-    public async Task Approving_accepts_a_valid_to_date_before_the_submission_date()
-    {
-        await using var factory = new OverseasSiteAppFactory(fixture);
-        using var client = factory.CreateClient();
-        var id = await DulyMadeAndStartedAsync(factory, client, "approve-before-submission");
-        var submitted = UkCalendar.DateOf((await factory.Persistence.GetByIdAsync(id, Ct))!.SubmittedAt);
-        // The first day of the fixture's accreditation year (2026), which every submission follows.
-        var beforeSubmission = new DateOnly(2026, 1, 1);
-        Assert.True(beforeSubmission < submitted);
-
-        var decision = await PostDecisionAsync(client, id, "approved", beforeSubmission.ToString("yyyy-MM-dd"), Ct);
-
-        Assert.Equal(HttpStatusCode.OK, decision.StatusCode);
-        var pending = await factory.Persistence.GetByIdAsync(id, Ct);
-        Assert.Equal(beforeSubmission.ToString("yyyy-MM-dd"), pending!.Payload["effectiveDate"].AsString);
     }
 
     // RA-812 AC11, AC08: while contact is pending the valid-to date can be
