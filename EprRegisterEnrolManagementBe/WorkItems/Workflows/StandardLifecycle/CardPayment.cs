@@ -167,7 +167,7 @@ internal sealed class CardPaymentService(
         if (workItem is null)
             return WorkItemActionResult.Failure(WorkItemActionFailureCode.WorkItemNotFound, $"No work item has id '{workItemId}'.");
 
-        if (strategies.Find(workItem.TypeId) is not { TakesPaymentDate: true } strategy)
+        if (strategies.Find(workItem.TypeId) is not { } strategy || !strategy.TakesPaymentDate(workItem))
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.UnknownAction,
                 $"Work item {workItemId} of type '{workItem.TypeId}' is not charged, so takes no card payment."

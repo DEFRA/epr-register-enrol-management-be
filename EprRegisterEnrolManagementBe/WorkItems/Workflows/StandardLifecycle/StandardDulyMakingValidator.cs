@@ -42,8 +42,8 @@ internal static class StandardDulyMakingValidator
     public const string CodeTooOld = "payment-date-too-old";
 
     /// <summary>
-    /// A payment date sent for a type that takes none
-    /// (<see cref="IStandardDulyMakingRules.TakesPaymentDate"/>): refused rather
+    /// A payment date sent for a work item with no charge
+    /// (<see cref="StandardDulyMakingRulesExtensions.TakesPaymentDate"/>): refused rather
     /// than ignored, so a caller cannot stamp a payment on a free change.
     /// </summary>
     public const string CodeNotTaken = "payment-date-not-taken";
