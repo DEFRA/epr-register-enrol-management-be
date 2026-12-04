@@ -417,7 +417,7 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
                 },
                 cancellationToken: TestContext.Current.CancellationToken
             );
-        return explain["queryPlanner"]["winningPlan"].ToString();
+        return explain["queryPlanner"]["winningPlan"].AsBsonDocument.ToJson();
     }
 
     [Fact]
