@@ -142,7 +142,7 @@ internal static class StandardLifecycleEndpoints
     /// What the caseworker needs on the Duly make page that the type supplies:
     /// the charge to match the payment against
     /// (<see cref="IStandardDulyMakingRules.ReadChargePence"/>) and whether a
-    /// payment date is asked for (<see cref="IStandardDulyMakingRules.TakesPaymentDate"/>).
+    /// payment date is asked for (<see cref="StandardDulyMakingRulesExtensions.TakesPaymentDate"/>).
     /// </summary>
     public static async Task<Results<Ok<DulyMakeDetailsResponse>, NotFound, ProblemHttpResult>> GetDulyMakeDetails(
         [FromRoute] Guid id,
@@ -167,12 +167,13 @@ internal static class StandardLifecycleEndpoints
 
         var related = await RelatedWorkItemsAsync(workItem, persistence, strategies, cancellationToken);
         // RA-720: a card payment already confirmed by GOV.UK Pay supplies the payment date, so none is asked for.
-        var cardPayment = strategy.TakesPaymentDate ? CardPaymentDetails.Read(workItem.Payload) : null;
+        var takesPaymentDate = strategy.TakesPaymentDate(workItem);
+        var cardPayment = takesPaymentDate ? CardPaymentDetails.Read(workItem.Payload) : null;
         return TypedResults.Ok(
             new DulyMakeDetailsResponse(
                 id,
                 strategy.ReadChargePence(workItem),
-                strategy.TakesPaymentDate && cardPayment is null,
+                takesPaymentDate && cardPayment is null,
                 related,
                 cardPayment is null
                     ? null
@@ -252,8 +253,8 @@ internal static class StandardLifecycleEndpoints
 
     /// <summary>
     /// Duly make a work item with the payment date the caseworker entered.
-    /// Whether a date is taken depends on the type
-    /// (<see cref="IStandardDulyMakingRules.TakesPaymentDate"/>), so the service
+    /// Whether a date is taken depends on the work item's charge
+    /// (<see cref="StandardDulyMakingRulesExtensions.TakesPaymentDate"/>), so the service
     /// validates it once the work item is loaded. Its refusal is a 400 carrying
     /// the stable <c>errorCode</c> (<see cref="StandardDulyMakingValidator"/>)
     /// and <c>field</c> management-fe binds to its error summary. An unknown

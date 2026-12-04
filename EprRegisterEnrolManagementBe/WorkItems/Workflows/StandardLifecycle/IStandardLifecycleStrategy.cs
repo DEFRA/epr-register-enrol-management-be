@@ -51,12 +51,25 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     bool TakesEffectiveDate => false;
 
     /// <summary>
+    /// RA-676 AC03: what the effective date is called, as
+    /// management-fe labels it (`effectiveDateLabel`), so the history entry for
+    /// a changed date names it the same way.
+    /// </summary>
+    string EffectiveDateLabel => "Valid from date";
+
+    /// <summary>
     /// RA-782 AC6: the effective date the confirm-contact push carries for an
     /// outcome when the determination stamped none, so a type whose approval
     /// takes effect without an entered date can still tell the operator
     /// journey from when. Null (the default) pushes no date.
+    /// <paramref name="confirmedAt"/> is when contact is being confirmed: the
+    /// grant date, for a type whose grant takes effect then (RA-659).
     /// </summary>
-    DateOnly? AutomaticEffectiveDate(WorkItem workItem, StandardDecisionOutcome outcome) => null;
+    DateOnly? AutomaticEffectiveDate(
+        WorkItem workItem,
+        StandardDecisionOutcome outcome,
+        DateTimeOffset confirmedAt
+    ) => null;
 
     /// <summary>
     /// RA-698: whether the post-commit status push also reports a query
@@ -90,12 +103,11 @@ internal interface IStandardDulyMakingRules
     int? ReadChargePence(WorkItem workItem);
 
     /// <summary>
-    /// Whether duly making records the date the operator paid, which the SLA
-    /// clock is anchored to. False for a type that takes none (the ORS update, which is never charged): a date
-    /// sent anyway is refused (<see cref="StandardDulyMakingValidator.CodeNotTaken"/>)
-    /// and the clock starts when the work item is duly made.
+    /// RA-813 AC4: true for an uncharged type whose duly making still asks for
+    /// the payment date (the ORS withdrawal). Otherwise the date follows the
+    /// charge (<see cref="StandardDulyMakingRulesExtensions.TakesPaymentDate"/>).
     /// </summary>
-    bool TakesPaymentDate => true;
+    bool TakesPaymentDateWithoutCharge => false;
 
     /// <summary>
     /// Records the payment date entered at duly making on the payload.
@@ -114,4 +126,22 @@ internal interface IStandardDulyMakingRules
 
     /// <summary>The top-level payload field the payment date is stamped on.</summary>
     const string PaymentDateField = "paymentDate";
+}
+
+/// <summary>Rules derived from an <see cref="IStandardDulyMakingRules"/>, the same for every type.</summary>
+internal static class StandardDulyMakingRulesExtensions
+{
+    /// <summary>
+    /// RA-659: whether duly making <paramref name="workItem"/> records the date
+    /// the operator paid, which the SLA clock is anchored to. It follows the
+    /// charge (<see cref="IStandardDulyMakingRules.ReadChargePence"/>) rather
+    /// than the type: a charge of 0 means nothing was paid, so no date is taken,
+    /// a date sent anyway is refused (<see cref="StandardDulyMakingValidator.CodeNotTaken"/>)
+    /// and the clock starts when the work item is duly made. Any other charge,
+    /// or none recorded on the payload, takes one. A type that asks for the
+    /// date regardless (<see cref="IStandardDulyMakingRules.TakesPaymentDateWithoutCharge"/>,
+    /// the ORS withdrawal, RA-813 AC4) always takes one.
+    /// </summary>
+    public static bool TakesPaymentDate(this IStandardDulyMakingRules rules, WorkItem workItem) =>
+        rules.TakesPaymentDateWithoutCharge || rules.ReadChargePence(workItem) is not 0;
 }
