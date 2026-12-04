@@ -196,7 +196,8 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
         using var client = factory.CreateClient();
         var id = await DulyMadeAndStartedAsync(factory, client, "approve-before-submission");
         var submitted = UkCalendar.DateOf((await factory.Persistence.GetByIdAsync(id, Ct))!.SubmittedAt);
-        var beforeSubmission = new DateOnly(submitted.Year, 1, 1);
+        // The first day of the fixture's accreditation year (2026), which every submission follows.
+        var beforeSubmission = new DateOnly(2026, 1, 1);
         Assert.True(beforeSubmission < submitted);
 
         var decision = await PostDecisionAsync(client, id, "approved", beforeSubmission.ToString("yyyy-MM-dd"), Ct);
@@ -309,7 +310,6 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
         string effectiveDate,
         string? reason
     ) => client.PostAsJsonAsync($"/work-items/{id}/change-valid-from", new { effectiveDate, reason }, Ct);
-
 
     private static async Task<Guid> SubmitAsync(HttpClient client, string operatorRequestId)
     {
