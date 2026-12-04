@@ -47,8 +47,13 @@ internal sealed class StandardChangeValidFromService(
 
     // A dedicated audit action, not `action-applied`: this is not a state
     // transition (same reasoning as `payment-date-changed`).
+    // The action id is shared by every type; the display name follows the
+    // type's label (RA-812): "Valid from date changed" for add-ORS, "Valid to
+    // date changed" for a withdrawal.
     public const string AuditAction = "valid-from-changed";
-    private const string AuditActionDisplayName = "Valid from date changed";
+
+    internal static string AuditActionDisplayName(IStandardLifecycleStrategy strategy) =>
+        $"{strategy.EffectiveDateLabel} changed";
 
     public async Task<WorkItemActionResult> ChangeValidFromAsync(
         Guid workItemId,
@@ -74,7 +79,7 @@ internal sealed class StandardChangeValidFromService(
             }
 
             var previous = StandardEffectiveDate.ReadStamped(workItem!)!.Value;
-            Apply(workItem!, previous, newDate, reason, user);
+            Apply(workItem!, strategies.Find(workItem!.TypeId)!, previous, newDate, reason, user);
 
             try
             {
@@ -168,7 +173,14 @@ internal sealed class StandardChangeValidFromService(
     }
 
     /// <summary>Mutates the loaded instance in memory only; the caller commits it with one write.</summary>
-    private void Apply(WorkItem workItem, DateOnly previous, DateOnly newDate, string reason, ClaimsPrincipal user)
+    private void Apply(
+        WorkItem workItem,
+        IStandardLifecycleStrategy strategy,
+        DateOnly previous,
+        DateOnly newDate,
+        string reason,
+        ClaimsPrincipal user
+    )
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
@@ -180,7 +192,7 @@ internal sealed class StandardChangeValidFromService(
         StandardLifecycleAudit.Append(
             workItem,
             AuditAction,
-            AuditActionDisplayName,
+            AuditActionDisplayName(strategy),
             user,
             now,
             new Dictionary<string, string?>

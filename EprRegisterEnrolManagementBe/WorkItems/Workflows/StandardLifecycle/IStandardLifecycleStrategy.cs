@@ -51,6 +51,14 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     bool TakesEffectiveDate => false;
 
     /// <summary>
+    /// RA-812: what this type calls its effective date, used to name the
+    /// change-date history entry ("{label} changed"). Add-ORS's is the date the
+    /// ORS is valid from; a withdrawal's the date it is valid to. Only used
+    /// when <see cref="TakesEffectiveDate"/> is true.
+    /// </summary>
+    string EffectiveDateLabel => "Valid from date";
+
+    /// <summary>
     /// RA-782 AC6: the effective date the confirm-contact push carries for an
     /// outcome when the determination stamped none, so a type whose approval
     /// takes effect without an entered date can still tell the operator

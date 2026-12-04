@@ -505,7 +505,8 @@ type is configured. Every setting is code, not runtime data:
   in like add-ORS: same push route and status push hook, no minting, no email
   (notifications for in-year decisions are RA-658), `TakesEffectiveDate` true so
   the caseworker enters the date the ORS leaves the accreditation on approval
-  (past or future, within the accreditation year, as add-ORS). A refusal records
+  (past or future, within the accreditation year, as add-ORS; RA-812 labels it
+  the "Valid to date", `EffectiveDateLabel`). A refusal records
   the submission date. The charge is always 0 and the type declares
   `UnchargedRequiredFields`, but duly making still takes a mandatory payment date.
   The ORS update (`UpdateOverseasSiteLifecycleStrategy`, RA-682) opts in like
@@ -542,7 +543,9 @@ type is configured. Every setting is code, not runtime data:
   corrects that date while the case is `approved-pending-contact`
   (`StandardChangeValidFromService`, opt-in per type via `TakesEffectiveDate`; a
   type without it gets `400 wrong-work-item-type`). One `ReplaceAsync` rewrites
-  `payload.effectiveDate` and appends a `valid-from-changed` audit entry
+  `payload.effectiveDate` and appends a `valid-from-changed` audit entry, named
+  `"{EffectiveDateLabel} changed"` (RA-812: "Valid from date changed" for
+  add-ORS, "Valid to date changed" for the ORS withdrawal)
   (`previousEffectiveDate`, `effectiveDate`, `reason`, user, state); `StateId`,
   `SlaClock` and the operator are untouched (confirm contact pushes the stored
   date). The confirm-contact write commits only while the item still holds the
