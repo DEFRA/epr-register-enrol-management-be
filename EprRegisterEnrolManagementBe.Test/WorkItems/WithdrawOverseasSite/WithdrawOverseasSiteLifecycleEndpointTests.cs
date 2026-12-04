@@ -85,6 +85,8 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
     }
 
     // Q6: the date can be in the past or the future, within the accreditation year.
+    // RA-812 AC03: 1 January is before every fixture submission, so it also
+    // covers a date before the submission date.
     [Theory]
     [InlineData("2026-01-01")]
     [InlineData("2026-06-15")]
@@ -186,6 +188,110 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
             factory.Pushes
         );
     }
+
+    // RA-812 AC11, AC08: while contact is pending the valid-to date can be
+    // changed with a reason; history names it "Valid to date changed".
+    [Fact]
+    public async Task Changing_the_valid_to_date_while_pending_contact_records_it_in_history()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await ApprovedPendingContactAsync(factory, client, "change-valid-to");
+
+        var response = await PostChangeValidToAsync(client, id, "2026-09-01", "Typed the wrong month.");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var after = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.Equal("2026-09-01", after!.Payload["effectiveDate"].AsString);
+        Assert.Equal("approved-pending-contact", after.StateId);
+        var entry = Assert.Single(after.AuditLog, a => a.Action == "valid-from-changed");
+        Assert.Equal("Valid to date changed", entry.ActionDisplayName);
+        Assert.Equal(EffectiveDate.ToString("yyyy-MM-dd"), entry.Details["previousEffectiveDate"]);
+        Assert.Equal("2026-09-01", entry.Details["effectiveDate"]);
+        Assert.Equal("Typed the wrong month.", entry.Details["reason"]);
+    }
+
+    [Theory]
+    [InlineData("2025-12-31")]
+    [InlineData("2027-01-01")]
+    public async Task Changing_the_valid_to_date_refuses_a_date_outside_the_accreditation_year(string date)
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await ApprovedPendingContactAsync(factory, client, $"change-valid-to-out-{date}");
+
+        var response = await PostChangeValidToAsync(client, id, date, "Out of year.");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var after = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.Equal(EffectiveDate.ToString("yyyy-MM-dd"), after!.Payload["effectiveDate"].AsString);
+    }
+
+    [Fact]
+    public async Task Changing_the_valid_to_date_requires_a_reason()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await ApprovedPendingContactAsync(factory, client, "change-valid-to-no-reason");
+
+        var response = await PostChangeValidToAsync(client, id, "2026-09-01", reason: null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var after = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.DoesNotContain(after!.AuditLog, a => a.Action == "valid-from-changed");
+    }
+
+    // RA-812 AC04: confirming contact pushes the corrected date.
+    [Fact]
+    public async Task Confirming_contact_after_a_change_pushes_the_corrected_valid_to_date()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await ApprovedPendingContactAsync(factory, client, "change-valid-to-push");
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await PostChangeValidToAsync(client, id, "2026-09-01", "Typed the wrong month.")).StatusCode
+        );
+
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, Ct)).StatusCode);
+
+        var decisionPush = factory.Pushes.Last(p => p.ToStateId == "approved");
+        Assert.Equal(new DateOnly(2026, 9, 1), decisionPush.EffectiveDate);
+    }
+
+    // RA-812 AC11: the date can no longer change once contact is confirmed.
+    [Fact]
+    public async Task Changing_the_valid_to_date_after_contact_is_confirmed_is_a_conflict()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await ApprovedPendingContactAsync(factory, client, "change-valid-to-after-contact");
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, Ct)).StatusCode);
+
+        var response = await PostChangeValidToAsync(client, id, "2026-09-01", "Too late.");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var after = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.DoesNotContain(after!.AuditLog, a => a.Action == "valid-from-changed");
+    }
+
+    private static async Task<Guid> ApprovedPendingContactAsync(
+        OverseasSiteAppFactory factory,
+        HttpClient client,
+        string operatorRequestId
+    )
+    {
+        var id = await DulyMadeAndStartedAsync(factory, client, operatorRequestId);
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", Ct)).StatusCode);
+        return id;
+    }
+
+    private static Task<HttpResponseMessage> PostChangeValidToAsync(
+        HttpClient client,
+        Guid id,
+        string effectiveDate,
+        string? reason
+    ) => client.PostAsJsonAsync($"/work-items/{id}/change-valid-from", new { effectiveDate, reason }, Ct);
 
     private static async Task<Guid> SubmitAsync(HttpClient client, string operatorRequestId)
     {

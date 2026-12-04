@@ -6,7 +6,8 @@ using MongoDB.Bson;
 namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
 /// <summary>
-/// RA-800: corrects the valid-from date of a Standard-workflow case that has been
+/// RA-800, RA-812: corrects the effective date (add-ORS's valid from date, an ORS
+/// withdrawal's valid to date) of a Standard-workflow case that has been
 /// approved and is awaiting applicant contact. The date and reason are already
 /// shape-validated (<see cref="StandardChangeValidFromValidator"/>, at the
 /// endpoint); the service applies the rules that need the work item.
@@ -23,9 +24,9 @@ internal interface IStandardChangeValidFromService
 }
 
 /// <summary>
-/// RA-800: change valid from date, for a type that opts in to the lifecycle and
-/// takes a valid-from date (<see cref="IStandardLifecycleStrategy.TakesEffectiveDate"/>:
-/// add-ORS, not an ORS update). Modelled on RA-576's change payment date: one version-guarded
+/// RA-800: change the effective date, for a type that opts in to the lifecycle and
+/// takes one (<see cref="IStandardLifecycleStrategy.TakesEffectiveDate"/>:
+/// add-ORS and, RA-812, the ORS withdrawal; not an ORS update). Modelled on RA-576's change payment date: one version-guarded
 /// <see cref="IWorkItemPersistence.ReplaceAsync"/> rewrites <c>payload.effectiveDate</c>
 /// and appends a dedicated <c>valid-from-changed</c> audit entry. It does NOT touch
 /// <see cref="WorkItem.StateId"/> or <see cref="WorkItem.SlaClock"/>, runs no
@@ -47,8 +48,13 @@ internal sealed class StandardChangeValidFromService(
 
     // A dedicated audit action, not `action-applied`: this is not a state
     // transition (same reasoning as `payment-date-changed`).
+    // The action id is shared by every type; the display name follows the
+    // type's label (RA-812): "Valid from date changed" for add-ORS, "Valid to
+    // date changed" for a withdrawal.
     public const string AuditAction = "valid-from-changed";
-    private const string AuditActionDisplayName = "Valid from date changed";
+
+    private static string DisplayNameFor(IStandardLifecycleStrategy strategy) =>
+        $"{strategy.EffectiveDateLabel} changed";
 
     public async Task<WorkItemActionResult> ChangeValidFromAsync(
         Guid workItemId,
@@ -68,13 +74,13 @@ internal sealed class StandardChangeValidFromService(
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             var workItem = await persistence.GetByIdAsync(workItemId, cancellationToken);
-            if (Check(workItemId, workItem, newDate) is { } refusal)
+            if (Check(workItemId, workItem, newDate, out var strategy) is { } refusal)
             {
                 return refusal;
             }
 
             var previous = StandardEffectiveDate.ReadStamped(workItem!)!.Value;
-            Apply(workItem!, previous, newDate, reason, user);
+            Apply(workItem!, strategy!, previous, newDate, reason, user);
 
             try
             {
@@ -88,7 +94,7 @@ internal sealed class StandardChangeValidFromService(
             {
                 logger.LogError(
                     ex,
-                    "Valid-from change on work item {WorkItemId} abandoned after {Attempts} attempts due to "
+                    "Effective date change on work item {WorkItemId} abandoned after {Attempts} attempts due to "
                         + "repeated concurrency conflicts.",
                     workItemId,
                     MaxAttempts
@@ -100,7 +106,7 @@ internal sealed class StandardChangeValidFromService(
             }
 
             logger.LogInformation(
-                "Valid-from date of work item {WorkItemId} changed by {UserId} from {Previous} to {New}.",
+                "Effective date of work item {WorkItemId} changed by {UserId} from {Previous} to {New}.",
                 workItemId,
                 user.FindFirstValue("user:id"),
                 Format(previous),
@@ -113,9 +119,18 @@ internal sealed class StandardChangeValidFromService(
         throw new InvalidOperationException("Valid-from change loop exited unexpectedly.");
     }
 
-    /// <summary>The refusal for this item as it is now, or null when the change may be written.</summary>
-    private WorkItemActionResult? Check(Guid workItemId, WorkItem? workItem, DateOnly newDate)
+    /// <summary>
+    /// The refusal for this item as it is now, or null when the change may be written,
+    /// with the type's <paramref name="strategy"/> (null only when refused).
+    /// </summary>
+    private WorkItemActionResult? Check(
+        Guid workItemId,
+        WorkItem? workItem,
+        DateOnly newDate,
+        out IStandardLifecycleStrategy? strategy
+    )
     {
+        strategy = null;
         if (workItem is null)
         {
             return WorkItemActionResult.Failure(
@@ -124,7 +139,7 @@ internal sealed class StandardChangeValidFromService(
             );
         }
 
-        var strategy = strategies.Find(workItem.TypeId);
+        strategy = strategies.Find(workItem.TypeId);
         if (strategy is null)
         {
             return strategies.NotOptedIn(workItemId, workItem.TypeId);
@@ -135,7 +150,7 @@ internal sealed class StandardChangeValidFromService(
             // Mapped to a 400 wrong-work-item-type, as for a type that has not opted in.
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.UnknownAction,
-                $"Work item {workItemId} is of type '{workItem.TypeId}', which does not take a valid-from date."
+                $"Work item {workItemId} is of type '{workItem.TypeId}', which does not take an effective date."
             );
         }
 
@@ -143,7 +158,7 @@ internal sealed class StandardChangeValidFromService(
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.TerminalState,
-                $"Work item {workItemId} is in terminal state '{workItem.StateId}'; its valid-from date cannot change."
+                $"Work item {workItemId} is in terminal state '{workItem.StateId}'; its effective date cannot change."
             );
         }
 
@@ -151,7 +166,7 @@ internal sealed class StandardChangeValidFromService(
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.InvalidTransition,
-                "The valid-from date can only be changed for a work item in "
+                "The effective date can only be changed for a work item in "
                     + $"'{StandardWorkflow.ApprovedPendingContactStateId}', but {workItemId} is in '{workItem.StateId}'."
             );
         }
@@ -160,7 +175,7 @@ internal sealed class StandardChangeValidFromService(
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.InvalidTransition,
-                $"Work item {workItemId} has no valid-from date to change."
+                $"Work item {workItemId} has no effective date to change."
             );
         }
 
@@ -168,7 +183,14 @@ internal sealed class StandardChangeValidFromService(
     }
 
     /// <summary>Mutates the loaded instance in memory only; the caller commits it with one write.</summary>
-    private void Apply(WorkItem workItem, DateOnly previous, DateOnly newDate, string reason, ClaimsPrincipal user)
+    private void Apply(
+        WorkItem workItem,
+        IStandardLifecycleStrategy strategy,
+        DateOnly previous,
+        DateOnly newDate,
+        string reason,
+        ClaimsPrincipal user
+    )
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
@@ -180,7 +202,7 @@ internal sealed class StandardChangeValidFromService(
         StandardLifecycleAudit.Append(
             workItem,
             AuditAction,
-            AuditActionDisplayName,
+            DisplayNameFor(strategy),
             user,
             now,
             new Dictionary<string, string?>

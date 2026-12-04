@@ -16,8 +16,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 ///   <item>Notifications: the post-commit status push only. Emails for in-year
 ///   decisions are handled in RA-658.</item>
 ///   <item>Charge: always 0, so no payment reference is required.</item>
-///   <item>Effective date: on approval the caseworker enters the date the ORS
-///   leaves the accreditation, past or future within the accreditation year
+///   <item>Effective date (RA-812: "Valid to date"): on approval the caseworker
+///   enters the date the ORS leaves the accreditation, past or future within the accreditation year
 ///   (<see cref="StandardEffectiveDate"/>). A refusal records the submission
 ///   date and changes nothing.</item>
 /// </list>
@@ -35,6 +35,9 @@ internal sealed class WithdrawOverseasSiteLifecycleStrategy(StandardDeterminatio
 
     /// <summary>RA-813: an approval names the date the ORS leaves the accreditation.</summary>
     public bool TakesEffectiveDate => true;
+
+    /// <summary>RA-812: a withdrawal's date is the date the ORS is valid to.</summary>
+    public string EffectiveDateLabel => "Valid to date";
 
     /// <summary>RA-813: a withdrawal is never charged.</summary>
     public int? ReadChargePence(WorkItem workItem) => 0;
