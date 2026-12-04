@@ -90,6 +90,16 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Core;
 /// without it; <c>null</c> (absent) does not filter. Unrelated to
 /// <paramref name="IncludeArchived"/>, which selects nothing (RA-313).
 /// </param>
+/// <param name="AccreditationNumber">
+/// RA-755: restrict to the work items of one accreditation, for the Admin
+/// UI's Linked records panel. Matched exactly and case-sensitively (after
+/// trimming) against the field each type keeps the accreditation number in:
+/// <c>payload.accreditationId</c> (re-accreditation, stamped at approval) or
+/// <c>payload.accreditationReference</c> (the overseas reprocessing site
+/// change types, sent by the operator backend). Exact, unlike <see cref="Q"/>,
+/// so that both fields' indexes serve it and a number never matches a longer
+/// one. Blank values are refused by the endpoint, never ignored.
+/// </param>
 public sealed record WorkItemQuery(
     IReadOnlyCollection<string>? TypeIds = null,
     IReadOnlyCollection<string>? StateIds = null,
@@ -112,7 +122,8 @@ public sealed record WorkItemQuery(
     IReadOnlyCollection<string>? Categories = null,
     string? Q = null,
     bool? Assigned = null,
-    bool? Archived = null)
+    bool? Archived = null,
+    string? AccreditationNumber = null)
 {
     /// <summary>
     /// RA-739: the typeIds this query restricts to, or <c>null</c> for any
@@ -171,6 +182,10 @@ public sealed record WorkItemQuery(
     /// <summary>RA-751: trimmed <see cref="Q"/>, or <c>null</c> if blank/whitespace.</summary>
     public string? NormalisedQ =>
         string.IsNullOrWhiteSpace(Q) ? null : Q.Trim();
+
+    /// <summary>RA-755: trimmed <see cref="AccreditationNumber"/>, or <c>null</c> if blank/whitespace.</summary>
+    public string? NormalisedAccreditationNumber =>
+        string.IsNullOrWhiteSpace(AccreditationNumber) ? null : AccreditationNumber.Trim();
 
     /// <summary>Trimmed assignee id, or <c>null</c> if blank/whitespace.</summary>
     public string? NormalisedAssigneeId =>

@@ -46,6 +46,19 @@ internal static class WorkItemQueryBinding
     /// </summary>
     internal const int MaxQLength = 100;
 
+    // RA-755 (Admin UI Linked records panel): every work item for one
+    // accreditation. Exact match; strictly parsed, see ValidateAccreditationNumber.
+    internal const string AccreditationNumberParam = "accreditationNumber";
+
+    /// <summary>
+    /// RA-755: longest <c>accreditationNumber</c> accepted, after trimming. A
+    /// real number is 17 characters (<c>ReAccreditationAccreditationNumber</c>)
+    /// and the retired local format 16. The value is not format-checked, so
+    /// numbers of an older shape still match; this bound only keeps a
+    /// nonsense value out of the query.
+    /// </summary>
+    internal const int MaxAccreditationNumberLength = 50;
+
     public static WorkItemQuery FromQueryString(IQueryCollection query)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -72,7 +85,8 @@ internal static class WorkItemQueryBinding
             Categories: ReadStrings(query, CategoryParam),
             Q: ReadString(query, QParam),
             Assigned: ReadStrictBool(query, AssignedParam).Value,
-            Archived: ReadStrictBool(query, ArchivedParam).Value);
+            Archived: ReadStrictBool(query, ArchivedParam).Value,
+            AccreditationNumber: ReadString(query, AccreditationNumberParam));
     }
 
     /// <summary>
@@ -90,6 +104,7 @@ internal static class WorkItemQueryBinding
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
         ValidateAssignmentAndArchive(query, errors);
         ValidateQ(query, errors);
+        ValidateAccreditationNumber(query, errors);
         ValidateSort(query, errors);
         return errors;
     }
@@ -134,6 +149,37 @@ internal static class WorkItemQueryBinding
         else if ((qValues[0]?.Trim().Length ?? 0) > MaxQLength)
         {
             errors[QParam] = [$"'{QParam}' must be {MaxQLength} characters or fewer."];
+        }
+    }
+
+    // RA-755: accreditationNumber, when sent, is sent once and names a
+    // number. Unlike q, a blank value is refused rather than ignored: the
+    // caller asked for one accreditation's work items, and dropping the filter
+    // would answer with every work item instead.
+    private static void ValidateAccreditationNumber(
+        IQueryCollection query,
+        Dictionary<string, string[]> errors
+    )
+    {
+        if (!query.TryGetValue(AccreditationNumberParam, out var values))
+        {
+            return;
+        }
+
+        var value = values.Count == 1 ? values[0]?.Trim() ?? "" : null;
+        string? problem = value switch
+        {
+            null => $"'{AccreditationNumberParam}' must be sent once.",
+            "" => $"'{AccreditationNumberParam}' must not be blank.",
+            { Length: > MaxAccreditationNumberLength } =>
+                $"'{AccreditationNumberParam}' must be {MaxAccreditationNumberLength} characters or fewer.",
+            _ when value.Any(char.IsControl) =>
+                $"'{AccreditationNumberParam}' must not contain control characters.",
+            _ => null,
+        };
+        if (problem is not null)
+        {
+            errors[AccreditationNumberParam] = [problem];
         }
     }
 

@@ -173,6 +173,76 @@ public class WorkItemListAdminSearchParamsTests
         );
     }
 
+    // RA-755: accreditationNumber, the Linked records panel's filter.
+    [Fact]
+    public void Binds_accreditation_number_trimmed_and_otherwise_unchanged()
+    {
+        var query = WorkItemQueryBinding.FromQueryString(
+            Query(("accreditationNumber", ["  A27ER9006910246PL "]))
+        );
+
+        Assert.Equal("A27ER9006910246PL", query.NormalisedAccreditationNumber);
+        Assert.Empty(
+            WorkItemQueryBinding.Validate(Query(("accreditationNumber", ["  A27ER9006910246PL "])))
+        );
+    }
+
+    [Fact]
+    public void Absent_accreditation_number_is_no_filter()
+    {
+        Assert.Null(WorkItemQueryBinding.FromQueryString(Query()).NormalisedAccreditationNumber);
+    }
+
+    [Fact]
+    public void Validate_accepts_an_accreditation_number_of_50_characters_after_trimming()
+    {
+        Assert.Empty(
+            WorkItemQueryBinding.Validate(
+                Query(("accreditationNumber", [" " + new string('A', 50) + " "]))
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData("", "'accreditationNumber' must not be blank.")]
+    [InlineData("   ", "'accreditationNumber' must not be blank.")]
+    [InlineData("\t\n", "'accreditationNumber' must not be blank.")]
+    [InlineData("A27ER900\u00006910246PL", "'accreditationNumber' must not contain control characters.")]
+    [InlineData("A27ER900\n6910246PL", "'accreditationNumber' must not contain control characters.")]
+    [InlineData("A27ER900\u007F6910246PL", "'accreditationNumber' must not contain control characters.")]
+    public void Validate_rejects_a_blank_accreditation_number_or_one_with_control_characters(
+        string value,
+        string message
+    )
+    {
+        var errors = WorkItemQueryBinding.Validate(Query(("accreditationNumber", [value])));
+
+        Assert.Equal([message], errors["accreditationNumber"]);
+    }
+
+    [Fact]
+    public void Validate_rejects_an_accreditation_number_longer_than_50_characters()
+    {
+        var errors = WorkItemQueryBinding.Validate(
+            Query(("accreditationNumber", [new string('A', 51)]))
+        );
+
+        Assert.Equal(["'accreditationNumber' must be 50 characters or fewer."], errors["accreditationNumber"]);
+    }
+
+    [Theory]
+    [InlineData("A27ER9006910246PL", "A27ER9006910322PL")]
+    [InlineData("A27ER9006910246PL", "A27ER9006910246PL")]
+    [InlineData("", "A27ER9006910246PL")]
+    public void Validate_rejects_a_repeated_accreditation_number(string first, string second)
+    {
+        // Binding reads only the first value, so a second one would otherwise
+        // be dropped without the caller knowing which accreditation it got.
+        var errors = WorkItemQueryBinding.Validate(Query(("accreditationNumber", [first, second])));
+
+        Assert.Equal(["'accreditationNumber' must be sent once."], errors["accreditationNumber"]);
+    }
+
     private static (BareFactory Factory, WebApplicationFactory<Program> App, CapturingLoggerProvider Logs) NewApp()
     {
         var factory = new BareFactory(environment: "Development");
@@ -210,6 +280,12 @@ public class WorkItemListAdminSearchParamsTests
     [InlineData("/work-items?dir=asc&dir=desc", "dir")]
     [InlineData("/work-items?sort=last-modified&dir=newest", "dir")]
     [InlineData("LONG_Q", "q")]
+    [InlineData("/work-items?accreditationNumber=", "accreditationNumber")]
+    [InlineData("/work-items?accreditationNumber=%20%20", "accreditationNumber")]
+    [InlineData("/work-items?accreditationNumber=A27ER%00", "accreditationNumber")]
+    [InlineData("/work-items?accreditationNumber=A27ER%0A9006910246PL", "accreditationNumber")]
+    [InlineData("/work-items?accreditationNumber=A1&accreditationNumber=A2", "accreditationNumber")]
+    [InlineData("LONG_ACCREDITATION_NUMBER", "accreditationNumber")]
     public async Task Invalid_params_answer_400_validation_problem_and_log_at_warning(string url, string field)
     {
         var (factory, app, logs) = NewApp();
@@ -220,6 +296,10 @@ public class WorkItemListAdminSearchParamsTests
         if (url == "LONG_Q")
         {
             url = "/work-items?q=" + new string('a', 101);
+        }
+        if (url == "LONG_ACCREDITATION_NUMBER")
+        {
+            url = "/work-items?accreditationNumber=" + new string('A', 51);
         }
         var response = await client.GetAsync(url, TestContext.Current.CancellationToken);
 
@@ -257,6 +337,61 @@ public class WorkItemListAdminSearchParamsTests
                 Arg.Is<WorkItemQuery>(q =>
                     q.Q == "RA-9" && q.Assigned == false && q.Archived == true && q.PageSize == 50
                 ),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
+    public async Task Accreditation_number_reaches_persistence_with_other_filters_for_the_read_only_caller()
+    {
+        var (factory, app, _) = NewApp();
+        await using var _f = factory;
+        await using var _a = app;
+        using var client = Client(app);
+
+        var response = await client.GetAsync(
+            "/work-items?accreditationNumber=%20A27ER9006910246PL%20&typeId=add-overseas-site&pageSize=100",
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await factory
+            .MockPersistence.Received(1)
+            .QueryAsync(
+                Arg.Is<WorkItemQuery>(q =>
+                    q.NormalisedAccreditationNumber == "A27ER9006910246PL"
+                    && q.TypeIds!.Single() == "add-overseas-site"
+                    && q.Archived == null
+                    && q.PageSize == 100
+                ),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Theory]
+    // Odd but valid input goes to persistence as typed: regex and Mongo
+    // operator characters are matched literally (an exact Eq, not a regex),
+    // and a non-ASCII value is just a number that matches nothing.
+    [InlineData("A27ER.*", "A27ER.*")]
+    [InlineData("%7B%22%24ne%22%3Anull%7D", "{\"$ne\":null}")]
+    [InlineData("A27%C3%89R9006910246PL", "A27\u00C9R9006910246PL")]
+    public async Task Odd_but_valid_accreditation_numbers_reach_persistence_unchanged(string encoded, string expected)
+    {
+        var (factory, app, _) = NewApp();
+        await using var _f = factory;
+        await using var _a = app;
+        using var client = Client(app);
+
+        var response = await client.GetAsync(
+            "/work-items?accreditationNumber=" + encoded,
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await factory
+            .MockPersistence.Received(1)
+            .QueryAsync(
+                Arg.Is<WorkItemQuery>(q => q.NormalisedAccreditationNumber == expected),
                 Arg.Any<CancellationToken>()
             );
     }

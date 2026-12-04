@@ -2,6 +2,7 @@ using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
+using MongoDB.Driver;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.Core;
 
@@ -37,14 +38,16 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
         string? assignedToId = null,
         Guid? id = null,
         DateTime? lastModifiedAt = null,
-        DateTime? submittedAt = null
+        DateTime? submittedAt = null,
+        string typeId = "re-accreditation",
+        string stateId = "submitted"
     )
     {
         var item = new WorkItem
         {
             Id = id ?? Guid.NewGuid(),
-            TypeId = "re-accreditation",
-            StateId = "submitted",
+            TypeId = typeId,
+            StateId = stateId,
             SubmittedAt = submittedAt ?? s_now,
             LastModifiedAt = lastModifiedAt ?? s_now,
             SubmittedBy = "client-1",
@@ -251,5 +254,175 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
             ["Changed 3h ago", "Changed 2h ago", "Changed 1h ago"],
             await OrderedNamesAsync(new WorkItemQuery())
         );
+    }
+
+    // RA-755: accreditationNumber, the Admin UI Linked records panel's
+    // "every work item for this accreditation". Re-accreditation keeps the
+    // number in payload.accreditationId; the overseas site change types in
+    // payload.accreditationReference.
+    private const string Number = "A27ER9006910246PL";
+
+    private async Task SeedOneAccreditationsWorkItemsAsync()
+    {
+        await SeedAsync("Re-accreditation", new BsonDocument { ["accreditationId"] = Number });
+        await SeedAsync(
+            "Add ORS",
+            new BsonDocument { ["accreditationReference"] = Number },
+            typeId: "add-overseas-site"
+        );
+        await SeedAsync(
+            "Update ORS",
+            new BsonDocument { ["accreditationReference"] = Number },
+            typeId: "update-overseas-site"
+        );
+        await SeedAsync(
+            "Withdraw ORS",
+            new BsonDocument { ["accreditationReference"] = Number },
+            typeId: "withdraw-overseas-site"
+        );
+    }
+
+    [Fact]
+    public async Task Accreditation_number_matches_every_types_field_exactly()
+    {
+        await SeedOneAccreditationsWorkItemsAsync();
+        await SeedAsync("Other re-accreditation", new BsonDocument { ["accreditationId"] = "A27ER9006910322PL" });
+        await SeedAsync(
+            "Other ORS",
+            new BsonDocument { ["accreditationReference"] = "A27ER9006910322PL" },
+            typeId: "add-overseas-site"
+        );
+        await SeedAsync("No number");
+
+        Assert.Equal(
+            ["Add ORS", "Re-accreditation", "Update ORS", "Withdraw ORS"],
+            await NamesMatchingAsync(new WorkItemQuery(AccreditationNumber: Number))
+        );
+    }
+
+    [Theory]
+    // Exact: neither a part of the number, a longer number containing it,
+    // nor a different case matches. Numbers are minted upper-case by the
+    // operator backend and the Admin UI links from the stored value itself.
+    [InlineData("A27ER9006910246")]
+    [InlineData("9006910246PL")]
+    [InlineData("a27er9006910246pl")]
+    [InlineData("A27ER9006910246P")]
+    public async Task Accreditation_number_does_not_match_a_substring_or_a_different_case(string needle)
+    {
+        await SeedOneAccreditationsWorkItemsAsync();
+        await SeedAsync(
+            "Longer number",
+            new BsonDocument { ["accreditationReference"] = "X" + Number + "X" },
+            typeId: "add-overseas-site"
+        );
+
+        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(AccreditationNumber: needle)));
+    }
+
+    [Fact]
+    public async Task Accreditation_number_is_trimmed_before_matching()
+    {
+        await SeedOneAccreditationsWorkItemsAsync();
+
+        Assert.Equal(
+            4,
+            (await NamesMatchingAsync(new WorkItemQuery(AccreditationNumber: "  " + Number + " "))).Length
+        );
+    }
+
+    [Fact]
+    public async Task Accreditation_number_treats_regex_and_operator_characters_literally()
+    {
+        await SeedOneAccreditationsWorkItemsAsync();
+
+        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(AccreditationNumber: "A27ER.*")));
+        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(AccreditationNumber: "{\"$ne\":null}")));
+    }
+
+    [Fact]
+    public async Task Accreditation_number_returns_approved_and_archived_items_with_no_archive_filter_sent()
+    {
+        // The Admin UI sends neither archived nor includeArchived and must get
+        // every work item for the accreditation, decided and archived included.
+        await SeedAsync(
+            "Approved and archived",
+            new BsonDocument { ["accreditationId"] = Number, ["archivedAt"] = new BsonDateTime(s_now) },
+            stateId: "approved"
+        );
+        await SeedAsync(
+            "Withdrawn ORS",
+            new BsonDocument { ["accreditationReference"] = Number },
+            typeId: "add-overseas-site",
+            stateId: "withdrawn"
+        );
+        await SeedAsync(
+            "Live ORS",
+            new BsonDocument { ["accreditationReference"] = Number },
+            typeId: "update-overseas-site"
+        );
+
+        Assert.Equal(
+            ["Approved and archived", "Live ORS", "Withdrawn ORS"],
+            await NamesMatchingAsync(new WorkItemQuery(AccreditationNumber: Number))
+        );
+    }
+
+    [Fact]
+    public async Task Accreditation_number_combines_with_the_other_filters()
+    {
+        await SeedOneAccreditationsWorkItemsAsync();
+        await SeedAsync(
+            "Assigned ORS",
+            new BsonDocument { ["accreditationReference"] = Number },
+            assignedToId: "alice",
+            typeId: "add-overseas-site"
+        );
+
+        Assert.Equal(
+            ["Add ORS", "Assigned ORS"],
+            await NamesMatchingAsync(
+                new WorkItemQuery(AccreditationNumber: Number, TypeIds: ["add-overseas-site"])
+            )
+        );
+        Assert.Equal(
+            ["Assigned ORS"],
+            await NamesMatchingAsync(new WorkItemQuery(AccreditationNumber: Number, Assigned: true))
+        );
+        Assert.Equal(
+            ["Re-accreditation"],
+            await NamesMatchingAsync(new WorkItemQuery(AccreditationNumber: Number, Q: "Re-accred"))
+        );
+    }
+
+    [Fact]
+    public async Task Accreditation_number_is_served_by_the_two_field_indexes_not_a_collection_scan()
+    {
+        await SeedOneAccreditationsWorkItemsAsync();
+        var filter = WorkItemPersistence
+            .BuildFilter(new WorkItemQuery(AccreditationNumber: Number), new WorkItemRegistry([]))
+            .Render(
+                new RenderArgs<WorkItem>(
+                    MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<WorkItem>(),
+                    MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry
+                )
+            );
+
+        var explain = await _clientFactory
+            .GetClient()
+            .GetDatabase(_databaseName)
+            .RunCommandAsync<BsonDocument>(
+                new BsonDocument
+                {
+                    ["explain"] = new BsonDocument { ["find"] = "workItems", ["filter"] = filter },
+                    ["verbosity"] = "queryPlanner",
+                },
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+        var plan = explain["queryPlanner"]["winningPlan"].ToString();
+
+        Assert.DoesNotContain("COLLSCAN", plan, StringComparison.Ordinal);
+        Assert.Contains("payload.accreditationId_1", plan, StringComparison.Ordinal);
+        Assert.Contains("payload.accreditationReference_1", plan, StringComparison.Ordinal);
     }
 }
