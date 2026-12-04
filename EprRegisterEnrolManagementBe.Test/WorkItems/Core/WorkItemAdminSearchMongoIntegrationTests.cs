@@ -395,12 +395,10 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
         );
     }
 
-    [Fact]
-    public async Task Accreditation_number_is_served_by_the_two_field_indexes_not_a_collection_scan()
+    private async Task<string> WinningPlanAsync(WorkItemQuery query)
     {
-        await SeedOneAccreditationsWorkItemsAsync();
         var filter = WorkItemPersistence
-            .BuildFilter(new WorkItemQuery(AccreditationNumber: Number), new WorkItemRegistry([]))
+            .BuildFilter(query, new WorkItemRegistry([]))
             .Render(
                 new RenderArgs<WorkItem>(
                     MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<WorkItem>(),
@@ -419,10 +417,190 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
                 },
                 cancellationToken: TestContext.Current.CancellationToken
             );
-        var plan = explain["queryPlanner"]["winningPlan"].ToString();
+        return explain["queryPlanner"]["winningPlan"].ToString();
+    }
+
+    [Fact]
+    public async Task Accreditation_number_is_served_by_the_two_field_indexes_not_a_collection_scan()
+    {
+        await SeedOneAccreditationsWorkItemsAsync();
+
+        var plan = await WinningPlanAsync(new WorkItemQuery(AccreditationNumber: Number));
 
         Assert.DoesNotContain("COLLSCAN", plan, StringComparison.Ordinal);
         Assert.Contains("payload.accreditationId_1", plan, StringComparison.Ordinal);
         Assert.Contains("payload.accreditationReference_1", plan, StringComparison.Ordinal);
+    }
+
+    // RA-755: registrationNumber. Re-accreditation keeps the registration
+    // number in payload.registrationNumber; the overseas site change types in
+    // payload.registrationReference.
+    private const string Registration = "R25ER9006910001PL";
+
+    private async Task SeedOneRegistrationsWorkItemsAsync()
+    {
+        await SeedAsync("Re-accreditation", new BsonDocument { ["registrationNumber"] = Registration });
+        foreach (var (name, typeId) in new[]
+        {
+            ("Add ORS", "add-overseas-site"),
+            ("Update ORS", "update-overseas-site"),
+            ("Withdraw ORS", "withdraw-overseas-site"),
+        })
+        {
+            await SeedAsync(name, new BsonDocument { ["registrationReference"] = Registration }, typeId: typeId);
+        }
+    }
+
+    [Fact]
+    public async Task Registration_number_matches_every_types_field_exactly()
+    {
+        await SeedOneRegistrationsWorkItemsAsync();
+        await SeedAsync("Other re-accreditation", new BsonDocument { ["registrationNumber"] = "R25ER9006910002PL" });
+        await SeedAsync(
+            "Other ORS",
+            new BsonDocument { ["registrationReference"] = "R25ER9006910002PL" },
+            typeId: "add-overseas-site"
+        );
+        // A registration id is not a registration number.
+        await SeedAsync(
+            "Registration id only",
+            new BsonDocument { ["operatorRegistrationId"] = Registration, ["registrationId"] = Registration }
+        );
+
+        Assert.Equal(
+            ["Add ORS", "Re-accreditation", "Update ORS", "Withdraw ORS"],
+            await NamesMatchingAsync(new WorkItemQuery(RegistrationNumber: "  " + Registration + " "))
+        );
+    }
+
+    [Theory]
+    [InlineData("R25ER9006910001")]
+    [InlineData("9006910001PL")]
+    [InlineData("r25er9006910001pl")]
+    [InlineData("R25ER.*")]
+    public async Task Registration_number_does_not_match_a_substring_a_different_case_or_a_pattern(string needle)
+    {
+        await SeedOneRegistrationsWorkItemsAsync();
+
+        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(RegistrationNumber: needle)));
+    }
+
+    [Fact]
+    public async Task Registration_number_returns_approved_and_archived_items_and_combines_with_other_filters()
+    {
+        await SeedAsync(
+            "Approved and archived",
+            new BsonDocument { ["registrationNumber"] = Registration, ["archivedAt"] = new BsonDateTime(s_now) },
+            stateId: "approved"
+        );
+        await SeedAsync(
+            "Assigned ORS",
+            new BsonDocument { ["registrationReference"] = Registration },
+            assignedToId: "alice",
+            typeId: "add-overseas-site"
+        );
+
+        Assert.Equal(
+            ["Approved and archived", "Assigned ORS"],
+            await NamesMatchingAsync(new WorkItemQuery(RegistrationNumber: Registration))
+        );
+        Assert.Equal(
+            ["Assigned ORS"],
+            await NamesMatchingAsync(new WorkItemQuery(RegistrationNumber: Registration, Assigned: true))
+        );
+    }
+
+    [Fact]
+    public async Task Registration_number_is_served_by_the_two_field_indexes_not_a_collection_scan()
+    {
+        await SeedOneRegistrationsWorkItemsAsync();
+
+        var plan = await WinningPlanAsync(new WorkItemQuery(RegistrationNumber: Registration));
+
+        Assert.DoesNotContain("COLLSCAN", plan, StringComparison.Ordinal);
+        Assert.Contains("payload.registrationNumber_1", plan, StringComparison.Ordinal);
+        Assert.Contains("payload.registrationReference_1", plan, StringComparison.Ordinal);
+    }
+
+    // RA-755: operatorOrganisationId, the ReEx organisation id every type
+    // keeps in payload.operatorOrganisationId.
+    private const string Organisation = "0b2c1d6e-0000-4000-8000-000000000755";
+
+    [Fact]
+    public async Task Operator_organisation_id_matches_every_type_exactly()
+    {
+        foreach (var (name, typeId) in new[]
+        {
+            ("Re-accreditation", "re-accreditation"),
+            ("Add ORS", "add-overseas-site"),
+            ("Update ORS", "update-overseas-site"),
+            ("Withdraw ORS", "withdraw-overseas-site"),
+        })
+        {
+            await SeedAsync(name, new BsonDocument { ["operatorOrganisationId"] = Organisation }, typeId: typeId);
+        }
+        await SeedAsync(
+            "Approved and archived",
+            new BsonDocument { ["operatorOrganisationId"] = Organisation, ["archivedAt"] = new BsonDateTime(s_now) },
+            stateId: "approved"
+        );
+        await SeedAsync("Other", new BsonDocument { ["operatorOrganisationId"] = "0b2c1d6e-0000-4000-8000-000000000756" });
+        await SeedAsync("Longer", new BsonDocument { ["operatorOrganisationId"] = Organisation + "-x" });
+
+        Assert.Equal(
+            ["Add ORS", "Approved and archived", "Re-accreditation", "Update ORS", "Withdraw ORS"],
+            await NamesMatchingAsync(new WorkItemQuery(OperatorOrganisationId: " " + Organisation))
+        );
+        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(OperatorOrganisationId: Organisation.ToUpperInvariant())));
+        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(OperatorOrganisationId: "0b2c1d6e")));
+    }
+
+    [Fact]
+    public async Task The_three_exact_ids_combine()
+    {
+        await SeedAsync(
+            "All three",
+            new BsonDocument
+            {
+                ["accreditationReference"] = Number,
+                ["registrationReference"] = Registration,
+                ["operatorOrganisationId"] = Organisation,
+            },
+            typeId: "add-overseas-site"
+        );
+        await SeedAsync(
+            "Same organisation, other registration",
+            new BsonDocument
+            {
+                ["registrationNumber"] = "R25ER9006910002PL",
+                ["operatorOrganisationId"] = Organisation,
+            }
+        );
+
+        Assert.Equal(
+            ["All three"],
+            await NamesMatchingAsync(
+                new WorkItemQuery(
+                    AccreditationNumber: Number,
+                    RegistrationNumber: Registration,
+                    OperatorOrganisationId: Organisation
+                )
+            )
+        );
+        Assert.Equal(
+            ["All three", "Same organisation, other registration"],
+            await NamesMatchingAsync(new WorkItemQuery(OperatorOrganisationId: Organisation))
+        );
+    }
+
+    [Fact]
+    public async Task Operator_organisation_id_is_served_by_its_index_not_a_collection_scan()
+    {
+        await SeedAsync("Target", new BsonDocument { ["operatorOrganisationId"] = Organisation });
+
+        var plan = await WinningPlanAsync(new WorkItemQuery(OperatorOrganisationId: Organisation));
+
+        Assert.DoesNotContain("COLLSCAN", plan, StringComparison.Ordinal);
+        Assert.Contains("payload.operatorOrganisationId_1", plan, StringComparison.Ordinal);
     }
 }

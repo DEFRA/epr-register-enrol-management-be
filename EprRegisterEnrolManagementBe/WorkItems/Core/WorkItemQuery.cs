@@ -100,6 +100,18 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Core;
 /// so that both fields' indexes serve it and a number never matches a longer
 /// one. Blank values are refused by the endpoint, never ignored.
 /// </param>
+/// <param name="RegistrationNumber">
+/// RA-755: restrict to the work items of one registration, matched like
+/// <paramref name="AccreditationNumber"/> against <c>payload.registrationNumber</c>
+/// (re-accreditation) or <c>payload.registrationReference</c> (the overseas
+/// reprocessing site change types), both sent by the operator backend.
+/// </param>
+/// <param name="OperatorOrganisationId">
+/// RA-755: restrict to the work items of one organisation, matched like
+/// <paramref name="AccreditationNumber"/> against
+/// <c>payload.operatorOrganisationId</c> (the ReEx organisation id), which
+/// every type carries.
+/// </param>
 public sealed record WorkItemQuery(
     IReadOnlyCollection<string>? TypeIds = null,
     IReadOnlyCollection<string>? StateIds = null,
@@ -123,7 +135,9 @@ public sealed record WorkItemQuery(
     string? Q = null,
     bool? Assigned = null,
     bool? Archived = null,
-    string? AccreditationNumber = null)
+    string? AccreditationNumber = null,
+    string? RegistrationNumber = null,
+    string? OperatorOrganisationId = null)
 {
     /// <summary>
     /// RA-739: the typeIds this query restricts to, or <c>null</c> for any
@@ -186,6 +200,14 @@ public sealed record WorkItemQuery(
     /// <summary>RA-755: trimmed <see cref="AccreditationNumber"/>, or <c>null</c> if blank/whitespace.</summary>
     public string? NormalisedAccreditationNumber =>
         string.IsNullOrWhiteSpace(AccreditationNumber) ? null : AccreditationNumber.Trim();
+
+    /// <summary>RA-755: trimmed <see cref="RegistrationNumber"/>, or <c>null</c> if blank/whitespace.</summary>
+    public string? NormalisedRegistrationNumber =>
+        string.IsNullOrWhiteSpace(RegistrationNumber) ? null : RegistrationNumber.Trim();
+
+    /// <summary>RA-755: trimmed <see cref="OperatorOrganisationId"/>, or <c>null</c> if blank/whitespace.</summary>
+    public string? NormalisedOperatorOrganisationId =>
+        string.IsNullOrWhiteSpace(OperatorOrganisationId) ? null : OperatorOrganisationId.Trim();
 
     /// <summary>Trimmed assignee id, or <c>null</c> if blank/whitespace.</summary>
     public string? NormalisedAssigneeId =>

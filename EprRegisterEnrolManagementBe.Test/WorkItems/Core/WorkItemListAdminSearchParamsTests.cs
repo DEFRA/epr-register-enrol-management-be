@@ -173,74 +173,101 @@ public class WorkItemListAdminSearchParamsTests
         );
     }
 
-    // RA-755: accreditationNumber, the Linked records panel's filter.
-    [Fact]
-    public void Binds_accreditation_number_trimmed_and_otherwise_unchanged()
-    {
-        var query = WorkItemQueryBinding.FromQueryString(
-            Query(("accreditationNumber", ["  A27ER9006910246PL "]))
-        );
+    // RA-755: the Linked records panels' exact-id filters. Each is bound and
+    // validated the same way, so each test runs for all three.
+    public static TheoryData<string> ExactIdParams =>
+        new() { "accreditationNumber", "registrationNumber", "operatorOrganisationId" };
 
-        Assert.Equal("A27ER9006910246PL", query.NormalisedAccreditationNumber);
-        Assert.Empty(
-            WorkItemQueryBinding.Validate(Query(("accreditationNumber", ["  A27ER9006910246PL "])))
-        );
-    }
+    private static string? Normalised(WorkItemQuery query, string key) =>
+        key switch
+        {
+            "accreditationNumber" => query.NormalisedAccreditationNumber,
+            "registrationNumber" => query.NormalisedRegistrationNumber,
+            "operatorOrganisationId" => query.NormalisedOperatorOrganisationId,
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
+        };
 
-    [Fact]
-    public void Absent_accreditation_number_is_no_filter()
+    [Theory]
+    [MemberData(nameof(ExactIdParams))]
+    public void Binds_an_exact_id_trimmed_and_otherwise_unchanged(string key)
     {
-        Assert.Null(WorkItemQueryBinding.FromQueryString(Query()).NormalisedAccreditationNumber);
-    }
+        var query = Query((key, ["  A27ER9006910246PL "]));
 
-    [Fact]
-    public void Validate_accepts_an_accreditation_number_of_50_characters_after_trimming()
-    {
-        Assert.Empty(
-            WorkItemQueryBinding.Validate(
-                Query(("accreditationNumber", [" " + new string('A', 50) + " "]))
-            )
-        );
+        Assert.Equal("A27ER9006910246PL", Normalised(WorkItemQueryBinding.FromQueryString(query), key));
+        Assert.Empty(WorkItemQueryBinding.Validate(query));
     }
 
     [Theory]
-    [InlineData("", "'accreditationNumber' must not be blank.")]
-    [InlineData("   ", "'accreditationNumber' must not be blank.")]
-    [InlineData("\t\n", "'accreditationNumber' must not be blank.")]
-    [InlineData("A27ER900\u00006910246PL", "'accreditationNumber' must not contain control characters.")]
-    [InlineData("A27ER900\n6910246PL", "'accreditationNumber' must not contain control characters.")]
-    [InlineData("A27ER900\u007F6910246PL", "'accreditationNumber' must not contain control characters.")]
-    public void Validate_rejects_a_blank_accreditation_number_or_one_with_control_characters(
+    [MemberData(nameof(ExactIdParams))]
+    public void Absent_exact_id_is_no_filter(string key)
+    {
+        Assert.Null(Normalised(WorkItemQueryBinding.FromQueryString(Query()), key));
+    }
+
+    [Fact]
+    public void Binds_all_three_exact_ids_together()
+    {
+        var query = WorkItemQueryBinding.FromQueryString(
+            Query(
+                ("accreditationNumber", ["A27ER9006910246PL"]),
+                ("registrationNumber", ["R25ER9006910001PL"]),
+                ("operatorOrganisationId", ["0b2c1d6e-0000-4000-8000-000000000755"])
+            )
+        );
+
+        Assert.Equal("A27ER9006910246PL", query.NormalisedAccreditationNumber);
+        Assert.Equal("R25ER9006910001PL", query.NormalisedRegistrationNumber);
+        Assert.Equal("0b2c1d6e-0000-4000-8000-000000000755", query.NormalisedOperatorOrganisationId);
+    }
+
+    [Theory]
+    [MemberData(nameof(ExactIdParams))]
+    public void Validate_accepts_an_exact_id_of_50_characters_after_trimming(string key)
+    {
+        Assert.Empty(WorkItemQueryBinding.Validate(Query((key, [" " + new string('A', 50) + " "]))));
+    }
+
+    public static TheoryData<string, string, string> InvalidExactIdValues()
+    {
+        var data = new TheoryData<string, string, string>();
+        foreach (var key in new[] { "accreditationNumber", "registrationNumber", "operatorOrganisationId" })
+        {
+            data.Add(key, "", $"'{key}' must not be blank.");
+            data.Add(key, "   ", $"'{key}' must not be blank.");
+            data.Add(key, "\t\n", $"'{key}' must not be blank.");
+            data.Add(key, "A27ER900\u00006910246PL", $"'{key}' must not contain control characters.");
+            data.Add(key, "A27ER900\n6910246PL", $"'{key}' must not contain control characters.");
+            data.Add(key, "A27ER900\u007F6910246PL", $"'{key}' must not contain control characters.");
+            data.Add(key, new string('A', 51), $"'{key}' must be 50 characters or fewer.");
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidExactIdValues))]
+    public void Validate_rejects_a_blank_overlong_or_control_character_exact_id(
+        string key,
         string value,
         string message
     )
     {
-        var errors = WorkItemQueryBinding.Validate(Query(("accreditationNumber", [value])));
+        var errors = WorkItemQueryBinding.Validate(Query((key, [value])));
 
-        Assert.Equal([message], errors["accreditationNumber"]);
-    }
-
-    [Fact]
-    public void Validate_rejects_an_accreditation_number_longer_than_50_characters()
-    {
-        var errors = WorkItemQueryBinding.Validate(
-            Query(("accreditationNumber", [new string('A', 51)]))
-        );
-
-        Assert.Equal(["'accreditationNumber' must be 50 characters or fewer."], errors["accreditationNumber"]);
+        Assert.Equal([message], errors[key]);
     }
 
     [Theory]
-    [InlineData("A27ER9006910246PL", "A27ER9006910322PL")]
-    [InlineData("A27ER9006910246PL", "A27ER9006910246PL")]
-    [InlineData("", "A27ER9006910246PL")]
-    public void Validate_rejects_a_repeated_accreditation_number(string first, string second)
+    [MemberData(nameof(ExactIdParams))]
+    public void Validate_rejects_a_repeated_exact_id(string key)
     {
         // Binding reads only the first value, so a second one would otherwise
-        // be dropped without the caller knowing which accreditation it got.
-        var errors = WorkItemQueryBinding.Validate(Query(("accreditationNumber", [first, second])));
+        // be dropped without the caller knowing which record it got.
+        foreach (var (first, second) in new[] { ("A1", "A2"), ("A1", "A1"), ("", "A1") })
+        {
+            var errors = WorkItemQueryBinding.Validate(Query((key, [first, second])));
 
-        Assert.Equal(["'accreditationNumber' must be sent once."], errors["accreditationNumber"]);
+            Assert.Equal([$"'{key}' must be sent once."], errors[key]);
+        }
     }
 
     private static (BareFactory Factory, WebApplicationFactory<Program> App, CapturingLoggerProvider Logs) NewApp()
@@ -286,6 +313,12 @@ public class WorkItemListAdminSearchParamsTests
     [InlineData("/work-items?accreditationNumber=A27ER%0A9006910246PL", "accreditationNumber")]
     [InlineData("/work-items?accreditationNumber=A1&accreditationNumber=A2", "accreditationNumber")]
     [InlineData("LONG_ACCREDITATION_NUMBER", "accreditationNumber")]
+    [InlineData("/work-items?registrationNumber=", "registrationNumber")]
+    [InlineData("/work-items?registrationNumber=R25%0AER", "registrationNumber")]
+    [InlineData("/work-items?registrationNumber=R1&registrationNumber=R2", "registrationNumber")]
+    [InlineData("/work-items?operatorOrganisationId=%20", "operatorOrganisationId")]
+    [InlineData("/work-items?operatorOrganisationId=org%00", "operatorOrganisationId")]
+    [InlineData("/work-items?operatorOrganisationId=o1&operatorOrganisationId=o2", "operatorOrganisationId")]
     public async Task Invalid_params_answer_400_validation_problem_and_log_at_warning(string url, string field)
     {
         var (factory, app, logs) = NewApp();
@@ -336,6 +369,34 @@ public class WorkItemListAdminSearchParamsTests
             .QueryAsync(
                 Arg.Is<WorkItemQuery>(q =>
                     q.Q == "RA-9" && q.Assigned == false && q.Archived == true && q.PageSize == 50
+                ),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
+    public async Task Registration_number_and_organisation_id_reach_persistence_for_the_read_only_caller()
+    {
+        var (factory, app, _) = NewApp();
+        await using var _f = factory;
+        await using var _a = app;
+        using var client = Client(app);
+
+        var response = await client.GetAsync(
+            "/work-items?registrationNumber=%20R25ER9006910001PL&operatorOrganisationId=0b2c1d6e-0000-4000-8000-000000000755%20&pageSize=100",
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await factory
+            .MockPersistence.Received(1)
+            .QueryAsync(
+                Arg.Is<WorkItemQuery>(q =>
+                    q.NormalisedRegistrationNumber == "R25ER9006910001PL"
+                    && q.NormalisedOperatorOrganisationId == "0b2c1d6e-0000-4000-8000-000000000755"
+                    && q.NormalisedAccreditationNumber == null
+                    && q.Archived == null
+                    && q.PageSize == 100
                 ),
                 Arg.Any<CancellationToken>()
             );
