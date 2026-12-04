@@ -116,7 +116,7 @@ internal sealed class StandardChangeValidFromService(
         }
 
         // Unreachable: the final attempt either returns or fails with a conflict.
-        throw new InvalidOperationException("Effective date change loop exited unexpectedly.");
+        throw new InvalidOperationException("Valid-from change loop exited unexpectedly.");
     }
 
     /// <summary>
