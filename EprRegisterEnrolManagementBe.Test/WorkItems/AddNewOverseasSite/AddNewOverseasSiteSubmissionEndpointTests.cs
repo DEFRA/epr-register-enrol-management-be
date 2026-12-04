@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 using MongoDB.Bson;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddNewOverseasSite;
@@ -128,6 +129,26 @@ public sealed class AddNewOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         // The operator paid for the add; the new ORS is free, so takes its own reference.
         Assert.Equal("PR/PK/REP/500500", stored[0].Payload["paymentReference"].AsString);
         Assert.Equal("IYC-ORS-2026-00002", stored[1].Payload["paymentReference"].AsString);
+        Assert.All(stored, w => Assert.Equal("SUB-2026-0001", w.Payload["submissionReference"].AsString));
+    }
+
+    // RA-659: the operator backend sends a new ORS made alongside updates under the update's request type.
+    [Fact]
+    public async Task A_mixed_update_submission_creates_each_site_as_its_own_type()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var request = UpdateOverseasSiteSubmissions.Body("request-mixed-update", siteCount: 1);
+        Sites(request).Add(AddNewOverseasSiteSubmissions.Site(1));
+
+        var body = await PostCreatedAsync(client, request);
+        var stored = await StoredAsync(factory, body);
+
+        Assert.Equal(["IYC-ORS-2026-00001", "IYC-ORS-2026-00002"], ApplicationReferences(body));
+        Assert.Equal([UpdateOverseasSiteType.Id, AddNewOverseasSiteType.Id], stored.Select(w => w.TypeId));
+        Assert.Equal("Renamed site 1", stored[0].Payload["site"]["proposed"]["siteName"].AsString);
+        Assert.Equal("016", stored[1].Payload["site"]["orsId"].AsString);
+        Assert.Equal(BsonNull.Value, stored[1].Payload["site"]["accreditationApplicationId"]);
         Assert.All(stored, w => Assert.Equal("SUB-2026-0001", w.Payload["submissionReference"].AsString));
     }
 
