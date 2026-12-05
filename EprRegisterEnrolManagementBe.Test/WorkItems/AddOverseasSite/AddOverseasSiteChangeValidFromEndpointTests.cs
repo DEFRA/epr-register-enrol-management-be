@@ -47,6 +47,7 @@ public sealed class AddOverseasSiteChangeValidFromEndpointTests(MongoIntegration
         Assert.Equal(pushesBefore, factory.Pushes.Count);
 
         var entry = Assert.Single(after.AuditLog, a => a.Action == "valid-from-changed");
+        Assert.Equal("Valid from date changed", entry.ActionDisplayName);
         Assert.Equal(EffectiveDate.ToString("yyyy-MM-dd"), entry.Details["previousEffectiveDate"]);
         Assert.Equal(NewDate, entry.Details["effectiveDate"]);
         Assert.Equal(Reason, entry.Details["reason"]);

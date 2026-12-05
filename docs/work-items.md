@@ -53,8 +53,8 @@ are mounted by `MapWorkItemFrameworkEndpoints()`:
 | `POST` | `/work-items/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions. `409` if the work item is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and transitions declared `CallerInvocable: false`. The `CallerInvocable` check and the engine resolve the transition with the same `WorkItemEngineRules.ResolveTransition` lookup (ids match case-insensitively; the declaration for the item's current state wins, else the first), so the guard always checks the transition the engine would apply. |
 
 **Split submissions (RA-739).** For a type that declares
-`SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, the ORS withdrawal, `withdraw-overseas-site`, and the ORS update,
-`update-overseas-site`), `POST /work-items`
+`SplitsSubmissionPerSite` (add-ORS, `add-overseas-site`, the ORS withdrawal, `withdraw-overseas-site`, the ORS update,
+`update-overseas-site`, and, RA-659, the new registered ORS, `add-new-overseas-site`), `POST /work-items`
 splits the payload's `sites[]` into one work item per site. Each work item's
 payload is the shared request fields (organisation, `material`, `nation`,
 `accreditationYear` and so on, which the list's filters read as for
@@ -331,16 +331,16 @@ That is still a module-only change.
 The work item type definition (`IWorkItemType`) is the single place a case
 type is configured. Every setting is code, not runtime data:
 
-| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) |
-| --- | --- | --- | --- | --- | --- | --- |
-| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` |
-| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` |
-| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) |
-| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` |
-| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn |
-| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) |
-| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) |
-| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` |
+| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New registered ORS (`add-new-overseas-site`, RA-659) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` | `"New registered ORS"` |
+| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` |
+| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) | `"ORS"` (shared) |
+| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` |
+| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn | the default: a new ORS on a registration is registered |
+| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) |
+| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` |
+| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` | `v1` |
 
 - **Required submission fields** leave out `paymentReference` only for a type
   that is never charged. Its submission may leave `paymentReference` out, and its work
@@ -352,7 +352,7 @@ type is configured. Every setting is code, not runtime data:
 
 - **Category** groups related types so the list can filter on the group
   without naming each type: `GET /work-items?category=in-year-change`
-  (repeatable, and unioned with any `typeId`). In-year change types (add-ORS, the ORS update and the ORS withdrawal now;
+  (repeatable, and unioned with any `typeId`). In-year change types (add-ORS, the ORS update, the ORS withdrawal and the new registered ORS now;
   tonnage band upgrade later) declare `WorkItemCategories.InYearChange`
   (`in-year-change`). Each change type still has its own `TypeId`, so a
   type's workflow can change on its own.
@@ -401,7 +401,13 @@ type is configured. Every setting is code, not runtime data:
   (`WorkItems/InYearChanges`) serves an In-Year Change case's Accreditation
   summary tab: the accreditation as it stands today, read live from the
   operator backend (`IAccreditationSummaryAdapter`, typed outcomes, never
-  throws) by `payload.operatorOrganisationId` and
+  throws) by `payload.operatorOrganisationId` and the case's own site's
+  `payload.site.accreditationApplicationId` (RA-659: one submission may mix
+  accreditation and registration-only items). The operator backend always
+  sends the key on each site: a value for an accreditation site, an explicit
+  `null` for a registration-only one, which is registration-only whatever the
+  top level names. Only a site without the key, from a payload sent before
+  sites carried it, falls back to the top-level
   `payload.accreditationApplicationId`.
   - **Which types.** Any type whose category is `in-year-change` has it;
     another type is a 400 `wrong-work-item-type`. A new In-Year Change type
@@ -518,10 +524,19 @@ type is configured. Every setting is code, not runtime data:
   takes effect from the approval date (AC6): its confirm-contact push carries
   `effectiveDate`, the UK calendar date of the Approved `determination-made`
   audit entry (`IStandardLifecycleStrategy.AutomaticEffectiveDate`). A
-  refusal's push has no `effectiveDate` (null is omitted on the wire). It takes no payment date (`TakesPaymentDate`
-  false, as it is never charged): `GET /work-items/{id}/duly-make` returns
-  `takesPaymentDate: false` (true for every other type) so the page asks for
-  none; `POST /work-items/{id}/duly-make` needs no `paymentDate` and refuses
+  refusal's push has no `effectiveDate` (null is omitted on the wire). It takes no payment date, as it is never charged.
+  The new registered ORS (`AddNewOverseasSiteLifecycleStrategy`, RA-659) opts
+  in like the ORS update, except that a grant takes effect from the GRANT
+  date: its confirm-contact push carries the UK calendar date contact is
+  confirmed (when the registration changes), not the approval's determination
+  date (RA-797 AC6). `AutomaticEffectiveDate` is handed that instant.
+  RA-659: whether duly making takes a payment date follows the work item's
+  charge, for every Standard-lifecycle type, not a per-type flag
+  (`StandardDulyMakingRulesExtensions.TakesPaymentDate`): a charge of 0 takes
+  none, and any other charge, or none recorded, takes one. For a work item
+  with no charge (an ORS update, or any other type whose charge is 0)
+  `GET /work-items/{id}/duly-make` returns `takesPaymentDate: false` so the
+  page asks for none; `POST /work-items/{id}/duly-make` needs no `paymentDate` and refuses
   any non-blank one that is sent, well-formed or not, with
   `400 errorCode: payment-date-not-taken` (`field: paymentDate`); nothing is
   stamped on `payload.paymentDate`, and the SLA clock starts at midnight UTC

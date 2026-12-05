@@ -53,9 +53,6 @@ internal sealed class StandardChangeValidFromService(
     // date changed" for a withdrawal.
     public const string AuditAction = "valid-from-changed";
 
-    private static string DisplayNameFor(IStandardLifecycleStrategy strategy) =>
-        $"{strategy.EffectiveDateLabel} changed";
-
     public async Task<WorkItemActionResult> ChangeValidFromAsync(
         Guid workItemId,
         DateOnly newDate,
@@ -80,7 +77,8 @@ internal sealed class StandardChangeValidFromService(
             }
 
             var previous = StandardEffectiveDate.ReadStamped(workItem!)!.Value;
-            Apply(workItem!, strategy!, previous, newDate, reason, user);
+            var label = strategy!.EffectiveDateLabel;
+            Apply(workItem!, previous, newDate, reason, user, $"{label} changed");
 
             try
             {
@@ -185,11 +183,11 @@ internal sealed class StandardChangeValidFromService(
     /// <summary>Mutates the loaded instance in memory only; the caller commits it with one write.</summary>
     private void Apply(
         WorkItem workItem,
-        IStandardLifecycleStrategy strategy,
         DateOnly previous,
         DateOnly newDate,
         string reason,
-        ClaimsPrincipal user
+        ClaimsPrincipal user,
+        string actionDisplayName
     )
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -202,7 +200,7 @@ internal sealed class StandardChangeValidFromService(
         StandardLifecycleAudit.Append(
             workItem,
             AuditAction,
-            DisplayNameFor(strategy),
+            actionDisplayName,
             user,
             now,
             new Dictionary<string, string?>

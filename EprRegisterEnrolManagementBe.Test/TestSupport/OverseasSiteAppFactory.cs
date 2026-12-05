@@ -55,17 +55,22 @@ internal sealed class OverseasSiteAppFactory : WebApplicationFactory<Program>
 
     public IWorkItemPersistence Persistence => Services.GetRequiredService<IWorkItemPersistence>();
 
-    /// <summary>Posts an add-ORS submission and returns its work item ids, in site order.</summary>
+    /// <summary>
+    /// Posts an add-ORS submission and returns its work item ids, in site
+    /// order. Each site is charged <paramref name="siteChargePence"/>
+    /// (<see cref="SiteChargePence"/> unless given).
+    /// </summary>
     public async Task<List<Guid>> SubmitAsync(
         HttpClient client,
         string operatorRequestId,
         int siteCount,
-        CancellationToken ct
+        CancellationToken ct,
+        int siteChargePence = SiteChargePence
     )
     {
         var response = await client.PostAsJsonAsync(
             "/work-items",
-            AddOverseasSiteSubmissions.Body(operatorRequestId, siteCount: siteCount, siteChargePence: SiteChargePence),
+            AddOverseasSiteSubmissions.Body(operatorRequestId, siteCount: siteCount, siteChargePence: siteChargePence),
             ct
         );
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
