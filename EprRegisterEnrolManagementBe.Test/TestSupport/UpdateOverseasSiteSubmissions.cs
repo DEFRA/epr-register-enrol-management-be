@@ -15,7 +15,8 @@ internal static class UpdateOverseasSiteSubmissions
         string operatorRequestId,
         int siteCount = 2,
         int accreditationYear = 2026,
-        string? paymentReference = null
+        string? paymentReference = null,
+        bool registered = false
     )
     {
         var payload = new JsonObject
@@ -66,6 +67,20 @@ internal static class UpdateOverseasSiteSubmissions
         if (paymentReference is not null)
         {
             payload["paymentReference"] = paymentReference;
+        }
+        if (registered)
+        {
+            // RA-683: an update of a registered ORS, which belongs to no accreditation and has no
+            // interim site changes. It can change country, coordinates and operations too.
+            foreach (var site in payload["sites"]!.AsArray().Select(s => s!.AsObject()))
+            {
+                site["selected"] = false;
+                site["accreditationApplicationId"] = null;
+                site["interimSiteChanges"] = new JsonArray();
+                site["previous"]!["country"] = "France";
+                site["proposed"]!["country"] = "Spain";
+                site["proposed"]!["operationCodes"] = new JsonArray("R3", "R4");
+            }
         }
 
         return new JsonObject
