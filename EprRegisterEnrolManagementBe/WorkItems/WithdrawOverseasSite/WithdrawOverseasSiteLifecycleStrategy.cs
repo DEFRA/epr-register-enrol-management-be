@@ -34,7 +34,7 @@ internal sealed class WithdrawOverseasSiteLifecycleStrategy(StandardDeterminatio
     public IStandardDeterminationSteps Determinations => determinations;
 
     /// <summary>RA-813: an approval names the date the ORS leaves the accreditation.</summary>
-    public bool TakesEffectiveDate => true;
+    public bool TakesEffectiveDate(WorkItem workItem) => true;
 
     /// <summary>RA-676 AC03: the date is the ORS's valid-to date, as management-fe labels it.</summary>
     public string EffectiveDateLabel => "Valid to date";

@@ -40,7 +40,7 @@ internal sealed class AddOverseasSiteLifecycleStrategy(StandardDeterminationWrit
     public IStandardDeterminationSteps Determinations => determinations;
 
     /// <summary>RA-495 AC6: an approval names its effective date, and the site is accredited from it.</summary>
-    public bool TakesEffectiveDate => true;
+    public bool TakesEffectiveDate(WorkItem workItem) => true;
 
     /// <summary>
     /// RA-698: the operator journey sends the query response itself, so the

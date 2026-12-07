@@ -130,7 +130,7 @@ internal sealed class StandardChangeValidFromService(
             return strategies.NotOptedIn(workItemId, workItem.TypeId);
         }
 
-        if (!strategy.TakesEffectiveDate)
+        if (!strategy.TakesEffectiveDate(workItem))
         {
             // Mapped to a 400 wrong-work-item-type, as for a type that has not opted in.
             return WorkItemActionResult.Failure(

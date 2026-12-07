@@ -13,10 +13,11 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 ///   registration on a grant.</item>
 ///   <item>Charge: 0 for a new registered ORS, so duly making takes no payment
 ///   date; RA-667: the site's own for a new approved ORS, which takes one.</item>
-///   <item>Valid-from: a grant takes effect from the GRANT date, the UK date
-///   the caseworker confirms contact after the approval (when the registration
-///   changes), not the date the approval was determined (RA-797 AC6).
-///   The caseworker enters no date.</item>
+///   <item>Valid-from: a new registered ORS's grant takes effect from the GRANT
+///   date, the UK date the caseworker confirms contact after the approval (when
+///   the registration changes), not the date the approval was determined
+///   (RA-797 AC6). The caseworker enters no date. RA-667: a new approved ORS's
+///   approval names its Valid from date, as an add-ORS's does.</item>
 /// </list>
 /// </summary>
 internal sealed class AddNewOverseasSiteLifecycleStrategy(StandardDeterminationWrites determinations)
@@ -30,10 +31,18 @@ internal sealed class AddNewOverseasSiteLifecycleStrategy(StandardDeterminationW
 
     public IStandardDeterminationSteps Determinations => determinations;
 
-    /// <summary>No caseworker-entered valid-from date (see <see cref="AutomaticEffectiveDate"/>).</summary>
-    public bool TakesEffectiveDate => false;
+    /// <summary>
+    /// RA-667: a new approved ORS's approval names its Valid from date, and it is approved on the accreditation from
+    /// it. A new registered ORS takes no entered date (see <see cref="AutomaticEffectiveDate"/>).
+    /// </summary>
+    public bool TakesEffectiveDate(WorkItem workItem) =>
+        AddNewOverseasSiteType.IsApproved(SubmissionPayload.ReadSite(workItem.Payload));
 
-    /// <summary>A granted new ORS is registered from the UK date it is granted (contact confirmed).</summary>
+    /// <summary>
+    /// A granted new registered ORS is registered from the UK date it is granted (contact confirmed). A new approved
+    /// ORS's stamped Valid from date is pushed in preference; only one approved before it took a date has none, and
+    /// falls back to this.
+    /// </summary>
     public DateOnly? AutomaticEffectiveDate(
         WorkItem workItem,
         StandardDecisionOutcome outcome,

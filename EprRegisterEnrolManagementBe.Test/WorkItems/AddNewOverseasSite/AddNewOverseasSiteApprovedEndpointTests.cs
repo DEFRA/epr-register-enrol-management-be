@@ -104,4 +104,74 @@ public sealed class AddNewOverseasSiteApprovedEndpointTests(MongoIntegrationFixt
         Assert.Equal("duly-made", stored.StateId);
         Assert.Equal(paymentDate, stored.Payload["paymentDate"].AsString);
     }
+
+    // RA-667 task 011: approving a new approved ORS takes the Valid from date the
+    // regulator enters, as an add-ORS's does; a refusal is not asked for one.
+    [Fact]
+    public async Task Approving_it_needs_a_valid_from_date_in_its_accreditation_year()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, "approved-valid-from");
+
+        var missing = await PostDecisionAsync(client, id, "approved", effectiveDate: null, Ct);
+        var outsideTheYear = await PostDecisionAsync(client, id, "approved", "2027-01-01", Ct);
+        var approved = await PostDecisionAsync(client, id, "approved", "2026-03-02", Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Equal(
+            "effective-date-required",
+            (await missing.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("errorCode").GetString()
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, outsideTheYear.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        var pending = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        Assert.Equal("approved-pending-contact", pending.StateId);
+        Assert.Equal("2026-03-02", pending.Payload["effectiveDate"].AsString);
+    }
+
+    // The grant pushed at confirm contact is valid from the entered date, not the grant date.
+    [Fact]
+    public async Task Confirming_contact_after_an_approval_pushes_the_entered_valid_from_date()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, "approved-grant");
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", "2026-03-02", Ct)).StatusCode);
+
+        var confirmed = await PostConfirmContactAsync(client, id, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        var granted = await factory.WaitForAuditAsync(id, "status-push-sent", Ct, count: 2);
+        Assert.Equal("approved", granted.StateId);
+        Assert.Equal(new DateOnly(2026, 3, 2), factory.Pushes[^1].EffectiveDate);
+        Assert.Equal("confirm-contact-approved", factory.Pushes[^1].ActionId);
+    }
+
+    [Fact]
+    public async Task Refusing_it_takes_no_valid_from_date()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, "approved-refuse");
+
+        var refused = await PostDecisionAsync(client, id, "rejected", effectiveDate: null, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Equal("rejected-pending-contact", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+    }
+
+    // The new approved ORS of a mixed submission, duly made with its payment date and started.
+    private static async Task<Guid> DulyMadeAndStartedAsync(
+        OverseasSiteAppFactory factory,
+        HttpClient client,
+        string operatorRequestId
+    )
+    {
+        var id = (await SubmitMixedAsync(client, operatorRequestId))[0];
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, Ct)).StatusCode);
+        await factory.WaitForAuditAsync(id, "status-push-sent", Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostStartAssessmentAsync(client, id, Ct)).StatusCode);
+        return id;
+    }
 }

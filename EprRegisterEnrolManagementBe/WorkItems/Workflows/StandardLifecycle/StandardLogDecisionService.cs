@@ -246,7 +246,7 @@ internal sealed class StandardLogDecisionService(
         DateOnly? enteredDate
     )
     {
-        if (!strategy.TakesEffectiveDate)
+        if (!strategy.TakesEffectiveDate(workItem))
         {
             return (null, null);
         }
