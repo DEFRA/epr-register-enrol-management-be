@@ -143,7 +143,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
     }
 
     [Fact]
-    public async Task DefineIndexes_creates_the_twelve_documented_indexes_on_startup()
+    public async Task DefineIndexes_creates_the_sixteen_documented_indexes_on_startup()
     {
         // Constructor of WorkItemPersistence calls EnsureIndexes; we
         // assert what the driver actually wrote (not what we asked for)
@@ -160,7 +160,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
             .OrderBy(s => s, StringComparer.Ordinal)
             .ToList();
 
-        Assert.Equal(12, keyDocs.Count);
+        Assert.Equal(16, keyDocs.Count);
         // RA-751: backs sort=last-modified in either direction.
         Assert.Contains(keyDocs, k => k == "{ \"lastModifiedAt\" : -1, \"_id\" : -1 }");
         Assert.Contains(
@@ -200,6 +200,28 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         // epr-r9oy: ascending uniqueness index on the accreditation number
         // stamped at approval (RA-448 phase 2: now backend-issued).
         Assert.Contains(keyDocs, k => k.Contains("\"payload.accreditationId\" : 1"));
+
+        // RA-755: the exact-id filters' fields (accreditationNumber's second,
+        // registrationNumber's two, operatorOrganisationId's one). NOT unique
+        // (one accreditation, registration or organisation has many work items)
+        // and PARTIAL on "is a string", so items without one are left out.
+        foreach (var field in new[]
+        {
+            "payload.accreditationReference",
+            "payload.registrationNumber",
+            "payload.registrationReference",
+            "payload.operatorOrganisationId",
+        })
+        {
+            var index = indexes.Single(i =>
+                i["key"].AsBsonDocument.Names.SequenceEqual([field])
+            );
+            Assert.False(index.GetValue("unique", false).ToBoolean());
+            Assert.Equal(
+                $"{{ \"{field}\" : {{ \"$type\" : 2 }} }}",
+                index["partialFilterExpression"].ToString()
+            );
+        }
 
         // RA-219: that index must be UNIQUE (enforce one ref per work item /
         // give the engine a collision signal) and SPARSE (legacy docs without
