@@ -36,7 +36,7 @@ internal static class StandardChangeValidFromValidator
         {
             return StandardChangeValidFromValidation.Failure(
                 StandardEffectiveDate.CodeRequired,
-                "A valid-from date is required.",
+                "An effective date is required.",
                 DateField
             );
         }
@@ -45,7 +45,7 @@ internal static class StandardChangeValidFromValidator
         {
             return StandardChangeValidFromValidation.Failure(
                 CodeReasonRequired,
-                "A reason for changing the valid-from date is required.",
+                "A reason for changing the effective date is required.",
                 ReasonField
             );
         }
