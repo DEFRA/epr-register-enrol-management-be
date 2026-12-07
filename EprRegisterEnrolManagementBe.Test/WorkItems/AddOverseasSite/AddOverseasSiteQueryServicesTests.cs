@@ -723,6 +723,89 @@ public sealed class AddOverseasSiteQueryServicesTests
             );
     }
 
+    // RA-667: an existing interim site the request changes is shown (and answered) at its proposed details, so an
+    // answer to it corrects those, not the ORS's record of it.
+    [Fact]
+    public async Task A_response_changing_an_interim_site_the_request_changes_updates_that_changes_proposed_details()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument
+            {
+                ["changeId"] = Guid.NewGuid().ToString(),
+                ["action"] = "change",
+                ["interimSiteId"] = 7,
+                ["proposed"] = new BsonDocument { ["siteName"] = "Requested interim", ["country"] = "Belgium" },
+            },
+        };
+        var h = new Harness(item);
+        BsonDocument? saved = null;
+        BsonDocument? stamped = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+        h.Persistence
+            .SetPayloadFieldAsync(
+                Arg.Any<Guid>(),
+                AddOverseasSiteResumeService.LatestResponsePayloadField,
+                Arg.Do<BsonValue>(v => stamped = v.AsBsonDocument),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+
+        var result = await ResumeAsync(
+            h,
+            Response(site: new(), interimSites: [new(7, "I-001", new() { ["siteName"] = "Answered interim" })])
+        );
+
+        Assert.True(result.IsSuccess);
+        var proposed = saved!["interimSiteChanges"][0]["proposed"];
+        Assert.Equal("Answered interim", proposed["siteName"].AsString);
+        Assert.Equal("Belgium", proposed["country"].AsString);
+        Assert.Equal("Old interim", saved["interimSites"][0]["siteName"].AsString);
+        var stampedChange = stamped!["interimSiteChanges"][0];
+        Assert.Equal("I-001", stampedChange["siteNumber"].AsString);
+        Assert.Equal("Requested interim", stampedChange["changes"]["siteName"]["from"].AsString);
+    }
+
+    // RA-667: an interim site the request removes can't be answered, so a change to it is recorded as unmatched.
+    [Fact]
+    public async Task A_response_for_an_interim_site_the_request_removes_is_unmatched()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument { ["changeId"] = Guid.NewGuid().ToString(), ["action"] = "remove", ["interimSiteId"] = 7 },
+        };
+        var h = new Harness(item);
+        BsonDocument? saved = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        var result = await ResumeAsync(
+            h,
+            Response(
+                site: new() { ["siteName"] = "New site" },
+                interimSites: [new(7, "I-001", new() { ["siteName"] = "Answered interim" })]
+            )
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("Old interim", saved!["interimSites"][0]["siteName"].AsString);
+        await h.Audit
+            .Received(1)
+            .AppendAsync(
+                h.WorkItem!.Id,
+                AddOverseasSiteResumeService.AuditAction,
+                AddOverseasSiteResumeService.AuditActionDisplayName,
+                Arg.Is<Dictionary<string, string?>>(d => d["unmatchedInterimSites"] == "I-001"),
+                s_user,
+                CancellationToken.None
+            );
+    }
+
     [Fact]
     public async Task A_response_for_an_added_interim_site_the_request_does_not_add_is_unmatched()
     {

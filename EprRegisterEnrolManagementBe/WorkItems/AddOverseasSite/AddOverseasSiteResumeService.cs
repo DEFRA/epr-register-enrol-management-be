@@ -36,6 +36,8 @@ internal sealed record AddOverseasSiteResponder(string? FullName, string? Email,
 /// One interim site's changed values, matched on <c>siteNumber</c> (or, failing that, <c>siteId</c>). RA-667: an
 /// interim site the request adds has neither until it is granted, so it is matched on <c>changeId</c>, the id of its
 /// <c>add</c> entry in <c>site.interimSiteChanges</c>, and its changes go onto that entry's <c>proposed</c> details.
+/// An existing interim site the request changes is answered as the request leaves it, so its changes go onto the
+/// <c>proposed</c> details of the request's <c>change</c> entry for it; one the request removes is unmatched.
 /// </summary>
 internal sealed record AddOverseasSiteInterimSiteChange(
     int? SiteId,
@@ -797,7 +799,7 @@ internal sealed class AddOverseasSiteResumeService(
         {
             var target = change.ChangeId is { } changeId
                 ? AddedInterimSite(site, changeId)
-                : interimSites?.OfType<BsonDocument>().FirstOrDefault(i => Matches(i, change));
+                : RequestedInterimSite(site, interimSites?.OfType<BsonDocument>().FirstOrDefault(i => Matches(i, change)));
             if (target is null)
             {
                 unmatched.Add(
@@ -826,6 +828,27 @@ internal sealed class AddOverseasSiteResumeService(
                 .Select(c => c.GetValue("proposed", BsonNull.Value) as BsonDocument)
                 .FirstOrDefault(p => p is not null)
             : null;
+
+    // RA-667: an existing interim site as the request leaves it, which is what a query response answers: the proposed
+    // details of the request's change to it, if any; none if the request removes it; otherwise its own record.
+    private static BsonDocument? RequestedInterimSite(BsonDocument site, BsonDocument? interim)
+    {
+        if (interim is null
+            || !interim.TryGetValue("siteId", out var siteId)
+            || !siteId.IsNumeric
+            || !site.TryGetValue(InterimSiteChangesField, out var list)
+            || !list.IsBsonArray)
+            return interim;
+        var change = list
+            .AsBsonArray.OfType<BsonDocument>()
+            .FirstOrDefault(c =>
+                c.TryGetValue("interimSiteId", out var id) && id.IsNumeric && id.ToInt64() == siteId.ToInt64()
+                && ReadString(c, "action") is "change" or "remove"
+            );
+        return change is null ? interim
+            : ReadString(change, "action") == "remove" ? null
+            : change.GetValue("proposed", BsonNull.Value) as BsonDocument;
+    }
 
     // A changeId as the operator backend's JSON leaves it (a string), or as a BSON UUID.
     private static Guid? ReadGuid(BsonDocument document, string key) =>
