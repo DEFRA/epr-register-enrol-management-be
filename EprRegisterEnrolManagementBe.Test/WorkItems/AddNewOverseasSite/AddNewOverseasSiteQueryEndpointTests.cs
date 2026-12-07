@@ -184,6 +184,65 @@ public sealed class AddNewOverseasSiteQueryEndpointTests(MongoIntegrationFixture
         Assert.Equal("Portugal", item.Payload["site"]["country"].AsString);
     }
 
+    // RA-667 task 014: a New registered ORS is queried before duly making, answered (no BES part, no charge) and the
+    // review continues to approval.
+    [Fact]
+    public async Task The_response_corrects_the_new_registered_ors_and_the_review_continues_to_approval()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = (await SubmitMixedAsync(client, "new-registered-query-resume"))[1];
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+
+        var resumed = await PostResumeAsync(client, id, ResumeBody(site: new { siteName = "Corrected registered" }));
+
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        var updated = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        Assert.Equal("updated", updated.StateId);
+        var site = updated.Payload["site"].AsBsonDocument;
+        Assert.Equal("Corrected registered", site["siteName"].AsString);
+        Assert.Equal("Portugal", site["country"].AsString);
+        Assert.Single(updated.AuditLog, a => a.Action == "query-responded");
+
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsync($"/work-items/{id}/continue-review", content: null, Ct)).StatusCode
+        );
+        Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
+        await factory.WaitForAuditAsync(id, "status-push-sent", Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostStartAssessmentAsync(client, id, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", Ct)).StatusCode);
+        Assert.Equal("approved-pending-contact", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+    }
+
+    // RA-667 task 014: an ORS update still can't be queried; that is RA-856.
+    [Fact]
+    public async Task An_ors_update_cannot_be_queried()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var created = await client.PostAsJsonAsync(
+            "/work-items",
+            UpdateOverseasSiteSubmissions.Body("update-not-queryable", siteCount: 1),
+            Ct
+        );
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>(Ct))
+            .GetProperty("workItems")
+            .EnumerateArray()
+            .Single()
+            .GetProperty("id")
+            .GetGuid();
+
+        var response = await PostQueryAsync(client, id);
+
+        Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+        Assert.Empty(factory.QueryPushes);
+    }
+
     [Theory]
     [InlineData("country")]
     [InlineData("code1")]
