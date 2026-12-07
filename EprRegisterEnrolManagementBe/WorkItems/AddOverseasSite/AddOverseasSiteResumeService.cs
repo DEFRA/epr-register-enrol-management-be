@@ -213,13 +213,15 @@ internal interface IAddOverseasSiteResumeService
     /// an idempotent no-op, a differing one (a changed value or new BES file, as
     /// the operator backend resubmits after its own concurrent-edit 409) is
     /// applied to the site and audited without a transition; any other state is an
-    /// <see cref="WorkItemActionFailureCode.InvalidTransition"/>.
+    /// <see cref="WorkItemActionFailureCode.InvalidTransition"/>. RA-667: <paramref name="expectedTypeId"/>, when
+    /// given, is the type the route names; an item of another queryable type is refused.
     /// </summary>
     Task<WorkItemActionResult> ResumeFromQueryAsync(
         Guid workItemId,
         AddOverseasSiteResumeRequest request,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        string? expectedTypeId = null
     );
 }
 
@@ -276,7 +278,8 @@ internal sealed class AddOverseasSiteResumeService(
         Guid workItemId,
         AddOverseasSiteResumeRequest request,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        string? expectedTypeId = null
     )
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -291,11 +294,20 @@ internal sealed class AddOverseasSiteResumeService(
             );
         }
 
-        if (!string.Equals(workItem.TypeId, AddOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase))
+        // RA-667: a new ORS (approved or registered) is answered as an add-ORS is, through its own type's route.
+        if (!OverseasSiteQueryTypes.IsQueryable(workItem.TypeId))
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.UnknownAction,
-                $"Work item {workItemId} is of type '{workItem.TypeId}', not '{AddOverseasSiteType.Id}'."
+                OverseasSiteQueryTypes.NotQueryableMessage(workItemId, workItem.TypeId)
+            );
+        }
+
+        if (expectedTypeId is not null && !string.Equals(workItem.TypeId, expectedTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            return WorkItemActionResult.Failure(
+                WorkItemActionFailureCode.UnknownAction,
+                $"Work item {workItemId} is of type '{workItem.TypeId}', not '{expectedTypeId}'."
             );
         }
 

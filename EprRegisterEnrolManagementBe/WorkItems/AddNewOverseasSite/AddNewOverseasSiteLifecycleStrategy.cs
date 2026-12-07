@@ -32,6 +32,12 @@ internal sealed class AddNewOverseasSiteLifecycleStrategy(StandardDeterminationW
     public IStandardDeterminationSteps Determinations => determinations;
 
     /// <summary>
+    /// RA-667: as an add-ORS's, the operator journey sends the query response itself, so the move onto Updated is
+    /// not pushed back to it.
+    /// </summary>
+    public bool PushesQueryResponseStatus => false;
+
+    /// <summary>
     /// RA-667: a new approved ORS's approval names its Valid from date, and it is approved on the accreditation from
     /// it. A new registered ORS takes no entered date (see <see cref="AutomaticEffectiveDate"/>).
     /// </summary>

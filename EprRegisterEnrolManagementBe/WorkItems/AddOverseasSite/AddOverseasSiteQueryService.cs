@@ -123,11 +123,12 @@ internal sealed class AddOverseasSiteQueryService(
             );
         }
 
-        if (!string.Equals(workItem.TypeId, AddOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase))
+        // RA-667: a new ORS (approved or registered) is queried and answered as an add-ORS is.
+        if (!OverseasSiteQueryTypes.IsQueryable(workItem.TypeId))
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.UnknownAction,
-                $"Work item {workItemId} is of type '{workItem.TypeId}', not '{AddOverseasSiteType.Id}'."
+                OverseasSiteQueryTypes.NotQueryableMessage(workItemId, workItem.TypeId)
             );
         }
 

@@ -51,7 +51,8 @@ internal sealed class AddOverseasSiteQueryPushHook(
     )
     {
         if (
-            !string.Equals(workItem.TypeId, AddOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase)
+            // RA-667: a new ORS's query is pushed as an add-ORS's is.
+            !OverseasSiteQueryTypes.IsQueryable(workItem.TypeId)
             || !s_queryActionIds.Contains(actionId)
         )
         {
