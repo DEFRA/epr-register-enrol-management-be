@@ -11,7 +11,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 ///   <item>Push target: the operator journey's change-request status route, so
 ///   the decision goes back to the operator backend, which adds the ORS to the
 ///   registration on a grant.</item>
-///   <item>Charge: always 0, so duly making takes no payment date.</item>
+///   <item>Charge: 0 for a new registered ORS, so duly making takes no payment
+///   date; RA-667: the site's own for a new approved ORS, which takes one.</item>
 ///   <item>Valid-from: a grant takes effect from the GRANT date, the UK date
 ///   the caseworker confirms contact after the approval (when the registration
 ///   changes), not the date the approval was determined (RA-797 AC6).
@@ -39,6 +40,13 @@ internal sealed class AddNewOverseasSiteLifecycleStrategy(StandardDeterminationW
         DateTimeOffset confirmedAt
     ) => outcome == StandardDecisionOutcome.Approved ? UkCalendar.DateOf(confirmedAt.UtcDateTime) : null;
 
-    /// <summary>A new registered ORS is never charged.</summary>
-    public int? ReadChargePence(WorkItem workItem) => 0;
+    /// <summary>
+    /// A new registered ORS is never charged. RA-667: a new approved ORS is
+    /// charged as an add-ORS is, its site's own charge, so duly making it takes
+    /// a payment date.
+    /// </summary>
+    public int? ReadChargePence(WorkItem workItem) =>
+        AddNewOverseasSiteType.IsApproved(SubmissionPayload.ReadSite(workItem.Payload))
+            ? AddOverseasSite.AddOverseasSiteLifecycleStrategy.ReadSiteChargePence(workItem)
+            : 0;
 }

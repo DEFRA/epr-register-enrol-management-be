@@ -48,7 +48,13 @@ internal sealed class AddOverseasSiteLifecycleStrategy(StandardDeterminationWrit
     /// </summary>
     public bool PushesQueryResponseStatus => false;
 
-    public int? ReadChargePence(WorkItem workItem) =>
+    public int? ReadChargePence(WorkItem workItem) => ReadSiteChargePence(workItem);
+
+    /// <summary>
+    /// The site's own charge, in pence, or <c>null</c> when it has none.
+    /// RA-667: a new approved ORS is charged the same way.
+    /// </summary>
+    internal static int? ReadSiteChargePence(WorkItem workItem) =>
         SubmissionPayload.ReadSite(workItem.Payload) is { } site
         && site.TryGetValue(SiteChargePenceField, out var charge)
         && BsonWholeNumber.TryGet(charge, 0, int.MaxValue, out var pence)

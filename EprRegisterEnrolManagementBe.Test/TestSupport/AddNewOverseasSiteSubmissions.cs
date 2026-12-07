@@ -57,4 +57,43 @@ internal static class AddNewOverseasSiteSubmissions
             ["interimSites"] = new JsonArray(),
             ["besEvidence"] = new JsonObject(),
         };
+
+    /// <summary>
+    /// RA-667: a new approved ORS (selected), as the operator backend sends it: added to the accreditation, with its
+    /// accreditation answers, BES evidence and its own £328.00 charge.
+    /// </summary>
+    public static JsonObject ApprovedSite(int n)
+    {
+        var site = Site(n);
+        site["selected"] = true;
+        site["accreditationApplicationId"] = "app-1";
+        site["country"] = "India";
+        site["code1"] = "B3011";
+        site["code2"] = "B3020";
+        site["repatriatedLoads"] = "Returned to the UK.";
+        site["conditionsOfExport"] = false;
+        site["besEvidence"] = new JsonObject
+        {
+            ["files"] = new JsonArray(new JsonObject { ["fileId"] = "f1", ["filename"] = "bes.pdf" }),
+        };
+        site["chargePence"] = 32800;
+        return site;
+    }
+
+    /// <summary>
+    /// RA-667: a submission of a new approved ORS beside a new registered one, sent with the accreditation as the
+    /// applicant, its charge and (unless left out) its payment reference.
+    /// </summary>
+    public static JsonObject MixedBody(string operatorRequestId, string? paymentReference = "PR/PK/EXP/500500")
+    {
+        var body = Body(operatorRequestId, siteCount: 0);
+        var payload = body["payload"]!.AsObject();
+        payload["accreditationApplicationId"] = "app-1";
+        payload["accreditationReference"] = "A26EX0500500001PL";
+        payload["chargePence"] = 32800;
+        if (paymentReference is not null)
+            payload["paymentReference"] = paymentReference;
+        payload["sites"] = new JsonArray(ApprovedSite(1), Site(2));
+        return body;
+    }
 }

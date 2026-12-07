@@ -86,6 +86,17 @@ public interface IWorkItemType : IWorkItemTemplate
     IReadOnlyCollection<string> RequiredSubmissionFields => SubmissionPayload.ChargedRequiredFields;
 
     /// <summary>
+    /// RA-667: the payload fields a submission holding this site of this type
+    /// must carry, and so whether the site is charged (it then needs, and its
+    /// work item keeps, the <c>paymentReference</c>). Defaults to
+    /// <see cref="RequiredSubmissionFields"/>; a type charged for some of its
+    /// sites only (a new ORS, when added to the accreditation) decides by the
+    /// site.
+    /// </summary>
+    IReadOnlyCollection<string> RequiredSiteSubmissionFields(MongoDB.Bson.BsonDocument site) =>
+        RequiredSubmissionFields;
+
+    /// <summary>
     /// Stable identifier for the current shape of this type's templates and
     /// Bump this whenever a change to <see cref="States"/> or
     /// <see cref="Transitions"/> would render historical work items
