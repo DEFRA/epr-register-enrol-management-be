@@ -197,7 +197,9 @@ and `WorkItemReferenceGenerator` picks one from the type's
   `"ORS"` code, so withdrawals take `IYC-ORS-{yyyy}-{seq}` references from the
   same series as add and update. It and the update share
   `InYearChanges/UnchargedOrsChangeType`, which sets `DefaultSiteSelected => true`
-  (RA-681): only an approved ORS can be updated or withdrawn.
+  (RA-681). That only fills a missing flag. From RA-683 an update may also be of a
+  registered ORS (`selected` false, no accreditation application id, uncharged);
+  only a withdrawal stays approved-only.
 - **Decided on RA-682 (26 Nov 2026): the ORS update shares the `ORS` code.**
   Adds and updates are both ORS changes and take numbers from one
   `IYC-ORS-{yyyy}` counter. The reference identifies the ORS change; whether it
