@@ -30,6 +30,15 @@ public sealed class AddOverseasSiteResumeValidatorTests
             )
         );
 
+    // RA-667: an interim site the request adds is named by its add change's id alone.
+    [Fact]
+    public void A_changed_added_interim_site_named_by_its_change_id_is_valid() =>
+        Assert.Null(
+            AddOverseasSiteResumeValidator.Validate(
+                Request(interimSites: [new(null, null, new() { ["siteName"] = "Corrected" }, Guid.NewGuid())])
+            )
+        );
+
     [Fact]
     public void A_new_bes_file_alone_is_valid() =>
         Assert.Null(AddOverseasSiteResumeValidator.Validate(Request(besFiles: [BesFile()])));

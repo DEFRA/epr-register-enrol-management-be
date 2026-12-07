@@ -641,7 +641,9 @@ change something (a changed value, a new BES file or a removed one) and is valid
 `rejectedLoadsArrangements`. Any other key (country, coordinates, operation
 codes, `orsId`) is a `400`, so a locked field cannot be overwritten. Values
 are applied to `payload.site` and to the `payload.site.interimSites` entry
-matched on `siteNumber` (else `siteId`), the response is stamped on
+matched on `siteNumber` (else `siteId`) or, for an interim site the request
+adds (RA-667: no number until it is granted), to the `proposed` details of the
+`payload.site.interimSiteChanges` `add` entry matched on `changeId`; the response is stamped on
 `payload.latestQueryResponse` (including the new BES files, which are also
 appended to `payload.site.besEvidence.files`, de-duplicated by `fileId` and
 stamped `scanStatus: "Clean"` because the operator backend forwards only

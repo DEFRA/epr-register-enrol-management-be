@@ -32,11 +32,16 @@ internal sealed record AddOverseasSiteResumeRequest(
 
 internal sealed record AddOverseasSiteResponder(string? FullName, string? Email, string? Role);
 
-/// <summary>One interim site's changed values, matched on <c>siteNumber</c> (or, failing that, <c>siteId</c>).</summary>
+/// <summary>
+/// One interim site's changed values, matched on <c>siteNumber</c> (or, failing that, <c>siteId</c>). RA-667: an
+/// interim site the request adds has neither until it is granted, so it is matched on <c>changeId</c>, the id of its
+/// <c>add</c> entry in <c>site.interimSiteChanges</c>, and its changes go onto that entry's <c>proposed</c> details.
+/// </summary>
 internal sealed record AddOverseasSiteInterimSiteChange(
     int? SiteId,
     string? SiteNumber,
-    Dictionary<string, string?>? Changes
+    Dictionary<string, string?>? Changes,
+    Guid? ChangeId = null
 );
 
 internal sealed record AddOverseasSiteBesFile(
@@ -98,7 +103,7 @@ internal static class AddOverseasSiteResumeValidator
     public const string UnknownSiteFieldMessage = "site contains a field that cannot be changed in a query response";
     public const string UnknownInterimSiteFieldMessage =
         "interimSites[].changes contains a field that cannot be changed in a query response";
-    public const string InterimSiteNotIdentifiedMessage = "each interim site change needs a siteNumber or siteId";
+    public const string InterimSiteNotIdentifiedMessage = "each interim site change needs a siteNumber, siteId or changeId";
     public const string FieldTooLongMessage = "a changed value is too long";
     public const string BesFileIncompleteMessage = "each besEvidenceFiles entry needs a fileId, filename and s3Key";
     public const string RemovedBesFileIdInvalidMessage = "each removedBesFileIds entry must be a non-blank fileId";
@@ -154,7 +159,10 @@ internal static class AddOverseasSiteResumeValidator
     {
         foreach (var interim in interimSites)
         {
-            if (interim is null || (interim.SiteId is null && string.IsNullOrWhiteSpace(interim.SiteNumber)))
+            if (
+                interim is null
+                || (interim.SiteId is null && string.IsNullOrWhiteSpace(interim.SiteNumber) && interim.ChangeId is null)
+            )
             {
                 return InterimSiteNotIdentifiedMessage;
             }
@@ -507,7 +515,7 @@ internal sealed class AddOverseasSiteResumeService(
             ["submittedAt"] = (request.SubmittedAt ?? _timeProvider.GetUtcNow().UtcDateTime).ToString("O", CultureInfo.InvariantCulture),
             ["siteChanges"] = JsonSerializer.Serialize(ToWire(siteChanges), s_json),
             [InterimSiteChangesField] = JsonSerializer.Serialize(
-                interimChanges.Select(c => new { c.SiteId, c.SiteNumber, changes = ToWire(c.Changes) }),
+                interimChanges.Select(c => new { c.SiteId, c.SiteNumber, c.ChangeId, changes = ToWire(c.Changes) }),
                 s_json
             ),
             ["unmatchedInterimSites"] = string.Join(",", unmatchedInterimSites),
@@ -548,7 +556,12 @@ internal sealed class AddOverseasSiteResumeService(
     /// <summary>A changed field's value before and after the response.</summary>
     private sealed record FieldChange(string? From, string? To);
 
-    private sealed record InterimSiteChange(int? SiteId, string? SiteNumber, Dictionary<string, FieldChange> Changes);
+    private sealed record InterimSiteChange(
+        int? SiteId,
+        string? SiteNumber,
+        Dictionary<string, FieldChange> Changes,
+        Guid? ChangeId = null
+    );
 
     private static Dictionary<string, object?> ToWire(Dictionary<string, FieldChange> changes) =>
         changes.ToDictionary(kv => kv.Key, kv => (object?)new { from = kv.Value.From, to = kv.Value.To });
@@ -643,12 +656,13 @@ internal sealed class AddOverseasSiteResumeService(
         {
             var siteNumber = entry.GetValue("siteNumber", BsonNull.Value) is { IsString: true } n ? n.AsString : null;
             var siteId = entry.GetValue("siteId", BsonNull.Value) is { IsInt32: true } i ? i.AsInt32 : (int?)null;
-            var existing = merged.FindIndex(c => c.SiteNumber == siteNumber && c.SiteId == siteId);
+            var changeId = ReadGuid(entry, "changeId");
+            var existing = merged.FindIndex(c => c.SiteNumber == siteNumber && c.SiteId == siteId && c.ChangeId == changeId);
             var changes = MergeChanges(
                 entry.GetValue("changes", null) as BsonDocument,
                 existing >= 0 ? merged[existing].Changes : []
             );
-            var combined = new InterimSiteChange(siteId, siteNumber, changes);
+            var combined = new InterimSiteChange(siteId, siteNumber, changes, changeId);
             if (existing >= 0)
             {
                 merged[existing] = combined;
@@ -769,20 +783,46 @@ internal sealed class AddOverseasSiteResumeService(
 
         foreach (var change in requested ?? [])
         {
-            var target = interimSites
-                ?.OfType<BsonDocument>()
-                .FirstOrDefault(i => Matches(i, change));
+            var target = change.ChangeId is { } changeId
+                ? AddedInterimSite(site, changeId)
+                : interimSites?.OfType<BsonDocument>().FirstOrDefault(i => Matches(i, change));
             if (target is null)
             {
-                unmatched.Add(change.SiteNumber ?? change.SiteId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+                unmatched.Add(
+                    change.SiteNumber
+                        ?? change.SiteId?.ToString(CultureInfo.InvariantCulture)
+                        ?? change.ChangeId?.ToString()
+                        ?? string.Empty
+                );
                 continue;
             }
 
-            applied.Add(new InterimSiteChange(change.SiteId, change.SiteNumber, ApplyChanges(target, change.Changes)));
+            applied.Add(
+                new InterimSiteChange(change.SiteId, change.SiteNumber, ApplyChanges(target, change.Changes), change.ChangeId)
+            );
         }
 
         return applied;
     }
+
+    // RA-667: the proposed details of the interim site the request adds with this change.
+    private static BsonDocument? AddedInterimSite(BsonDocument site, Guid changeId) =>
+        site.TryGetValue(InterimSiteChangesField, out var list) && list.IsBsonArray
+            ? list
+                .AsBsonArray.OfType<BsonDocument>()
+                .Where(c => ReadGuid(c, "changeId") == changeId && ReadString(c, "action") == "add")
+                .Select(c => c.GetValue("proposed", BsonNull.Value) as BsonDocument)
+                .FirstOrDefault(p => p is not null)
+            : null;
+
+    // A changeId as the operator backend's JSON leaves it (a string), or as a BSON UUID.
+    private static Guid? ReadGuid(BsonDocument document, string key) =>
+        document.GetValue(key, BsonNull.Value) switch
+        {
+            { IsString: true } s when Guid.TryParse(s.AsString, out var id) => id,
+            { IsGuid: true } g => g.AsGuid,
+            _ => null,
+        };
 
     // Matched on the interim site number, which the operator journey and
     // caseworkers see; the numeric id is the fallback for a payload without one.
@@ -835,12 +875,16 @@ internal sealed class AddOverseasSiteResumeService(
             },
             ["siteChanges"] = ChangesToBson(siteChanges),
             [InterimSiteChangesField] = new BsonArray(
-                interimChanges.Select(c => new BsonDocument
-                {
-                    ["siteId"] = c.SiteId is { } siteId ? new BsonInt32(siteId) : BsonNull.Value,
-                    ["siteNumber"] = Text(c.SiteNumber),
-                    ["changes"] = ChangesToBson(c.Changes),
-                })
+                interimChanges.Select(c =>
+                    new BsonDocument
+                    {
+                        ["siteId"] = c.SiteId is { } siteId ? new BsonInt32(siteId) : BsonNull.Value,
+                        ["siteNumber"] = Text(c.SiteNumber),
+                        ["changes"] = ChangesToBson(c.Changes),
+                    }
+                    // RA-667: only on an interim site the request adds.
+                    .Add("changeId", c.ChangeId?.ToString(), c.ChangeId is not null)
+                )
             ),
             ["besEvidenceFiles"] = new BsonArray(
                 (request.BesEvidenceFiles ?? [])
