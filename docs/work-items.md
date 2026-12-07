@@ -49,7 +49,7 @@ are mounted by `MapWorkItemFrameworkEndpoints()`:
 | --- | --- | --- |
 | `POST` | `/work-items` | Submit a new work item. Body: `{ "typeId": "<type>", "payload": { ... } }`. The `typeId` must be registered with the framework; the server stamps the item with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /work-items/{id}`, except a split submission (below), which has no `Location` because it creates one work item per site. |
 | `GET` | `/work-items/{id}` | Fetch a single work item by id, projected with the actions the engine will currently allow. |
-| `GET` | `/work-items` | List persisted work items (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `typeId` (repeatable), `stateId` (repeatable), `search` (free-text — matched on id and submitter), `q` (RA-751 Admin UI search — case-insensitive substring of the id, `payload.accreditationId`, `payload.applicationReference`, `payload.operatorOrganisationId` or `payload.organisationName`), `assigned` (`true`/`false`, RA-751), `archived` (`true` = `payload.archivedAt` set, `false` = not set, RA-751), `sort` (`organisation`, A→Z by default; `status`, workflow order by default; `due-date`, soonest first by default; `last-modified` (RA-751), most recently updated first by default, ties broken on id in the same direction, backed by the `{ lastModifiedAt: -1, _id: -1 }` index; an absent or blank token keeps the default newest-submitted order, and any other token is a `400` ValidationProblem keyed `sort`, RA-751), `dir` (`asc`/`ascending` or `desc`/`descending`, any case; reverses a sort's default direction; any other non-blank value is a `400` keyed `dir`), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
+| `GET` | `/work-items` | List persisted work items (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `typeId` (repeatable), `stateId` (repeatable), `search` (free-text — matched on id and submitter), `q` (RA-751 Admin UI search — case-insensitive substring of the id, `payload.accreditationId`, `payload.applicationReference`, `payload.operatorOrganisationId` or `payload.organisationName`), `assigned` (`true`/`false`, RA-751), `archived` (`true` = `payload.archivedAt` set, `false` = not set, RA-751), `accreditationNumber` (RA-755 Admin UI Linked records panel — every work item of one accreditation: `payload.accreditationId` (re-accreditation) or `payload.accreditationReference` (add, update and withdraw overseas site) equal to the value, exactly and case-sensitively after trimming; any type, combined with the other filters; no archive default, so approved and archived items are included unless `archived` is sent; backed by the partial indexes on both fields), `registrationNumber` (RA-755 — every work item of one registration: `payload.registrationNumber` (re-accreditation) or `payload.registrationReference` (add, update and withdraw overseas site) equal to the value; the registration number, not the ReEx registration id; otherwise as `accreditationNumber`), `operatorOrganisationId` (RA-755 — every work item of one organisation: `payload.operatorOrganisationId`, the ReEx organisation id every type carries, equal to the value; otherwise as `accreditationNumber`), `sort` (`organisation`, A→Z by default; `status`, workflow order by default; `due-date`, soonest first by default; `last-modified` (RA-751), most recently updated first by default, ties broken on id in the same direction, backed by the `{ lastModifiedAt: -1, _id: -1 }` index; an absent or blank token keeps the default newest-submitted order, and any other token is a `400` ValidationProblem keyed `sort`, RA-751), `dir` (`asc`/`ascending` or `desc`/`descending`, any case; reverses a sort's default direction; any other non-blank value is a `400` keyed `dir`), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
 | `POST` | `/work-items/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions. `409` if the work item is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and transitions declared `CallerInvocable: false`. The `CallerInvocable` check and the engine resolve the transition with the same `WorkItemEngineRules.ResolveTransition` lookup (ids match case-insensitively; the declaration for the item's current state wins, else the first), so the guard always checks the transition the engine would apply. |
 
 **Split submissions (RA-739).** For a type that declares
@@ -197,7 +197,9 @@ and `WorkItemReferenceGenerator` picks one from the type's
   `"ORS"` code, so withdrawals take `IYC-ORS-{yyyy}-{seq}` references from the
   same series as add and update. It and the update share
   `InYearChanges/UnchargedOrsChangeType`, which sets `DefaultSiteSelected => true`
-  (RA-681): only an approved ORS can be updated or withdrawn.
+  (RA-681). That only fills a missing flag. From RA-683 an update may also be of a
+  registered ORS (`selected` false, no accreditation application id, uncharged);
+  only a withdrawal stays approved-only.
 - **Decided on RA-682 (26 Nov 2026): the ORS update shares the `ORS` code.**
   Adds and updates are both ORS changes and take numbers from one
   `IYC-ORS-{yyyy}` counter. The reference identifies the ORS change; whether it
@@ -938,7 +940,15 @@ an unknown id is `404`; a different card payment on an item already paid by
 card, or repeated concurrent writes, is `409`.
 
 `GET /work-items` also takes `q` for the Admin UI: at most 100 characters
-after trimming, sent once; otherwise `400` (errors keyed `q`). `sort` and `dir`
+after trimming, sent once; otherwise `400` (errors keyed `q`).
+`accreditationNumber`, `registrationNumber` and `operatorOrganisationId`
+(RA-755) are each sent at most once, are not blank, are at most 50
+characters after trimming and, once trimmed, have no control characters
+(so a trailing line feed is trimmed away, one inside the value is refused);
+otherwise `400` (errors keyed by the parameter). A blank value is refused
+rather than ignored, because dropping the filter would answer with every
+work item. Values are not format-checked, so an id of an older shape still
+matches. `sort` and `dir`
 must each be sent at most once. These client mistakes are logged at Warning.
 
 `GET /work-items/re-accreditation/states` returns

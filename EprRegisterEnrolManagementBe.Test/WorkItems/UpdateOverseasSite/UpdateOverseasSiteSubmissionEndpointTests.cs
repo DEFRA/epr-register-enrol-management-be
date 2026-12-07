@@ -68,6 +68,31 @@ public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         }
     }
 
+    // RA-683: an update of a registered ORS has no accreditation application id, is not charged
+    // and needs no payment reference; it is accepted as a registered ORS update.
+    [Fact]
+    public async Task A_registered_ors_update_with_no_accreditation_is_accepted_and_uncharged()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+
+        var body = await PostCreatedAsync(
+            client,
+            UpdateOverseasSiteSubmissions.Body("request-registered", siteCount: 1, registered: true)
+        );
+
+        var entry = Assert.Single(body.GetProperty("workItems").EnumerateArray());
+        var stored = await factory.Persistence.GetByIdAsync(entry.GetProperty("id").GetGuid(), Ct);
+        Assert.Equal(UpdateOverseasSiteType.Id, stored!.TypeId);
+        Assert.Equal("submitted", stored.StateId);
+        var site = stored.Payload["site"].AsBsonDocument;
+        Assert.Equal(BsonBoolean.False, site["selected"]);
+        Assert.Equal(BsonNull.Value, site["accreditationApplicationId"]);
+        Assert.Equal(0, site["chargePence"].AsInt32);
+        Assert.Equal("Spain", site["proposed"]["country"].AsString);
+        Assert.Equal(["R3", "R4"], site["proposed"]["operationCodes"].AsBsonArray.Select(c => c.AsString));
+    }
+
     // RA-682: dropping the payment reference is the update type's alone.
     [Fact]
     public async Task An_add_ORS_submission_without_a_payment_reference_is_still_refused()
