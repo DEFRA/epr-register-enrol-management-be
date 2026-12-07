@@ -534,6 +534,33 @@ public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fi
             );
     }
 
+    // RA-667 review (po9.21): a New approved ORS case shows the accreditation the new ORS joins, its own site's.
+    [Fact]
+    public async Task A_new_approved_ors_case_shows_the_accreditation_it_joins()
+    {
+        var adapter = AdapterReturning(AccreditationSummaryReadResult.Success(Live));
+        await using var factory = NewFactory(fixture, adapter);
+        using var client = factory.CreateClient();
+        var created = await client.PostAsJsonAsync(
+            "/work-items",
+            AddNewOverseasSiteSubmissions.MixedBody("summary-new-approved-ors"),
+            Ct
+        );
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var workItems = (await created.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("workItems");
+        var approvedId = workItems[0].GetProperty("id").GetGuid();
+
+        var response = await client.GetAsync($"/work-items/{approvedId}/accreditation-summary", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await adapter
+            .Received(1)
+            .GetAccreditationSummaryAsync(
+                Arg.Is<AccreditationSummaryReadRequest>(r => r.ApplicationId == "app-1"),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
     [Fact]
     public async Task A_site_without_the_key_and_no_submission_id_is_registration_only()
     {
