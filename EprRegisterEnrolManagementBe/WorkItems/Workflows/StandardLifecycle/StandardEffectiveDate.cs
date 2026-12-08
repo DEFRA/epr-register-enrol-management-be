@@ -81,9 +81,9 @@ internal static class StandardEffectiveDate
     /// of a later accreditation year, or today (UK) in the accreditation year
     /// itself. Null for a past or unreadable year, where no default is valid.
     /// </summary>
-    public static DateOnly? DefaultFor(WorkItem workItem, DateTimeOffset now)
+    public static DateOnly? DefaultFor(WorkItem workItem, DateTimeOffset now, int? fallbackYear = null)
     {
-        if (!AccreditationYear.TryRead(workItem.Payload, out var year))
+        if (!TryReadYear(workItem, fallbackYear, out var year))
         {
             return null;
         }
@@ -125,7 +125,11 @@ internal static class StandardEffectiveDate
     /// accreditation year. Null when the date may be used, otherwise the
     /// failure to hand back.
     /// </summary>
-    public static WorkItemActionResult? Check(WorkItem workItem, DateOnly? effectiveDate)
+    public static WorkItemActionResult? Check(
+        WorkItem workItem,
+        DateOnly? effectiveDate,
+        int? fallbackYear = null
+    )
     {
         if (effectiveDate is not { } date)
         {
@@ -136,7 +140,7 @@ internal static class StandardEffectiveDate
             );
         }
 
-        return CheckWithinAccreditationYear(workItem, date);
+        return CheckWithinAccreditationYear(workItem, date, fallbackYear);
     }
 
     /// <summary>
@@ -146,11 +150,17 @@ internal static class StandardEffectiveDate
     /// accreditation year. Null when it is, otherwise the failure to hand back.
     /// An unreadable year is a server-side fault
     /// (<see cref="WorkItemActionFailureCode.AccreditationYearUnavailable"/>),
-    /// never a silent accept: the year is mandatory at submission.
+    /// never a silent accept: the year is mandatory at submission. RA-854: except
+    /// that an item with no year at all takes <paramref name="fallbackYear"/>
+    /// (<see cref="IStandardLifecycleStrategy.FallbackAccreditationYear"/>).
     /// </summary>
-    public static WorkItemActionResult? CheckWithinAccreditationYear(WorkItem workItem, DateOnly date)
+    public static WorkItemActionResult? CheckWithinAccreditationYear(
+        WorkItem workItem,
+        DateOnly date,
+        int? fallbackYear = null
+    )
     {
-        if (!AccreditationYear.TryRead(workItem.Payload, out var year))
+        if (!TryReadYear(workItem, fallbackYear, out var year))
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.AccreditationYearUnavailable,
@@ -177,5 +187,18 @@ internal static class StandardEffectiveDate
                 CodeAfterYearEnd
             )
             : null;
+    }
+
+    // RA-854: the fallback stands in for a missing year only, never a malformed one.
+    private static bool TryReadYear(WorkItem workItem, int? fallbackYear, out int year)
+    {
+        if (AccreditationYear.TryRead(workItem.Payload, out year))
+        {
+            return true;
+        }
+
+        var absent = !workItem.Payload.TryGetValue(AccreditationYear.Field, out var value) || value.IsBsonNull;
+        year = fallbackYear ?? 0;
+        return absent && fallbackYear is not null;
     }
 }

@@ -503,10 +503,14 @@ public static class WorkItemEndpoints
         StandardLifecycleStrategies strategies,
         TimeProvider timeProvider
     ) =>
-        strategies.Find(workItem.TypeId) is { TakesEffectiveDate: true, DefaultsEffectiveDate: true }
+        strategies.Find(workItem.TypeId) is { TakesEffectiveDate: true, DefaultsEffectiveDate: true } strategy
         && !StandardWorkflow.IsFinalState(workItem.StateId)
         && !IsPendingContact(workItem.StateId)
-            ? StandardEffectiveDate.DefaultFor(workItem, timeProvider.GetUtcNow())
+            ? StandardEffectiveDate.DefaultFor(
+                workItem,
+                timeProvider.GetUtcNow(),
+                strategy.FallbackAccreditationYear
+            )
             : null;
 
     internal static async Task<

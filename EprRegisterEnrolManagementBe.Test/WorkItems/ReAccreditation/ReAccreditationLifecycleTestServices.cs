@@ -1,3 +1,5 @@
+using EprRegisterEnrolManagementBe.Config;
+using Microsoft.Extensions.Options;
 using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.Utils.Background;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
@@ -83,6 +85,7 @@ internal static class ReAccreditationLifecycleTestServices
             new ReAccreditationLifecycleStrategy(
                 approvalService,
                 refusalService,
+                Options.Create(new AccreditationConfig()),
                 NullLogger<ReAccreditationLifecycleStrategy>.Instance
             )
         );

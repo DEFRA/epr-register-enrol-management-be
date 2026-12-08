@@ -56,6 +56,12 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     bool DefaultsEffectiveDate => false;
 
     /// <summary>
+    /// RA-854: the accreditation year the valid-from date is checked against
+    /// for an item whose payload carries none. Null refuses such an item.
+    /// </summary>
+    int? FallbackAccreditationYear => null;
+
+    /// <summary>
     /// RA-676 AC03: what the effective date is called, as
     /// management-fe labels it (`effectiveDateLabel`), so the history entry for
     /// a changed date names it the same way.

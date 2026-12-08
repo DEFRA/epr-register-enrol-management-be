@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using EprRegisterEnrolManagementBe.Config;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Models;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
+using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 
@@ -28,6 +30,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 internal sealed class ReAccreditationLifecycleStrategy(
     IReAccreditationApprovalService approvalService,
     IReAccreditationRefusalService refusalService,
+    IOptions<AccreditationConfig> accreditationOptions,
     ILogger<ReAccreditationLifecycleStrategy> logger
 ) : ReAccreditationDulyMakingRules, IStandardLifecycleStrategy
 {
@@ -38,6 +41,9 @@ internal sealed class ReAccreditationLifecycleStrategy(
 
     /// <summary>RA-854: and the date field starts filled in (<see cref="StandardEffectiveDate.DefaultFor"/>).</summary>
     public bool DefaultsEffectiveDate => true;
+
+    /// <summary>RA-854: an item with no year takes the configured one, which approval stamps.</summary>
+    public int? FallbackAccreditationYear => accreditationOptions.Value.CurrentYear;
 
     public IStandardDeterminationSteps Determinations { get; } =
         new ReAccreditationDeterminationSteps(approvalService, refusalService, logger);

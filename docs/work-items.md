@@ -477,7 +477,8 @@ type is configured. Every setting is code, not runtime data:
   until the item is determined. Step 1 stamps `payload.effectiveDate`; step 2
   uses it as `accreditationStartDate`, falling back to the computed date for
   items determined before RA-854. `POST /work-items/re-accreditation/{id}/change-valid-from`
-  corrects it while contact is pending.
+  corrects it while contact is pending. An item with no `accreditationYear` is checked
+  and defaulted against `Accreditation:CurrentYear`; a malformed one is still refused.
 - **Standard-workflow lifecycle (RA-495).** Duly make, make determination and
   confirm applicant contact are shared services
   (`WorkItems/Workflows/StandardLifecycle`) behind type-less routes:

@@ -3550,6 +3550,31 @@ public class ReAccreditationEndpointTests
             after.TryGetProperty("defaultEffectiveDate", out var later) && later.ValueKind != JsonValueKind.Null);
     }
 
+    [Theory]
+    [InlineData("2027-03-01", HttpStatusCode.OK)]
+    [InlineData("2026-12-31", HttpStatusCode.BadRequest)]
+    public async Task An_item_with_no_accreditation_year_is_checked_against_the_configured_one(
+        string effectiveDate,
+        HttpStatusCode expected)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ReAccreditationFactory(_fixture);
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        var workItem = BuildAwaitingDecision(id, TenantClientId);
+        var payload = workItem.Payload.DeepClone().AsBsonDocument;
+        payload.Remove("accreditationYear");
+        workItem.ReplacePayload(payload);
+        await factory.SeedAsync(workItem, cancellationToken);
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate },
+            cancellationToken);
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
     private static WorkItem BuildAwaitingDecision(Guid id, string submittedBy)
     {
         var type = new ReAccreditationType();
