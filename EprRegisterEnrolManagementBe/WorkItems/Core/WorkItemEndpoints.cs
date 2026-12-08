@@ -494,6 +494,10 @@ public static class WorkItemEndpoints
         );
     }
 
+    private static bool IsPendingContact(string stateId) =>
+        string.Equals(stateId, StandardWorkflow.ApprovedPendingContactStateId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(stateId, StandardWorkflow.RejectedPendingContactStateId, StringComparison.OrdinalIgnoreCase);
+
     private static DateOnly? DefaultEffectiveDateOf(
         WorkItem workItem,
         StandardLifecycleStrategies strategies,
@@ -501,11 +505,7 @@ public static class WorkItemEndpoints
     ) =>
         strategies.Find(workItem.TypeId) is { TakesEffectiveDate: true, DefaultsEffectiveDate: true }
         && !StandardWorkflow.IsFinalState(workItem.StateId)
-        && !string.Equals(
-            workItem.StateId,
-            StandardWorkflow.ApprovedPendingContactStateId,
-            StringComparison.OrdinalIgnoreCase
-        )
+        && !IsPendingContact(workItem.StateId)
             ? StandardEffectiveDate.DefaultFor(workItem, timeProvider.GetUtcNow())
             : null;
 

@@ -3522,8 +3522,10 @@ public class ReAccreditationEndpointTests
         Assert.Contains(persisted.AuditLog, a => a.Action == "valid-from-changed");
     }
 
-    [Fact]
-    public async Task The_default_valid_from_date_is_returned_only_until_the_item_is_determined()
+    [Theory]
+    [InlineData("approved")]
+    [InlineData("rejected")]
+    public async Task The_default_valid_from_date_is_returned_only_until_the_item_is_determined(string outcome)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var factory = new ReAccreditationFactory(_fixture);
@@ -3539,7 +3541,7 @@ public class ReAccreditationEndpointTests
         var before = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
         await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved", effectiveDate = $"{year}-03-01" },
+            new { outcome, effectiveDate = $"{year}-03-01" },
             cancellationToken);
         var after = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
 
