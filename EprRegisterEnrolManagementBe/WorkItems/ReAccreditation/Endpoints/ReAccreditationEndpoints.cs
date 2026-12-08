@@ -211,6 +211,14 @@ internal static class ReAccreditationEndpoints
             .WithName("ConfirmReAccreditationApplicantContact")
             .RequireAuthorization();
 
+        // RA-854: correct the valid-from date while applicant contact is pending.
+        group
+            .MapPost("/{id:guid}/change-valid-from", ChangeValidFrom)
+            .WithName("ChangeReAccreditationValidFromDate")
+            .DisableValidation()
+            .WithMetadata(new RequestSizeLimitAttribute(StandardLifecycleEndpoints.MaxChangeValidFromBodyBytes))
+            .RequireAuthorization();
+
         // RA-291: bespoke query endpoint. The caller never names an action —
         // the service derives the right query-during-* transition from the
         // work item's current state — and the query sections + reason are
@@ -761,7 +769,7 @@ internal static class ReAccreditationEndpoints
     ) =>
         StandardLifecycleEndpoints.LogDecisionAsync(
             id,
-            new StandardDecisionRequest(request?.Outcome),
+            new StandardDecisionRequest(request?.Outcome, request?.EffectiveDate),
             httpContext,
             logDecisionService,
             engine,
@@ -795,6 +803,27 @@ internal static class ReAccreditationEndpoints
         [FromServices] IWorkItemService engine,
         CancellationToken cancellationToken
     ) => StandardLifecycleEndpoints.ConfirmContact(id, httpContext, confirmContactService, engine, cancellationToken);
+
+    /// <summary>
+    /// RA-854: <see cref="StandardLifecycleEndpoints.ChangeValidFrom"/>, limited
+    /// to re-accreditation by the keyed service.
+    /// </summary>
+    public static Task<Results<Ok<WorkItemResponse>, NotFound, ProblemHttpResult>> ChangeValidFrom(
+        [FromRoute] Guid id,
+        HttpContext httpContext,
+        [FromBody] StandardChangeValidFromRequest? request,
+        [FromKeyedServices(ReAccreditationType.Id)] IStandardChangeValidFromService changeValidFromService,
+        [FromServices] IWorkItemService engine,
+        CancellationToken cancellationToken
+    ) =>
+        StandardLifecycleEndpoints.ChangeValidFrom(
+            id,
+            httpContext,
+            request,
+            changeValidFromService,
+            engine,
+            cancellationToken
+        );
 
     /// <summary>
     /// RA-291: raise a query against a re-accreditation application. The
@@ -1430,7 +1459,7 @@ internal sealed record DecisionRationaleRequest(string Rationale);
 /// validation (and its machine-readable <c>errorCode</c>) rather than being
 /// rejected upstream as an unbindable model.
 /// </summary>
-internal sealed record LogDecisionRequest(string? Outcome);
+internal sealed record LogDecisionRequest(string? Outcome, string? EffectiveDate = null);
 
 internal static partial class ReAccreditationEndpointsRationale
 {

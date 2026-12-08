@@ -150,7 +150,7 @@ public class ReAccreditationLifecycleTests
         // number, but the outcome is not applied yet.
         var minted = AccreditationNumberResult.Success("A27ER5000270036WO");
         Assert.True(
-            (await approvalService.RecordApprovedDeterminationAsync(workItem.Id, user, minted, ct)).IsSuccess
+            (await approvalService.RecordApprovedDeterminationAsync(workItem.Id, user, minted, null, ct)).IsSuccess
         );
         Assert.Equal("approved-pending-contact", workItem.StateId);
 
@@ -160,7 +160,7 @@ public class ReAccreditationLifecycleTests
         // cannot produce an item missing the SLA clock stop and audit entries.
         // It reuses the step 1 number.
         Assert.True(
-            (await approvalService.ApproveAsync(workItem.Id, user, DateTimeOffset.UtcNow, ct)).IsSuccess
+            (await approvalService.ApproveAsync(workItem.Id, user, DateTimeOffset.UtcNow, null, ct)).IsSuccess
         );
 
         Assert.Equal("approved", workItem.StateId);

@@ -39,6 +39,7 @@ internal interface IReAccreditationApprovalService
         Guid workItemId,
         ClaimsPrincipal user,
         DateTimeOffset appliedAt,
+        DateOnly? pushedEffectiveDate,
         CancellationToken cancellationToken = default
     );
 
@@ -59,6 +60,7 @@ internal interface IReAccreditationApprovalService
         Guid workItemId,
         ClaimsPrincipal user,
         AccreditationNumberResult accreditationNumber,
+        DateOnly? effectiveDate,
         CancellationToken cancellationToken = default
     );
 

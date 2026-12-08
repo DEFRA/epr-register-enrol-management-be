@@ -3,6 +3,8 @@ using System.Security.Claims;
 using System.Text.Json;
 using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Utils.Logging;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
@@ -477,6 +479,7 @@ public static class WorkItemEndpoints
         [FromServices] IWorkItemPersistence persistence,
         [FromServices] IWorkItemService engine,
         [FromServices] TimeProvider timeProvider,
+        [FromServices] StandardLifecycleStrategies strategies,
         CancellationToken cancellationToken
     )
     {
@@ -485,8 +488,26 @@ public static class WorkItemEndpoints
         {
             return WorkItemProblems.WorkItemNotFound(id);
         }
-        return TypedResults.Ok(ToResponse(engine.Project(workItem), timeProvider));
+        var response = ToResponse(engine.Project(workItem), timeProvider);
+        return TypedResults.Ok(
+            response with { DefaultEffectiveDate = DefaultEffectiveDateOf(workItem, strategies, timeProvider) }
+        );
     }
+
+    private static DateOnly? DefaultEffectiveDateOf(
+        WorkItem workItem,
+        StandardLifecycleStrategies strategies,
+        TimeProvider timeProvider
+    ) =>
+        strategies.Find(workItem.TypeId) is { TakesEffectiveDate: true, DefaultsEffectiveDate: true }
+        && !StandardWorkflow.IsFinalState(workItem.StateId)
+        && !string.Equals(
+            workItem.StateId,
+            StandardWorkflow.ApprovedPendingContactStateId,
+            StringComparison.OrdinalIgnoreCase
+        )
+            ? StandardEffectiveDate.DefaultFor(workItem, timeProvider.GetUtcNow())
+            : null;
 
     internal static async Task<
         Results<Ok<WorkItemListResponse>, Ok<ReadOnlyWorkItemListResponse>, ProblemHttpResult>

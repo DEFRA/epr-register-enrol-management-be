@@ -79,7 +79,11 @@ public sealed record WorkItemResponse(
     // hardcoding module state ids.
     //
     // Additive + nullable, so the DTO stays backward-compatible.
-    string? OriginStateId = null
+    string? OriginStateId = null,
+    // RA-854: what to pre-fill the determination's valid-from date with, for a
+    // type that defaults it and an item not yet determined. Only on the single
+    // item GET. Additive + nullable.
+    DateOnly? DefaultEffectiveDate = null
 );
 
 /// <summary>

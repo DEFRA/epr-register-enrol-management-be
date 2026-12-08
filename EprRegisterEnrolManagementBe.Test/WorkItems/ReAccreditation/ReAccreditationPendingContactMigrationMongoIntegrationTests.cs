@@ -446,8 +446,8 @@ public sealed class ReAccreditationPendingContactMigrationMongoIntegrationTests
         var service = BuildApprovalService();
         var number = AccreditationNumberResult.Success("A26ER5000270036WO");
 
-        var refused = await service.RecordApprovedDeterminationAsync(unmigrated.Id, s_user, number, ct);
-        var recorded = await service.RecordApprovedDeterminationAsync(migrated.Id, s_user, number, ct);
+        var refused = await service.RecordApprovedDeterminationAsync(unmigrated.Id, s_user, number, null, ct);
+        var recorded = await service.RecordApprovedDeterminationAsync(migrated.Id, s_user, number, null, ct);
 
         Assert.False(refused.IsSuccess);
         Assert.Equal(WorkItemActionFailureCode.InvalidTransition, refused.FailureCode);

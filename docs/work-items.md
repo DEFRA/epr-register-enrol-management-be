@@ -471,6 +471,13 @@ type is configured. Every setting is code, not runtime data:
   separate count. The submission-reference read filters on `$type: string` as
   well as the value, because its index is partial on that type and a plain
   equality match would not use it.
+- RA-854: re-accreditation takes a valid-from date (`TakesEffectiveDate` and
+  `DefaultsEffectiveDate`). `GET /work-items/{id}` returns `defaultEffectiveDate`
+  (1 January of a later accreditation year, today's UK date in the year itself)
+  until the item is determined. Step 1 stamps `payload.effectiveDate`; step 2
+  uses it as `accreditationStartDate`, falling back to the computed date for
+  items determined before RA-854. `POST /work-items/re-accreditation/{id}/change-valid-from`
+  corrects it while contact is pending.
 - **Standard-workflow lifecycle (RA-495).** Duly make, make determination and
   confirm applicant contact are shared services
   (`WorkItems/Workflows/StandardLifecycle`) behind type-less routes:
@@ -521,7 +528,7 @@ type is configured. Every setting is code, not runtime data:
   add-ORS (same push route and status push hook, no minting, no GOV.UK Notify
   email, as add-ORS has none) with two differences (RA-782). The caseworker
   enters no valid-from date (`TakesEffectiveDate` false): the decision records
-  none (an `effectiveDate` sent with it is ignored, as for re-accreditation)
+  none (an `effectiveDate` sent with it is ignored)
   and `change-valid-from` gets `400 wrong-work-item-type`. An approval still
   takes effect from the approval date (AC6): its confirm-contact push carries
   `effectiveDate`, the UK calendar date of the Approved `determination-made`

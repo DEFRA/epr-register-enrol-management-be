@@ -71,7 +71,7 @@ public class ReAccreditationConfirmContactServiceTests
             );
         await harness
             .ApprovalService.Received(1)
-            .ApproveAsync(harness.WorkItem.Id, harness.User, s_now, ct);
+            .ApproveAsync(harness.WorkItem.Id, harness.User, s_now, null, ct);
     }
 
     [Fact]
@@ -118,7 +118,7 @@ public class ReAccreditationConfirmContactServiceTests
         Assert.Equal(WorkItemActionFailureCode.UpstreamNotificationFailed, result.FailureCode);
         await harness
             .ApprovalService.DidNotReceiveWithAnyArgs()
-            .ApproveAsync(default, default!, default, ct);
+            .ApproveAsync(default, default!, default, null, ct);
         await harness
             .AuditAppender.Received(1)
             .AppendAsync(
@@ -495,7 +495,7 @@ public class ReAccreditationConfirmContactServiceTests
                     Arg.Any<Guid>(),
                     Arg.Any<ClaimsPrincipal>(),
                     Arg.Any<DateTimeOffset>(),
-                    Arg.Any<CancellationToken>()
+                    null, Arg.Any<CancellationToken>()
                 )
                 .Returns(_ =>
                 {

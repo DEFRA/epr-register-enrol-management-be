@@ -6,8 +6,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 /// <summary>
 /// RA-495 AC6: the effective date a caseworker enters when making the
 /// determination on a type that takes one
-/// (<see cref="IStandardLifecycleStrategy.TakesEffectiveDate"/>: add-ORS, not
-/// re-accreditation or an ORS update, whose approval takes effect from the
+/// (<see cref="IStandardLifecycleStrategy.TakesEffectiveDate"/>: add-ORS, an ORS
+/// withdrawal and (RA-854) re-accreditation, not an ORS update, whose approval takes effect from the
 /// date it was determined, <see cref="OfApprovedDetermination"/>).
 /// On an approval it is the date the operator's accreditation shows the site
 /// as accredited from.
@@ -75,6 +75,27 @@ internal static class StandardEffectiveDate
         && TryParse(value.AsString, out var stamped)
             ? stamped
             : null;
+
+    /// <summary>
+    /// RA-854: the date an approval's date field starts filled in with: 1 January
+    /// of a later accreditation year, or today (UK) in the accreditation year
+    /// itself. Null for a past or unreadable year, where no default is valid.
+    /// </summary>
+    public static DateOnly? DefaultFor(WorkItem workItem, DateTimeOffset now)
+    {
+        if (!AccreditationYear.TryRead(workItem.Payload, out var year))
+        {
+            return null;
+        }
+
+        var today = UkCalendar.DateOf(now.UtcDateTime);
+        if (year > today.Year)
+        {
+            return new DateOnly(year, 1, 1);
+        }
+
+        return year == today.Year ? today : null;
+    }
 
     /// <summary>The audit action step 1 of a determination records (<see cref="StandardDeterminationWrites"/>).</summary>
     public const string DeterminationMadeAction = "determination-made";

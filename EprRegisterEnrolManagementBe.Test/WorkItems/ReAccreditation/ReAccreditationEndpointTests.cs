@@ -3239,7 +3239,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -3269,7 +3269,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -3309,7 +3309,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{Guid.NewGuid()}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -3464,6 +3464,64 @@ public class ReAccreditationEndpointTests
         };
     }
 
+    // -------------------- RA-854: the valid from date --------------------
+
+    [Theory]
+    [InlineData(null, "effective-date-required")]
+    [InlineData("01/03/2027", "effective-date-invalid")]
+    [InlineData("2026-12-31", "effective-date-before-year-start")]
+    [InlineData("2028-01-01", "effective-date-after-year-end")]
+    public async Task Approving_without_a_usable_valid_from_date_is_refused_and_changes_nothing(
+        string? effectiveDate,
+        string errorCode)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ReAccreditationFactory(_fixture);
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        await factory.SeedAsync(BuildAwaitingDecision(id, TenantClientId), cancellationToken);
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate },
+            cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
+        Assert.Equal(errorCode, problem.GetProperty("errorCode").GetString());
+        var persisted = await factory.Persistence.GetByIdAsync(id, cancellationToken);
+        Assert.Equal("awaiting-decision", persisted!.StateId);
+        Assert.False(persisted.Payload.Contains("accreditationId"));
+    }
+
+    [Fact]
+    public async Task The_valid_from_date_can_be_changed_before_contact_and_becomes_the_start_date()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ReAccreditationFactory(_fixture);
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        await factory.SeedAsync(BuildAwaitingDecision(id, TenantClientId), cancellationToken);
+        await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
+            cancellationToken);
+
+        var changed = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/change-valid-from",
+            new { effectiveDate = "2027-05-03", reason = "Queries resolved later" },
+            cancellationToken);
+        var confirmed = await client.PostAsync(
+            $"/work-items/re-accreditation/{id}/confirm-contact", content: null, cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        var persisted = await factory.Persistence.GetByIdAsync(id, cancellationToken);
+        var payload = BsonSerializer.Deserialize<ReAccreditationPayload>(persisted!.Payload);
+        Assert.Equal(new DateOnly(2027, 5, 3), payload.AccreditationStartDate);
+        Assert.Contains(persisted.AuditLog, a => a.Action == "valid-from-changed");
+    }
+
     private static WorkItem BuildAwaitingDecision(Guid id, string submittedBy)
     {
         var type = new ReAccreditationType();
@@ -3480,6 +3538,7 @@ public class ReAccreditationEndpointTests
                 ["operatorOrganisationId"] = "500027",
                 ["operatorApplicationId"] = "APP-500027",
                 ["nation"] = "England",
+                ["accreditationYear"] = 2027,
             },
             TemplateSnapshot = WorkItemTemplateSnapshot.Capture(type),
             TemplateVersion = type.TemplateVersion,
@@ -3504,6 +3563,7 @@ public class ReAccreditationEndpointTests
                 ["operatorOrganisationId"] = "500027",
                 ["operatorApplicationId"] = "APP-500027",
                 ["nation"] = "England",
+                ["accreditationYear"] = 2027,
             },
             TemplateSnapshot = WorkItemTemplateSnapshot.Capture(type),
             TemplateVersion = type.TemplateVersion,
@@ -3699,6 +3759,7 @@ public class ReAccreditationEndpointTests
             ["operatorOrganisationId"] = "500027",
             ["operatorApplicationId"] = $"APP-{id:N}",
             ["paymentDate"] = "2026-08-20",
+            ["accreditationYear"] = 2027,
         };
         item.SlaClock = new WorkItemSlaClock { StartedAt = s_dulyMadeClockStart };
         item.AssignedToId = assignedToId;
@@ -3893,7 +3954,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -3927,7 +3988,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome },
+            new { outcome, effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -3979,7 +4040,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4400,7 +4461,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4468,7 +4529,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4554,7 +4615,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4574,9 +4635,11 @@ public class ReAccreditationEndpointTests
             );
         var payload = BsonSerializer.Deserialize<ReAccreditationPayload>(persisted.Payload);
         Assert.Equal("A25ER5000270036WO", payload.AccreditationId);
-        // The start date and year wait for step 2 (RA-527 task 007).
+        // The start date waits for step 2 (RA-527 task 007); the year is still
+        // the application's own.
         Assert.Null(payload.AccreditationStartDate);
-        Assert.Null(payload.AccreditationYear);
+        Assert.Equal(2027, payload.AccreditationYear);
+        Assert.Equal("2027-03-01", persisted.Payload["effectiveDate"].AsString);
 
         // The determination is in the history, made by the caller.
         var determination = Assert.Single(persisted.AuditLog, a => a.Action == "determination-made");
@@ -4646,7 +4709,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4788,7 +4851,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4823,7 +4886,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4856,7 +4919,7 @@ public class ReAccreditationEndpointTests
 
         var first = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
@@ -4864,7 +4927,7 @@ public class ReAccreditationEndpointTests
 
         var replay = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4904,7 +4967,7 @@ public class ReAccreditationEndpointTests
         await factory.SeedAsync(BuildAwaitingDecision(id, TenantClientId), cancellationToken);
         await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
         var before = await factory.Persistence.GetByIdAsync(id, cancellationToken);
@@ -4947,7 +5010,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome },
+            new { outcome, effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -4995,7 +5058,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome },
+            new { outcome, effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -5032,7 +5095,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -5088,7 +5151,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome },
+            new { outcome, effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -5112,7 +5175,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 
@@ -5237,7 +5300,7 @@ public class ReAccreditationEndpointTests
 
         var stepOne = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
         Assert.Equal(HttpStatusCode.OK, stepOne.StatusCode);
@@ -5869,7 +5932,7 @@ public class ReAccreditationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/decision",
-            new { outcome = "approved" },
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
             cancellationToken
         );
 

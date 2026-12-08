@@ -202,7 +202,7 @@ public class ReAccreditationApprovalServiceTests
         var workItem = BuildPendingContact();
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.False(result.IsIdempotentReplay);
@@ -299,7 +299,7 @@ public class ReAccreditationApprovalServiceTests
             workItem.Id,
             DecisionMaker(),
             DateTimeOffset.Parse(appliedAt, System.Globalization.CultureInfo.InvariantCulture),
-            ct
+            null, ct
         );
 
         Assert.True(result.IsSuccess, result.Message);
@@ -332,7 +332,7 @@ public class ReAccreditationApprovalServiceTests
         );
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         var payload = BsonSerializer.Deserialize<ReAccreditationPayload>(workItem.Payload);
@@ -354,7 +354,7 @@ public class ReAccreditationApprovalServiceTests
         workItem.TemplateSnapshot = null;
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal("approved", workItem.StateId);
@@ -373,7 +373,7 @@ public class ReAccreditationApprovalServiceTests
         workItem.TemplateSnapshot = null;
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.InvalidTransition, result.FailureCode);
         await sut.Persistence.DidNotReceiveWithAnyArgs().ReplaceAsync(default!, ct);
@@ -400,7 +400,7 @@ public class ReAccreditationApprovalServiceTests
         };
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.InvalidTransition, result.FailureCode);
         Assert.Equal("approved-pending-contact", workItem.StateId);
@@ -430,7 +430,7 @@ public class ReAccreditationApprovalServiceTests
         );
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal("RA-000000123", workItem.Payload["applicationReference"].AsString);
@@ -516,7 +516,7 @@ public class ReAccreditationApprovalServiceTests
         );
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
 
@@ -556,7 +556,7 @@ public class ReAccreditationApprovalServiceTests
             Arg.Any<CancellationToken>()
         );
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.NotNull(captured);
@@ -588,7 +588,7 @@ public class ReAccreditationApprovalServiceTests
         var ct = TestContext.Current.CancellationToken;
         var sut = Build();
 
-        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), AnonymousUser(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), AnonymousUser(), s_appliedAt, null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.MissingActorIdentity, result.FailureCode);
         await sut.Persistence.DidNotReceiveWithAnyArgs().GetByIdAsync(default, ct);
@@ -602,7 +602,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns((WorkItem?)null);
 
-        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.WorkItemNotFound, result.FailureCode);
     }
@@ -621,7 +621,7 @@ public class ReAccreditationApprovalServiceTests
         );
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
     }
@@ -634,7 +634,7 @@ public class ReAccreditationApprovalServiceTests
         var workItem = BuildWorkItem(stateId: "approved-pending-contact", typeId: "some-other-type");
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.UnknownAction, result.FailureCode);
     }
@@ -658,7 +658,7 @@ public class ReAccreditationApprovalServiceTests
         workItem.StateId = stateId;
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.Equal(expected, result.FailureCode);
         Assert.Empty(workItem.AuditLog);
@@ -679,7 +679,7 @@ public class ReAccreditationApprovalServiceTests
         workItem.StateId = "approved";
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess);
         Assert.True(result.IsIdempotentReplay);
@@ -717,7 +717,7 @@ public class ReAccreditationApprovalServiceTests
         var workItem = BuildPendingContact(payload);
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.InvalidTransition, result.FailureCode);
         Assert.Contains("Manual investigation required", result.Message);
@@ -739,7 +739,7 @@ public class ReAccreditationApprovalServiceTests
         );
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         // A corrupt payload must NOT silently wipe existing data — the service
         // must abort and return a failure so the operator can investigate.
@@ -765,7 +765,7 @@ public class ReAccreditationApprovalServiceTests
             )
             .Returns(_ => throw new InvalidOperationException("hook boom"));
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
     }
@@ -794,7 +794,7 @@ public class ReAccreditationApprovalServiceTests
                 }
             });
 
-        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal(2, calls);
@@ -818,7 +818,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.When(p => p.ReplaceAsync(Arg.Any<WorkItem>(), Arg.Any<CancellationToken>()))
             .Do(call => throw new WorkItemConcurrencyException(call.Arg<WorkItem>().Id, expectedVersion: 0));
 
-        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess);
         Assert.True(result.IsIdempotentReplay);
@@ -843,7 +843,7 @@ public class ReAccreditationApprovalServiceTests
                 throw new WorkItemConcurrencyException(item.Id, expectedVersion: 0);
             });
 
-        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(Guid.NewGuid(), DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.ConcurrencyConflict, result.FailureCode);
         await sut
@@ -859,7 +859,7 @@ public class ReAccreditationApprovalServiceTests
         var sut = Build();
 
         await Assert.ThrowsAsync<ArgumentNullException>(() =>
-            sut.Service.ApproveAsync(Guid.NewGuid(), user: null!, s_appliedAt, ct)
+            sut.Service.ApproveAsync(Guid.NewGuid(), user: null!, s_appliedAt, null, ct)
         );
     }
 
@@ -882,7 +882,7 @@ public class ReAccreditationApprovalServiceTests
         var workItem = BuildPendingContact(PendingPayloadWith(("nation", nation.ToString())));
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
-        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, ct);
+        var result = await sut.Service.ApproveAsync(workItem.Id, DecisionMaker(), s_appliedAt, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal(BsonType.String, workItem.Payload["nation"].BsonType);
@@ -1143,7 +1143,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            workItem.Id, DecisionMaker(), s_mintedNumber, ct);
+            workItem.Id, DecisionMaker(), s_mintedNumber, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal("RA-000000999", workItem.Payload["applicationReference"].AsString);
@@ -1174,7 +1174,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            workItem.Id, DecisionMaker(), AccreditationNumberResult.Success("A25ER5000270099WO"), ct);
+            workItem.Id, DecisionMaker(), AccreditationNumberResult.Success("A25ER5000270099WO"), null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.InvalidTransition, result.FailureCode);
         Assert.Contains("Manual investigation required", result.Message);
@@ -1194,7 +1194,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            workItem.Id, DecisionMaker(), s_mintedNumber, ct);
+            workItem.Id, DecisionMaker(), s_mintedNumber, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal("approved-pending-contact", workItem.StateId);
@@ -1214,7 +1214,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            workItem.Id, DecisionMaker(), s_mintedNumber, ct);
+            workItem.Id, DecisionMaker(), s_mintedNumber, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal(BsonType.String, workItem.Payload["nation"].BsonType);
@@ -1237,7 +1237,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            workItem.Id, DecisionMaker(), s_mintedNumber, ct);
+            workItem.Id, DecisionMaker(), s_mintedNumber, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal("approved-pending-contact", workItem.StateId);
@@ -1305,7 +1305,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            workItem.Id, DecisionMaker(), AccreditationNumberResult.Success("A25ER5000270099WO"), ct);
+            workItem.Id, DecisionMaker(), AccreditationNumberResult.Success("A25ER5000270099WO"), null, ct);
 
         Assert.True(result.IsSuccess);
         Assert.True(result.IsIdempotentReplay);
@@ -1331,7 +1331,7 @@ public class ReAccreditationApprovalServiceTests
         sut.Persistence.GetByIdAsync(workItem.Id, Arg.Any<CancellationToken>()).Returns(workItem);
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            workItem.Id, DecisionMaker(), s_mintedNumber, ct);
+            workItem.Id, DecisionMaker(), s_mintedNumber, null, ct);
 
         Assert.Equal(expected, result.FailureCode);
         await sut.Persistence.DidNotReceiveWithAnyArgs().ReplaceAsync(default!, ct);
@@ -1356,7 +1356,7 @@ public class ReAccreditationApprovalServiceTests
             });
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            Guid.NewGuid(), DecisionMaker(), s_mintedNumber, ct);
+            Guid.NewGuid(), DecisionMaker(), s_mintedNumber, null, ct);
 
         Assert.True(result.IsSuccess, result.Message);
         Assert.Equal(2, calls);
@@ -1369,7 +1369,7 @@ public class ReAccreditationApprovalServiceTests
         var sut = Build();
 
         var result = await sut.Service.RecordApprovedDeterminationAsync(
-            Guid.NewGuid(), AnonymousUser(), s_mintedNumber, ct);
+            Guid.NewGuid(), AnonymousUser(), s_mintedNumber, null, ct);
 
         Assert.Equal(WorkItemActionFailureCode.MissingActorIdentity, result.FailureCode);
         await sut.Persistence.DidNotReceiveWithAnyArgs().GetByIdAsync(default, ct);
