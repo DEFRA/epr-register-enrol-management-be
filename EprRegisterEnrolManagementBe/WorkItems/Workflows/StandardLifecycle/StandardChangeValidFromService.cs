@@ -177,7 +177,11 @@ internal sealed class StandardChangeValidFromService(
             );
         }
 
-        return StandardEffectiveDate.CheckWithinAccreditationYear(workItem, newDate);
+        return StandardEffectiveDate.CheckWithinAccreditationYear(
+            workItem,
+            newDate,
+            strategy.FallbackAccreditationYear
+        );
     }
 
     /// <summary>Mutates the loaded instance in memory only; the caller commits it with one write.</summary>

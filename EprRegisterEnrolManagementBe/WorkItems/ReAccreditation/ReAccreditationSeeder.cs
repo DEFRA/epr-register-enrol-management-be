@@ -811,6 +811,7 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
                 // full-payload-verification above for why it's required.
                 ["companyRegisterAddressPostcode"] = "CF10 1AA",
                 ["material"] = "glass",
+                ["accreditationYear"] = 2027,
                 ["previousAccreditationYear"] = 2025,
                 ["complianceIssuesReported"] = 0,
                 ["operatorEmail"] = "global.glass.exports@example.com",
@@ -955,6 +956,7 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
                 ["wasteProcessingType"] = "exporter",
                 ["companyRegisterAddressPostcode"] = "BS1 4ST",
                 ["material"] = "plastic",
+                ["accreditationYear"] = 2027,
                 ["previousAccreditationYear"] = 2025,
                 ["complianceIssuesReported"] = 0,
                 ["operatorEmail"] = "ra557.ors.resubmit@example.com",
@@ -992,6 +994,7 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
                 ["wasteProcessingType"] = "exporter",
                 ["companyRegisterAddressPostcode"] = "CF10 1EP",
                 ["material"] = "fibre",
+                ["accreditationYear"] = 2027,
                 ["previousAccreditationYear"] = 2025,
                 ["complianceIssuesReported"] = 0,
                 ["operatorEmail"] = "multiple.interim.sites@example.com",
@@ -1625,6 +1628,7 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
             // display suffix (see mgmt-tests glass-recycling-process.e2e.js).
             payload["glassRecyclingProcess"] = spec.GlassRecyclingProcess;
         }
+        payload["accreditationYear"] = 2027;
         payload["previousAccreditationYear"] = spec.PreviousAccreditationYear;
         payload["complianceIssuesReported"] = spec.ComplianceIssuesReported;
         payload["operatorEmail"] = spec.OperatorEmail;

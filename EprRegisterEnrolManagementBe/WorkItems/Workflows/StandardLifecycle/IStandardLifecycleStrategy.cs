@@ -44,11 +44,22 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     /// RA-495 AC6: whether a determination records the date it takes effect
     /// from (<see cref="StandardEffectiveDate"/>): entered on approval, the
     /// submission date on refusal.
-    /// Re-accreditation's does not; its accreditation starts at confirm
-    /// contact. Nor does an ORS update's, which takes effect from the approval
-    /// date instead (<see cref="AutomaticEffectiveDate"/>).
+    /// An ORS update's does not: it takes effect from the approval date
+    /// instead (<see cref="AutomaticEffectiveDate"/>).
     /// </summary>
     bool TakesEffectiveDate => false;
+
+    /// <summary>
+    /// RA-854: whether that date starts filled in
+    /// (<see cref="StandardEffectiveDate.DefaultFor"/>) rather than empty.
+    /// </summary>
+    bool DefaultsEffectiveDate => false;
+
+    /// <summary>
+    /// RA-854: the accreditation year the valid-from date is checked against
+    /// for an item whose payload carries none. Null refuses such an item.
+    /// </summary>
+    int? FallbackAccreditationYear => null;
 
     /// <summary>
     /// RA-676 AC03: what the effective date is called, as

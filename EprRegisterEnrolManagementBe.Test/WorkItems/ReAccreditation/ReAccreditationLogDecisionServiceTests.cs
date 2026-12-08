@@ -1,3 +1,4 @@
+using MongoDB.Bson;
 using System.Security.Claims;
 using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
@@ -22,6 +23,8 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.ReAccreditation;
 /// </summary>
 public class ReAccreditationLogDecisionServiceTests
 {
+    private static readonly DateOnly s_validFrom = new(2027, 3, 1);
+
     // --------------------------- the two-hop happy paths ---------------------------
 
     /// <summary>
@@ -39,6 +42,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -51,11 +55,11 @@ public class ReAccreditationLogDecisionServiceTests
                 harness.WorkItem.Id,
                 harness.User,
                 Arg.Any<AccreditationNumberResult>(),
-                ct
+                s_validFrom, ct
             );
         await harness
             .ApprovalService.DidNotReceiveWithAnyArgs()
-            .ApproveAsync(default, default!, default, ct);
+            .ApproveAsync(default, default!, default, null, ct);
     }
 
     /// <summary>
@@ -102,6 +106,7 @@ public class ReAccreditationLogDecisionServiceTests
         await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -172,6 +177,7 @@ public class ReAccreditationLogDecisionServiceTests
         await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -198,6 +204,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -207,7 +214,7 @@ public class ReAccreditationLogDecisionServiceTests
         Assert.Empty(harness.AppliedActionIds);
         await harness
             .ApprovalService.DidNotReceiveWithAnyArgs()
-            .RecordApprovedDeterminationAsync(default, default!, default!, ct);
+            .RecordApprovedDeterminationAsync(default, default!, default!, null, ct);
     }
 
     // --------------------------- resumability ---------------------------
@@ -232,6 +239,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             outcome,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -269,6 +277,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             Outcome(approve),
+            s_validFrom,
             harness.User,
             ct
         );
@@ -277,7 +286,7 @@ public class ReAccreditationLogDecisionServiceTests
         Assert.Equal(WorkItemActionFailureCode.ConcurrencyConflict, result.FailureCode);
         await harness
             .ApprovalService.DidNotReceiveWithAnyArgs()
-            .RecordApprovedDeterminationAsync(default, default!, default!, ct);
+            .RecordApprovedDeterminationAsync(default, default!, default!, null, ct);
         await harness
             .RefusalService.DidNotReceiveWithAnyArgs()
             .RecordRefusedDeterminationAsync(default, default!, ct);
@@ -308,6 +317,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             outcome,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -341,6 +351,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             outcome,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -370,6 +381,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             Outcome(approve),
+            s_validFrom,
             harness.User,
             ct
         );
@@ -407,6 +419,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             Outcome(approve),
+            s_validFrom,
             harness.User,
             ct
         );
@@ -437,6 +450,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -457,6 +471,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -503,6 +518,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -522,6 +538,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -539,6 +556,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -561,6 +579,7 @@ public class ReAccreditationLogDecisionServiceTests
         var result = await harness.Service.LogDecisionAsync(
             harness.WorkItem.Id,
             StandardDecisionOutcome.Approved,
+            s_validFrom,
             harness.User,
             ct
         );
@@ -589,6 +608,7 @@ public class ReAccreditationLogDecisionServiceTests
                 TypeId = typeId,
                 StateId = stateId,
                 SubmittedBy = "test-client",
+            Payload = new BsonDocument { ["accreditationYear"] = 2027 },
             };
 
             Persistence = Substitute.For<IWorkItemPersistence>();
@@ -632,7 +652,7 @@ public class ReAccreditationLogDecisionServiceTests
                     Arg.Any<Guid>(),
                     Arg.Any<ClaimsPrincipal>(),
                     Arg.Any<AccreditationNumberResult>(),
-                    Arg.Any<CancellationToken>()
+                    Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>()
                 )
                 .Returns(call =>
                 {

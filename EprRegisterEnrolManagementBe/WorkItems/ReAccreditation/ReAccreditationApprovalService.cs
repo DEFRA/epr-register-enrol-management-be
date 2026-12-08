@@ -18,8 +18,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// approval is two steps, each one write.
 ///
 /// <see cref="RecordApprovedDeterminationAsync"/> (step 1, the determination)
-/// stamps the accreditation number its caller minted (only the number: RA-527
-/// task 007), moves the item from <c>awaiting-decision</c> to the non-terminal
+/// stamps the accreditation number its caller minted and the valid-from date
+/// the caseworker entered (RA-854), moves the item from <c>awaiting-decision</c> to the non-terminal
 /// <c>approved-pending-contact</c>, and records the determination. Nothing is
 /// applied. An item that already carries an accreditation id is refused
 /// (<see cref="ReAccreditationAccreditationNumber.RefuseIfAlreadyIssued"/>):
@@ -31,7 +31,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// <see cref="ReAccreditationConfirmContactGuard"/> (pending contact, v17
 /// rules, a readable payload, the step 1 number present — it is reused, never
 /// re-minted), stamps <see cref="SlaClock.StoppedAt"/> and the accreditation
-/// start date and year, moves the item to <c>approved</c> and
+/// start date (the valid-from date) and year, moves the item to <c>approved</c> and
 /// appends the action-applied, <c>applicant-contacted</c>,
 /// <c>sla-clock-stopped</c> and <c>accreditation-issued</c> audit entries.
 /// After the write it enqueues a background job that appends a
@@ -95,6 +95,7 @@ internal sealed class ReAccreditationApprovalService(
         Guid workItemId,
         ClaimsPrincipal user,
         DateTimeOffset appliedAt,
+        DateOnly? pushedEffectiveDate,
         CancellationToken cancellationToken = default
     )
     {
@@ -128,16 +129,28 @@ internal sealed class ReAccreditationApprovalService(
                 return stop;
             }
 
+            // RA-854: the valid-from date can be corrected until this write
+            // lands, so it must still be the one the operator journey was told.
+            var validFrom = StandardEffectiveDate.ReadStamped(workItem!);
+            if (validFrom != pushedEffectiveDate)
+            {
+                return WorkItemActionResult.Failure(
+                    WorkItemActionFailureCode.ConcurrencyConflict,
+                    $"The valid-from date of work item '{workItemId}' changed while applicant contact was being "
+                        + "confirmed. Reload the work item and retry."
+                );
+            }
+
             // RA-527 task 007: the start date and year are stamped here, in
-            // the one write that applies the approval, as the old single-step
-            // approve did: the year is the configured one, and the start date
+            // the one write that applies the approval: the year is the
+            // configured one, and the start date is the valid-from date
+            // (RA-854). An item determined before RA-854 has none, so its date
             // is computed from this step's own instant. The step 1 number is
             // reused (the guard has checked it), never re-minted.
             var accreditationYear = _accreditationConfig.CurrentYear;
-            var accreditationStartDate = ComputeAccreditationStartDate(
-                accreditationYear,
-                appliedAtUtc
-            );
+            WarnIfYearsDiffer(workItem!, accreditationYear);
+            var accreditationStartDate =
+                validFrom ?? ComputeAccreditationStartDate(accreditationYear, appliedAtUtc);
             var payload = TryUpdatePayload(
                 workItem!,
                 p =>
@@ -261,6 +274,7 @@ internal sealed class ReAccreditationApprovalService(
         Guid workItemId,
         ClaimsPrincipal user,
         AccreditationNumberResult accreditationNumber,
+        DateOnly? effectiveDate,
         CancellationToken cancellationToken = default
     )
     {
@@ -299,8 +313,8 @@ internal sealed class ReAccreditationApprovalService(
             var now = _timeProvider.GetUtcNow();
             var nowUtc = now.UtcDateTime;
 
-            // RA-527 task 007: only the number. The start date and year are
-            // stamped at step 2, which applies the outcome, and the SLA clock
+            // RA-527 task 007: the number, and (RA-854) the valid-from date.
+            // The start date and year are stamped at step 2, which applies the outcome, and the SLA clock
             // is left running until then.
             var stamped = TryUpdatePayload(
                 workItem,
@@ -315,6 +329,9 @@ internal sealed class ReAccreditationApprovalService(
                         + "Inspect the server logs for details; a manual data repair may be required."
                 );
             }
+
+            var validFrom = effectiveDate?.ToString(StandardEffectiveDate.DateFormat, CultureInfo.InvariantCulture);
+            StampValidFrom(workItem, validFrom);
 
             workItem.StateId = ReAccreditationType.ApprovedPendingContactStateId;
             workItem.LastModifiedAt = nowUtc;
@@ -333,17 +350,22 @@ internal sealed class ReAccreditationApprovalService(
                     ["toStateId"] = workItem.StateId,
                 }
             );
+            var determination = new Dictionary<string, string?>
+            {
+                ["outcome"] = "approved",
+                [ReAccreditationAccreditationNumber.PayloadKey] = accreditationId,
+            };
+            if (validFrom is not null)
+            {
+                determination[StandardEffectiveDate.Field] = validFrom;
+            }
             StandardLifecycleAudit.Append(
                 workItem,
                 "determination-made",
                 "Determination made: Approved",
                 user,
                 nowUtc,
-                new()
-                {
-                    ["outcome"] = "approved",
-                    [ReAccreditationAccreditationNumber.PayloadKey] = accreditationId,
-                }
+                determination
             );
 
             try
@@ -468,14 +490,49 @@ internal sealed class ReAccreditationApprovalService(
     }
 
     /// <summary>
-    /// RA-133: start date is 1 Jan of the configured year, OR today's date
-    /// when approval happens after 1 Jan of that year (the accreditation
-    /// cannot start in the past).
+    /// RA-854: puts the valid-from date at the top level of the payload, where
+    /// the confirm-contact push and the change-valid-from action read it.
+    /// </summary>
+    private static void StampValidFrom(WorkItem workItem, string? validFrom)
+    {
+        if (validFrom is null)
+        {
+            return;
+        }
+
+        var withDate = workItem.Payload.DeepClone().AsBsonDocument;
+        withDate[StandardEffectiveDate.Field] = validFrom;
+        workItem.ReplacePayload(withDate);
+    }
+
+    /// <summary>
+    /// RA-854: the application's year (which the valid-from date is checked
+    /// against) and the configured year (which is stamped) should agree.
+    /// Only logged: neither is changed.
+    /// </summary>
+    private void WarnIfYearsDiffer(WorkItem workItem, int configuredYear)
+    {
+        if (AccreditationYear.TryRead(workItem.Payload, out var applicationYear) && applicationYear != configuredYear)
+        {
+            logger.LogWarning(
+                "Work item {WorkItemId} is for accreditation year {ApplicationYear} but the configured year "
+                    + "{ConfiguredYear} is being stamped on it.",
+                workItem.Id,
+                applicationYear,
+                configuredYear
+            );
+        }
+    }
+
+    /// <summary>
+    /// RA-133: the start date of an item with no valid-from date: 1 Jan of the
+    /// configured year, OR today's UK date when approval happens after 1 Jan of
+    /// that year.
     /// </summary>
     private static DateOnly ComputeAccreditationStartDate(int accreditationYear, DateTime nowUtc)
     {
         var jan1 = new DateOnly(accreditationYear, 1, 1);
-        var today = DateOnly.FromDateTime(nowUtc);
+        var today = UkCalendar.DateOf(nowUtc);
         return today > jan1 ? today : jan1;
     }
 

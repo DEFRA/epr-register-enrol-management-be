@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using EprRegisterEnrolManagementBe.Config;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Models;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
+using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 
@@ -28,10 +30,20 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 internal sealed class ReAccreditationLifecycleStrategy(
     IReAccreditationApprovalService approvalService,
     IReAccreditationRefusalService refusalService,
+    IOptions<AccreditationConfig> accreditationOptions,
     ILogger<ReAccreditationLifecycleStrategy> logger
 ) : ReAccreditationDulyMakingRules, IStandardLifecycleStrategy
 {
     public IOperatorJourneyPush? OperatorJourneyPush => OperatorJourneyRoutePush.AccreditationApplication;
+
+    /// <summary>RA-854: the caseworker enters the valid-from date when approving.</summary>
+    public bool TakesEffectiveDate => true;
+
+    /// <summary>RA-854: and the date field starts filled in (<see cref="StandardEffectiveDate.DefaultFor"/>).</summary>
+    public bool DefaultsEffectiveDate => true;
+
+    /// <summary>RA-854: an item with no year takes the configured one, which approval stamps.</summary>
+    public int? FallbackAccreditationYear => accreditationOptions.Value.CurrentYear;
 
     public IStandardDeterminationSteps Determinations { get; } =
         new ReAccreditationDeterminationSteps(approvalService, refusalService, logger);
@@ -147,14 +159,20 @@ internal sealed class ReAccreditationDeterminationSteps(
         }
 
         // Step 1 stamps exactly the number minted here; it never mints another.
-        // Re-accreditation takes no effective date, so none reaches it.
+        // RA-854: with the valid-from date the caseworker entered.
         return StandardApprovalPreparation.Ready(
-            (workItemId, _, user, ct) =>
-                approvalService.RecordApprovedDeterminationAsync(workItemId, user, accreditationNumber, ct)
+            (workItemId, effectiveDate, user, ct) =>
+                approvalService.RecordApprovedDeterminationAsync(
+                    workItemId,
+                    user,
+                    accreditationNumber,
+                    effectiveDate,
+                    ct
+                )
         );
     }
 
-    /// <summary>Re-accreditation takes no effective date, so none reaches its refusal.</summary>
+    /// <summary>A refusal records no valid-from date (RA-854 AC02), so the one passed is dropped.</summary>
     public Task<WorkItemActionResult> RecordRefusedDeterminationAsync(
         Guid workItemId,
         DateOnly? effectiveDate,
@@ -175,7 +193,7 @@ internal sealed class ReAccreditationDeterminationSteps(
         DateTimeOffset appliedAt,
         DateOnly? pushedEffectiveDate,
         CancellationToken cancellationToken
-    ) => approvalService.ApproveAsync(workItemId, user, appliedAt, cancellationToken);
+    ) => approvalService.ApproveAsync(workItemId, user, appliedAt, pushedEffectiveDate, cancellationToken);
 
     public Task<WorkItemActionResult> RefuseAsync(
         Guid workItemId,
