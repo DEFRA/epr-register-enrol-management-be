@@ -271,7 +271,8 @@ internal sealed class HttpOperatorBackendPushAdapter(
             body,
             operationName,
             resiliencePipeline,
-            cancellationToken
+            cancellationToken,
+            readsInterimSiteNumbers: route == OperatorBackendStatusRoute.ChangeRequest
         );
     }
 
@@ -289,7 +290,8 @@ internal sealed class HttpOperatorBackendPushAdapter(
         TBody body,
         string operationName,
         ResiliencePipeline<HttpResponseMessage> pipeline,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool readsInterimSiteNumbers = false
     )
     {
         try
@@ -336,7 +338,11 @@ internal sealed class HttpOperatorBackendPushAdapter(
                 correlationId,
                 (int)response.StatusCode
             );
-            return OperatorBackendPushResult.Success();
+            return readsInterimSiteNumbers
+                ? OperatorBackendPushResult.Success(
+                    await ReadInterimSiteNumbersAsync(response, workItemId, correlationId, cancellationToken)
+                )
+                : OperatorBackendPushResult.Success();
         }
         catch (Exception ex)
         {
@@ -350,6 +356,60 @@ internal sealed class HttpOperatorBackendPushAdapter(
             );
             return OperatorBackendPushResult.Failure(ex.Message);
         }
+    }
+
+    // The operator journey has already applied the push, so a body this cannot read must not turn it into a failure
+    // that abandons the outcome: it is logged and read as no numbers.
+    private async Task<IReadOnlyDictionary<Guid, string>> ReadInterimSiteNumbersAsync(
+        HttpResponseMessage response,
+        Guid workItemId,
+        Guid correlationId,
+        CancellationToken cancellationToken
+    )
+    {
+        var numbers = new Dictionary<Guid, string>();
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(
+                await response.Content.ReadAsStreamAsync(cancellationToken),
+                cancellationToken: cancellationToken
+            );
+            if (
+                body.RootElement.ValueKind != JsonValueKind.Object
+                || !body.RootElement.TryGetProperty("interimSiteChanges", out var changes)
+                || changes.ValueKind != JsonValueKind.Array
+            )
+            {
+                return numbers;
+            }
+
+            foreach (var change in changes.EnumerateArray())
+            {
+                if (
+                    change.ValueKind == JsonValueKind.Object
+                    && change.TryGetProperty("changeId", out var changeId)
+                    && changeId.ValueKind == JsonValueKind.String
+                    && changeId.TryGetGuid(out var id)
+                    && change.TryGetProperty("interimSiteNumber", out var number)
+                    && number.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(number.GetString())
+                )
+                {
+                    numbers[id] = number.GetString()!;
+                }
+            }
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Operator backend status push response for work item {WorkItemId} (correlation {CorrelationId}) is not JSON; its interim site numbers are not read.",
+                workItemId,
+                correlationId
+            );
+        }
+
+        return numbers;
     }
 
     /// <summary>

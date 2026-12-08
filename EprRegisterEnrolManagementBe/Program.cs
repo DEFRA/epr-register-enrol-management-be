@@ -18,6 +18,7 @@ using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx.Http;
 using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
@@ -198,6 +199,7 @@ static void ConfigureWorkItems(WebApplicationBuilder builder)
     // RA-495: the shared Standard-workflow lifecycle (duly make, make
     // determination, confirm contact) that a module opts its type in to.
     services.AddStandardLifecycleServices();
+    services.AddOverseasSiteQueryServices();
     // RA-769: the live accreditation read behind an In-Year Change case's Accreditation summary tab.
     services.AddAccreditationSummaryServices(builder.Configuration);
     services.AddSingleton<IWorkItemPersistence, WorkItemPersistence>();
@@ -943,6 +945,7 @@ static void ConfigureEndpoints(WebApplication app)
     app.MapWorkItemSlaEndpoints();
     // RA-495: the shared Standard-workflow lifecycle routes.
     app.MapStandardLifecycleEndpoints();
+    app.MapOverseasSiteQueryEndpoints();
     // RA-769: the Accreditation summary tab's read.
     app.MapAccreditationSummaryEndpoints();
     // RA-770: the Related change requests tab, a page of the work items from one submission.

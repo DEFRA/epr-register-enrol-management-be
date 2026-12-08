@@ -1,7 +1,7 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 
 /// <summary>
 /// RA-698 review: reports where an add-ORS item sitting in the <c>updated</c>
@@ -11,9 +11,9 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 /// was being duly made offers "Continue review" (which sends it back to
 /// Submitted) and refuses "Duly make". Abstains outside <c>updated</c>, and when
 /// the origin cannot be derived, so the engine falls back to the item's own state.
-/// RA-667: one per queryable ORS type (<see cref="OverseasSiteQueryTypes"/>); add-ORS's unless another is named.
+/// RA-667: one per queryable ORS type (<see cref="OverseasSiteQueryTypes"/>), for the type named.
 /// </summary>
-internal sealed class AddOverseasSiteOriginStateResolver(string typeId = AddOverseasSiteType.Id)
+internal sealed class AddOverseasSiteOriginStateResolver(string typeId)
     : IWorkItemOriginStateResolver
 {
     public string TypeId => typeId;

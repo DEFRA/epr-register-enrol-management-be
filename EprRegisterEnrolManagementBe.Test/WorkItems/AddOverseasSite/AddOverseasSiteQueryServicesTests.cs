@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -117,10 +118,12 @@ public sealed class AddOverseasSiteQueryServicesTests
                 )
                 .Returns(true);
             var time = useDefaultTime ? null : new FakeTimeProvider(s_now);
+            var queryTypes = new OverseasSiteQueryTypes([new(AddOverseasSiteType.Id)]);
             Resume = new AddOverseasSiteResumeService(
                 Persistence,
                 Engine,
                 Audit,
+                queryTypes,
                 NullLogger<AddOverseasSiteResumeService>.Instance,
                 time
             );
@@ -128,12 +131,14 @@ public sealed class AddOverseasSiteQueryServicesTests
                 Persistence,
                 Engine,
                 Audit,
+                queryTypes,
                 NullLogger<AddOverseasSiteQueryService>.Instance,
                 time
             );
             Continue = new AddOverseasSiteContinueReviewService(
                 Persistence,
                 Engine,
+                queryTypes,
                 NullLogger<AddOverseasSiteContinueReviewService>.Instance
             );
         }

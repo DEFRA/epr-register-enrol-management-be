@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
+using MongoDB.Bson;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddNewOverseasSite;
@@ -147,6 +149,40 @@ public sealed class AddNewOverseasSiteApprovedEndpointTests(MongoIntegrationFixt
         Assert.Equal(new DateOnly(2026, 3, 2), factory.Pushes[^1].EffectiveDate);
         Assert.Equal("confirm-contact-approved", factory.Pushes[^1].ActionId);
     }
+
+    // Its interim sites are numbered only by the grant, so the case learns each number from
+    // the confirm-contact push's answer.
+    [Fact]
+    public async Task Confirming_contact_stores_the_number_the_grant_gave_each_interim_site()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await using var factory = new OverseasSiteAppFactory(
+            fixture,
+            OperatorBackendPushResult.Success(new Dictionary<Guid, string> { [first] = "004", [second] = "005" })
+        );
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, "approved-interim-numbers");
+        await factory.SetInterimSiteChangesAsync(id, [AddedInterimSite(first), AddedInterimSite(second)], Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", "2026-03-02", Ct)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, Ct)).StatusCode);
+
+        var granted = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        Assert.Equal("approved", granted.StateId);
+        Assert.Equal(
+            ["004", "005"],
+            granted.Payload!["site"]["interimSiteChanges"].AsBsonArray.Select(c => c["interimSiteNumber"].AsString)
+        );
+    }
+
+    private static BsonDocument AddedInterimSite(Guid changeId) =>
+        new()
+        {
+            ["changeId"] = changeId.ToString(),
+            ["action"] = "add",
+            ["proposed"] = new BsonDocument { ["siteName"] = "Vigo Depot" },
+        };
 
     [Fact]
     public async Task Refusing_it_takes_no_valid_from_date()

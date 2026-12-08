@@ -96,6 +96,7 @@ internal sealed class StandardDeterminationWrites(
         ClaimsPrincipal user,
         DateTimeOffset appliedAt,
         DateOnly? pushedEffectiveDate,
+        IReadOnlyDictionary<Guid, string> interimSiteNumbers,
         CancellationToken cancellationToken
     ) =>
         WriteAsync(
@@ -115,6 +116,7 @@ internal sealed class StandardDeterminationWrites(
                 ) ?? CheckPushedDateStillStamped(workItem!, pushedEffectiveDate),
             workItem =>
             {
+                StampInterimSiteNumbers(workItem, interimSiteNumbers);
                 AppendAudit(
                     workItem,
                     "applicant-contacted",
@@ -183,6 +185,49 @@ internal sealed class StandardDeterminationWrites(
                 $"The valid-from date of work item '{workItem.Id}' changed while applicant contact was being "
                     + "confirmed. Reload the work item and retry."
             );
+
+    /// <summary>
+    /// The numbers the grant gave the interim sites the item adds, on their <c>payload.site.interimSiteChanges</c>
+    /// <c>add</c> entries as <c>interimSiteNumber</c>, so the case shows them once Granted.
+    /// </summary>
+    private static void StampInterimSiteNumbers(WorkItem workItem, IReadOnlyDictionary<Guid, string> numbers)
+    {
+        if (
+            numbers.Count == 0
+            || workItem.Payload?.GetValue(SiteField, BsonNull.Value) is not BsonDocument site
+            || site.GetValue(InterimSiteChangesField, BsonNull.Value) is not BsonArray
+        )
+        {
+            return;
+        }
+
+        var payload = workItem.Payload.DeepClone().AsBsonDocument;
+        foreach (var change in payload[SiteField][InterimSiteChangesField].AsBsonArray.OfType<BsonDocument>())
+        {
+            if (
+                change.GetValue("action", BsonNull.Value) is { IsString: true, AsString: "add" }
+                && ReadChangeId(change) is { } changeId
+                && numbers.TryGetValue(changeId, out var number)
+            )
+            {
+                change[InterimSiteNumberField] = number;
+            }
+        }
+        workItem.ReplacePayload(payload);
+    }
+
+    // The operator backend's JSON leaves a changeId a string; a BSON UUID is read too.
+    private static Guid? ReadChangeId(BsonDocument change) =>
+        change.GetValue("changeId", BsonNull.Value) switch
+        {
+            { IsString: true } s when Guid.TryParse(s.AsString, out var id) => id,
+            { IsGuid: true } g => g.AsGuid,
+            _ => null,
+        };
+
+    private const string SiteField = "site";
+    private const string InterimSiteChangesField = "interimSiteChanges";
+    private const string InterimSiteNumberField = "interimSiteNumber";
 
     /// <summary>One outcome's step 1, with its AC6 effective date if the type takes one.</summary>
     private sealed record Determination(

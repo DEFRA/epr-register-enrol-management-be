@@ -62,6 +62,6 @@ internal sealed class AddNewOverseasSiteLifecycleStrategy(StandardDeterminationW
     /// </summary>
     public int? ReadChargePence(WorkItem workItem) =>
         AddNewOverseasSiteType.IsApproved(SubmissionPayload.ReadSite(workItem.Payload))
-            ? AddOverseasSite.AddOverseasSiteLifecycleStrategy.ReadSiteChargePence(workItem)
+            ? SubmissionPayload.ReadSiteChargePence(workItem.Payload)
             : 0;
 }

@@ -4,7 +4,7 @@ using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using MongoDB.Bson;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 
 /// <summary>
 /// RA-698: post-action hook that pushes the regulator's query note to the
@@ -26,6 +26,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 internal sealed class AddOverseasSiteQueryPushHook(
     IOperatorBackendPushAdapter pushAdapter,
     IWorkItemAuditAppender auditAppender,
+    OverseasSiteQueryTypes queryTypes,
     ILogger<AddOverseasSiteQueryPushHook> logger
 ) : IWorkItemPostActionHook
 {
@@ -52,7 +53,7 @@ internal sealed class AddOverseasSiteQueryPushHook(
     {
         if (
             // RA-667: a new ORS's query is pushed as an add-ORS's is.
-            !OverseasSiteQueryTypes.IsQueryable(workItem.TypeId)
+            !queryTypes.IsQueryable(workItem.TypeId)
             || !s_queryActionIds.Contains(actionId)
         )
         {

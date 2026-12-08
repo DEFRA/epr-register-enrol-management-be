@@ -139,6 +139,7 @@ internal sealed class StandardConfirmContactService(
                     user,
                     appliedAt,
                     stampedEffectiveDate,
+                    delivery.Result.InterimSiteNumbers,
                     cancellationToken
                 )
                 : await strategy.Determinations.RefuseAsync(workItemId, user, appliedAt, cancellationToken);

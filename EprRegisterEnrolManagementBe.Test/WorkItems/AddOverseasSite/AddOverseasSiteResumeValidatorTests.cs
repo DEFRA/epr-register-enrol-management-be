@@ -1,4 +1,4 @@
-using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 

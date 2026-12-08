@@ -158,8 +158,11 @@ public sealed class AddNewOverseasSiteQueryEndpointTests(MongoIntegrationFixture
 
         Assert.Equal(HttpStatusCode.OK, continued.StatusCode);
         Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
-        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, Ct)).StatusCode);
+        // Continue review and duly make are each pushed in the background, and each push's audit entry is a write;
+        // let each settle before the next write, or it races it to a 409.
         await factory.WaitForAuditAsync(id, "status-push-sent", Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, Ct)).StatusCode);
+        await factory.WaitForAuditAsync(id, "status-push-sent", Ct, count: 2);
         Assert.Equal(HttpStatusCode.OK, (await PostStartAssessmentAsync(client, id, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", Ct)).StatusCode);
         Assert.Equal("approved-pending-contact", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
@@ -210,8 +213,10 @@ public sealed class AddNewOverseasSiteQueryEndpointTests(MongoIntegrationFixture
             (await client.PostAsync($"/work-items/{id}/continue-review", content: null, Ct)).StatusCode
         );
         Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
-        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
+        // As above: let the continue review push, then the duly made push, settle.
         await factory.WaitForAuditAsync(id, "status-push-sent", Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
+        await factory.WaitForAuditAsync(id, "status-push-sent", Ct, count: 2);
         Assert.Equal(HttpStatusCode.OK, (await PostStartAssessmentAsync(client, id, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", Ct)).StatusCode);
         Assert.Equal("approved-pending-contact", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);

@@ -100,6 +100,19 @@ internal sealed class OverseasSiteAppFactory : WebApplicationFactory<Program>
         return id;
     }
 
+    /// <summary>
+    /// Puts <paramref name="interimSiteChanges"/> on the work item's <c>payload.site</c>, as the operator backend
+    /// sends a site's interim site changes.
+    /// </summary>
+    public async Task SetInterimSiteChangesAsync(Guid id, BsonArray interimSiteChanges, CancellationToken ct)
+    {
+        var workItem = (await Persistence.GetByIdAsync(id, ct))!;
+        var payload = workItem.Payload!.DeepClone().AsBsonDocument;
+        payload["site"]["interimSiteChanges"] = interimSiteChanges;
+        workItem.ReplacePayload(payload);
+        await Persistence.ReplaceAsync(workItem, ct);
+    }
+
     /// <summary><c>POST /work-items/{id}/duly-make</c> with <see cref="PaymentDate"/>.</summary>
     public static Task<HttpResponseMessage> PostDulyMakeAsync(HttpClient client, Guid id, CancellationToken ct) =>
         PostDulyMakeAsync(client, id, PaymentDate.ToString("yyyy-MM-dd"), ct);

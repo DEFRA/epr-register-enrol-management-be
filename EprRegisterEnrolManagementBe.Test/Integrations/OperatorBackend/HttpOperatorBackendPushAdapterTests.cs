@@ -857,6 +857,78 @@ public class HttpOperatorBackendPushAdapterTests
         Assert.Equal(1, handler.CallCount);
     }
 
+    private static OperatorJourneyStatusChange Granted() =>
+        new(
+            Guid.NewGuid(), Guid.NewGuid(), "approved-pending-contact", "approved", "Granted",
+            "confirm-contact-approved", "Confirm applicant contacted", DateTime.UtcNow);
+
+    [Fact]
+    public async Task PushChangeRequestDecisionStatusChangedAsync_reads_the_number_of_each_interim_site_the_grant_added()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (adapter, handler) = BuildSut();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        handler.Respond(
+            HttpStatusCode.OK,
+            $$"""
+            {
+              "itemId": "{{Guid.NewGuid()}}",
+              "status": "Approved",
+              "interimSiteChanges": [
+                { "changeId": "{{first}}", "action": "add", "interimSiteId": 902599, "interimSiteNumber": "003" },
+                { "changeId": "{{Guid.NewGuid()}}", "action": "change", "interimSiteId": 902511, "interimSiteNumber": null },
+                { "changeId": "{{second}}", "action": "add", "interimSiteId": 902600, "interimSiteNumber": "004" },
+                { "changeId": "not-a-guid", "action": "add", "interimSiteNumber": "005" }
+              ]
+            }
+            """);
+
+        var result = await adapter.PushStatusChangedAsync(
+            OperatorBackendStatusRoute.ChangeRequest, OperatorBackendPushPipeline.Decision, Granted(), ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(
+            new Dictionary<Guid, string> { [first] = "003", [second] = "004" },
+            result.InterimSiteNumbers);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("""{ "itemId": "x", "status": "Approved" }""")]
+    [InlineData("""{ "interimSiteChanges": null }""")]
+    [InlineData("[]")]
+    public async Task PushChangeRequestDecisionStatusChangedAsync_succeeds_with_no_numbers_when_the_answer_names_none(
+        string body)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (adapter, handler) = BuildSut();
+        handler.Respond(HttpStatusCode.OK, body);
+
+        var result = await adapter.PushStatusChangedAsync(
+            OperatorBackendStatusRoute.ChangeRequest, OperatorBackendPushPipeline.Decision, Granted(), ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.InterimSiteNumbers);
+    }
+
+    [Fact]
+    public async Task PushDecisionStatusChangedAsync_reads_no_interim_site_numbers_from_the_accreditation_application_route()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (adapter, handler) = BuildSut();
+        handler.Respond(
+            HttpStatusCode.OK,
+            $$"""{ "interimSiteChanges": [ { "changeId": "{{Guid.NewGuid()}}", "interimSiteNumber": "003" } ] }""");
+
+        var result = await adapter.PushStatusChangedAsync(
+            OperatorBackendStatusRoute.AccreditationApplication, OperatorBackendPushPipeline.Decision, Granted(), ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.InterimSiteNumbers);
+    }
+
     private sealed class FakeHttpMessageHandler : HttpMessageHandler
     {
         public HttpRequestMessage? LastRequest { get; private set; }

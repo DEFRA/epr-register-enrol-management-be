@@ -508,6 +508,16 @@ type is configured. Every setting is code, not runtime data:
   `payload.effectiveDate` (RA-495 AC6), which the operator journey grants the
   site from and requires on `approved`; re-accreditation stamps none, so its
   body has no `effectiveDate`.
+  The operator journey numbers the interim sites an add-ORS or a New approved
+  ORS adds only when it grants it. The change-request status route answers
+  with the item, whose `interimSiteChanges[]` carry each granted add's
+  `interimSiteNumber` keyed by `changeId` (again on a repeated push, so a
+  retried confirmation gets them too). The adapter reads them
+  (`OperatorBackendPushResult.InterimSiteNumbers`; an answer it cannot read is
+  logged and read as none, never a failed push) and the confirm-contact write
+  stamps each on its `payload.site.interimSiteChanges` `add` entry as
+  `interimSiteNumber`, in the same write that moves the item to `approved`, so
+  management-fe shows it once Granted and "-" before.
   The ORS withdrawal (`WithdrawOverseasSiteLifecycleStrategy`, RA-813) opts
   in like add-ORS: same push route and status push hook, no minting, no email
   (notifications for in-year decisions are RA-658), `TakesEffectiveDate` true so
@@ -591,8 +601,13 @@ A regulator can query an add-ORS item, and the operator answers it. The item is
 one ORS, so the query is implicitly a combined ORS and BES query: there are no
 section keys. The shared state machine already declares the transitions
 (`query-during-*`, `resume-during-*`, `continue-review-during-*`, all
-`CallerInvocable: false`); add-ORS **v3** wires them to bespoke endpoints in
-`WorkItems/AddOverseasSite/` and bumps `TemplateVersion` to `v3`.
+`CallerInvocable: false`); add-ORS **v3** wires them to bespoke endpoints, now
+shared in `WorkItems/Workflows/OverseasSiteQuery/` (RA-667: a new ORS,
+`add-new-overseas-site`, is queried and answered the same way), and bumps
+`TemplateVersion` to `v3`. A module opts its type in with
+`AddOverseasSiteQuery(typeId)` and maps its own resume route with
+`MapOverseasSiteResumeFromQuery`; the type-less routes are mapped once, with
+the framework.
 `AddOverseasSiteQuerySnapshotMigration` (registered after the v2 migration)
 brings v1/v2 snapshots onto v3: it makes those declarations (and `withdraw*`)
 non-invocable, adds any a snapshot lacks, and sets the version; it writes only
@@ -675,7 +690,7 @@ already holds that status; the later `continue-review` move is pushed as usual.
 - A module's type-specific HTTP routes should namespace themselves under
   `/work-items/<type-id>` so they do not clash with another module's routes.
   Routes keyed by work item id alone (the framework lifecycle routes, and
-  add-ORS's `/work-items/{id}/query` and `/continue-review`) are allowed where
+  the shared ORS `/work-items/{id}/query` and `/continue-review`) are allowed where
   the type is resolved from the item and the service refuses other types.
 - Treat `IWorkItemType` as data: no I/O, no DI dependencies. Behaviour
   belongs in service objects registered via `RegisterServices`.

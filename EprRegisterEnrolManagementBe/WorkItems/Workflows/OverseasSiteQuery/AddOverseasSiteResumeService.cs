@@ -5,7 +5,7 @@ using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 using MongoDB.Bson;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 
 /// <summary>
 /// RA-698: <c>POST /work-items/add-overseas-site/{id}/resume-from-query</c>
@@ -234,13 +234,14 @@ internal interface IAddOverseasSiteResumeService
 /// already saved, never lost to an idempotent replay), then the transition,
 /// then the audit entry. The status push for the move onto Updated is
 /// suppressed for this type
-/// (<see cref="AddOverseasSiteLifecycleStrategy.PushesQueryResponseStatus"/>):
+/// (<see cref="IStandardLifecycleStrategy.PushesQueryResponseStatus"/>):
 /// the operator journey sent this response and already holds that status.
 /// </summary>
 internal sealed class AddOverseasSiteResumeService(
     IWorkItemPersistence persistence,
     IWorkItemService engine,
     IWorkItemAuditAppender auditAppender,
+    OverseasSiteQueryTypes queryTypes,
     ILogger<AddOverseasSiteResumeService> logger,
     TimeProvider? timeProvider = null
 ) : IAddOverseasSiteResumeService
@@ -297,11 +298,11 @@ internal sealed class AddOverseasSiteResumeService(
         }
 
         // RA-667: a new ORS (approved or registered) is answered as an add-ORS is, through its own type's route.
-        if (!OverseasSiteQueryTypes.IsQueryable(workItem.TypeId))
+        if (!queryTypes.IsQueryable(workItem.TypeId))
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.UnknownAction,
-                OverseasSiteQueryTypes.NotQueryableMessage(workItemId, workItem.TypeId)
+                queryTypes.NotQueryableMessage(workItemId, workItem.TypeId)
             );
         }
 

@@ -2,7 +2,7 @@ using System.Security.Claims;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 
 /// <summary>
 /// RA-698: moves an add-ORS work item on from <c>updated</c> once a caseworker
@@ -34,6 +34,7 @@ internal interface IAddOverseasSiteContinueReviewService
 internal sealed class AddOverseasSiteContinueReviewService(
     IWorkItemPersistence persistence,
     IWorkItemService engine,
+    OverseasSiteQueryTypes queryTypes,
     ILogger<AddOverseasSiteContinueReviewService> logger
 ) : IAddOverseasSiteContinueReviewService
 {
@@ -55,11 +56,11 @@ internal sealed class AddOverseasSiteContinueReviewService(
         }
 
         // RA-667: a new ORS (approved or registered) is queried and answered as an add-ORS is.
-        if (!OverseasSiteQueryTypes.IsQueryable(workItem.TypeId))
+        if (!queryTypes.IsQueryable(workItem.TypeId))
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.UnknownAction,
-                OverseasSiteQueryTypes.NotQueryableMessage(workItemId, workItem.TypeId)
+                queryTypes.NotQueryableMessage(workItemId, workItem.TypeId)
             );
         }
 

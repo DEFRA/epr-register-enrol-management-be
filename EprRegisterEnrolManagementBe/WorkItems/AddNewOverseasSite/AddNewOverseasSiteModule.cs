@@ -1,4 +1,5 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
@@ -11,15 +12,14 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 /// and closed through the shared Standard-lifecycle routes.
 ///
 /// RA-667: a new ORS (approved or registered) is queried and answered as an
-/// add-ORS is (RA-698): the type-less query and continue-review routes and the
-/// query push hook take it (see <see cref="AddOverseasSite.OverseasSiteQueryTypes"/>),
-/// and its response arrives on
-/// <c>/work-items/add-new-overseas-site/{id}/resume-from-query</c>; all are
-/// mapped and registered by <see cref="AddOverseasSite.AddOverseasSiteModule"/>.
-/// This module adds only the origin-state resolver. It needs no snapshot
-/// migration: the type was created on the Standard workflow, whose query,
-/// resume and continue-review transitions are already in every snapshot and
-/// <c>CallerInvocable: false</c>.
+/// add-ORS is (RA-698): this module opts its type in to the shared ORS query
+/// (<see cref="OverseasSiteQueryServiceCollectionExtensions.AddOverseasSiteQuery"/>),
+/// so the type-less query and continue-review routes and the query push hook
+/// take it, and maps its own
+/// <c>/work-items/add-new-overseas-site/{id}/resume-from-query</c>. It needs no
+/// snapshot migration: the type was created on the Standard workflow, whose
+/// query, resume and continue-review transitions are already in every snapshot
+/// and <c>CallerInvocable: false</c>.
 /// </summary>
 internal sealed class AddNewOverseasSiteModule : IWorkItemModule
 {
@@ -30,11 +30,9 @@ internal sealed class AddNewOverseasSiteModule : IWorkItemModule
     public void RegisterServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddStandardLifecycle<AddNewOverseasSiteLifecycleStrategy>();
-        // RA-667: reports where an updated item was queried from, so the case page offers Duly make / Continue review.
-        services.AddSingleton<IWorkItemOriginStateResolver>(
-            new AddOverseasSite.AddOverseasSiteOriginStateResolver(AddNewOverseasSiteType.Id)
-        );
+        services.AddOverseasSiteQuery(AddNewOverseasSiteType.Id);
     }
 
-    public void MapEndpoints(IEndpointRouteBuilder endpoints) { }
+    public void MapEndpoints(IEndpointRouteBuilder endpoints) =>
+        endpoints.MapOverseasSiteResumeFromQuery(AddNewOverseasSiteType.Id, "ResumeAddNewOverseasSiteFromQuery");
 }

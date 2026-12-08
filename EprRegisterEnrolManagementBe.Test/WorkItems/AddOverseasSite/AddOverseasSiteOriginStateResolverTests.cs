@@ -1,4 +1,5 @@
 using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
@@ -44,7 +45,7 @@ public class AddOverseasSiteOriginStateResolverTests
 
     [Fact]
     public void Is_registered_for_the_add_overseas_site_type() =>
-        Assert.Equal(AddOverseasSiteType.Id, new AddOverseasSiteOriginStateResolver().TypeId);
+        Assert.Equal(AddOverseasSiteType.Id, new AddOverseasSiteOriginStateResolver(AddOverseasSiteType.Id).TypeId);
 
     [Theory]
     [InlineData("resume-during-duly-making", "submitted")]
@@ -53,7 +54,7 @@ public class AddOverseasSiteOriginStateResolverTests
     public void Reports_the_state_the_query_was_raised_from(string resumeActionId, string expected) =>
         Assert.Equal(
             expected,
-            new AddOverseasSiteOriginStateResolver().ResolveOriginStateId(
+            new AddOverseasSiteOriginStateResolver(AddOverseasSiteType.Id).ResolveOriginStateId(
                 Updated(AddOverseasSiteType.Id, "updated", resumeActionId),
                 s_template
             )
@@ -65,7 +66,7 @@ public class AddOverseasSiteOriginStateResolverTests
     [InlineData("some-other-type", "updated")]
     public void Abstains_outside_the_updated_waypoint_and_for_other_types(string typeId, string stateId) =>
         Assert.Null(
-            new AddOverseasSiteOriginStateResolver().ResolveOriginStateId(
+            new AddOverseasSiteOriginStateResolver(AddOverseasSiteType.Id).ResolveOriginStateId(
                 Updated(typeId, stateId, "resume-during-assessment"),
                 s_template
             )
@@ -74,7 +75,7 @@ public class AddOverseasSiteOriginStateResolverTests
     [Fact]
     public void Abstains_when_the_origin_cannot_be_derived() =>
         Assert.Null(
-            new AddOverseasSiteOriginStateResolver().ResolveOriginStateId(
+            new AddOverseasSiteOriginStateResolver(AddOverseasSiteType.Id).ResolveOriginStateId(
                 Updated(AddOverseasSiteType.Id, "updated", null),
                 s_template
             )
@@ -83,7 +84,7 @@ public class AddOverseasSiteOriginStateResolverTests
     [Fact]
     public void Refuses_null_arguments()
     {
-        var resolver = new AddOverseasSiteOriginStateResolver();
+        var resolver = new AddOverseasSiteOriginStateResolver(AddOverseasSiteType.Id);
         Assert.Throws<ArgumentNullException>(() => resolver.ResolveOriginStateId(null!, s_template));
         Assert.Throws<ArgumentNullException>(() =>
             resolver.ResolveOriginStateId(Updated(AddOverseasSiteType.Id, "updated", null), null!)
