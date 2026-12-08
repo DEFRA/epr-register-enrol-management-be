@@ -394,33 +394,6 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         Assert.Equal(2, pushAdapter.ReceivedCalls().Count(IsDecisionPush));
     }
 
-    /// <summary>
-    /// po9.31: the operator journey refusing the change (a 409, e.g. a New approved ORS whose accreditation is no
-    /// longer Approved) is not a try-again failure: it is a 409 naming why, so management-fe can say the change
-    /// cannot be applied. Nothing is written but the status-push-failed entry, which carries the backend's reason.
-    /// </summary>
-    [Fact]
-    public async Task Confirm_contact_is_a_non_retryable_409_when_the_operator_journey_refuses_the_change()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        const string refusal = "Operator backend refused the change with 409: the accreditation is no longer approved.";
-        var pushAdapter = PushAdapterReturning(OperatorBackendPushResult.Refused(refusal));
-        await using var factory = new LifecycleFactory(fixture, pushAdapter);
-        using var client = factory.CreateClient();
-        var id = await factory.SeedAsync(TestTypes.Pushed, "approved-pending-contact", ct);
-
-        var refused = await PostConfirmContactAsync(client, id, ct);
-
-        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
-        using var problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(ct));
-        Assert.Equal("operator-journey-refused", problem.RootElement.GetProperty("errorCode").GetString());
-        var untouched = await factory.Persistence.GetByIdAsync(id, ct);
-        Assert.Equal("approved-pending-contact", untouched!.StateId);
-        var pushFailed = Assert.Single(untouched.AuditLog);
-        Assert.Equal("status-push-failed", pushFailed.Action);
-        Assert.Equal(refusal, pushFailed.Details["errorMessage"]);
-    }
-
     [Fact]
     public async Task A_type_with_no_push_target_goes_through_the_lifecycle_without_telling_the_operator_journey()
     {

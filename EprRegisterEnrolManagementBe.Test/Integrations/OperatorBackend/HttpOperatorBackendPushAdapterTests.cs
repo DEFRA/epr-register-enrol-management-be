@@ -743,36 +743,6 @@ public class HttpOperatorBackendPushAdapterTests
                 DateTime.UtcNow), ct);
 
         Assert.False(result.IsSuccess);
-        Assert.False(result.IsRefused);
-        Assert.Equal(1, handler.CallCount);
-    }
-
-    /// <summary>
-    /// po9.31: a 409 is the operator backend refusing the change for its record's current state (e.g. a New approved
-    /// ORS on an accreditation no longer Approved). A retry gets the same answer, so it is a refusal, not a failure,
-    /// and it carries the backend's reason.
-    /// </summary>
-    [Fact]
-    public async Task PushDecisionStatusChangedAsync_reports_a_409_as_a_refusal_carrying_the_backend_reason()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var (adapter, handler) = BuildSut();
-        handler.Respond(
-            HttpStatusCode.Conflict,
-            "\"The accreditation is no longer approved, so the new approved ORS cannot be granted.\"");
-
-        var result = await adapter.PushStatusChangedAsync(
-            OperatorBackendStatusRoute.ChangeRequest, OperatorBackendPushPipeline.Decision,
-            new OperatorJourneyStatusChange(
-                Guid.NewGuid(), Guid.NewGuid(), "approved-pending-contact", "approved", "Granted",
-                "confirm-contact-approved", "Confirm contact", DateTime.UtcNow), ct);
-
-        Assert.False(result.IsSuccess);
-        Assert.False(result.IsSkipped);
-        Assert.True(result.IsRefused);
-        Assert.Contains(
-            "The accreditation is no longer approved, so the new approved ORS cannot be granted.",
-            result.ErrorMessage);
         Assert.Equal(1, handler.CallCount);
     }
 

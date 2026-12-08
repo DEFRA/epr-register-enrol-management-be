@@ -77,27 +77,14 @@ public interface IOperatorBackendPushAdapter
 /// (<c>OperatorBackendApi:Enabled=false</c>), so callers can record a
 /// non-alerting <c>query-push-skipped</c> outcome instead of
 /// <c>query-push-failed</c> (MBE-F5).
-///
-/// po9.31: <see cref="IsRefused"/> is a failure the operator backend answered
-/// with a 409: it refused the change for its record's current state (for
-/// example a New approved ORS on an accreditation no longer Approved). A retry
-/// gets the same answer, so a caller must not offer one.
-/// <see cref="ErrorMessage"/> then carries the backend's reason.
 /// </summary>
-public sealed record OperatorBackendPushResult(
-    bool IsSuccess,
-    bool IsSkipped,
-    string? ErrorMessage,
-    bool IsRefused = false
-)
+public sealed record OperatorBackendPushResult(bool IsSuccess, bool IsSkipped, string? ErrorMessage)
 {
     public static OperatorBackendPushResult Success() => new(true, false, null);
 
     public static OperatorBackendPushResult Skipped(string reason) => new(false, true, reason);
 
     public static OperatorBackendPushResult Failure(string errorMessage) => new(false, false, errorMessage);
-
-    public static OperatorBackendPushResult Refused(string errorMessage) => new(false, false, errorMessage, true);
 }
 
 /// <summary>

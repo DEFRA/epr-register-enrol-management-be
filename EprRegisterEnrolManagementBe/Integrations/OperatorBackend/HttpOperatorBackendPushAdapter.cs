@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -325,23 +324,6 @@ internal sealed class HttpOperatorBackendPushAdapter(
                         ["http.response.body"] = responseBody,
                     }
                 );
-                if (response.StatusCode == HttpStatusCode.Conflict)
-                {
-                    // po9.31: the backend refused the change for its record's current state; a retry gets the same
-                    // answer. Its reason is a fixed sentence about that state (never operator-supplied text), so
-                    // it is logged in the message, where it survives CDP's allow-list, and carried to the caller.
-                    var reason = ConflictReason(responseBody);
-                    logger.LogWarning(
-                        "Operator backend refused {Operation} for work item {WorkItemId} (correlation {CorrelationId}) with 409: {Reason}",
-                        operationName,
-                        workItemId,
-                        correlationId,
-                        reason
-                    );
-                    return OperatorBackendPushResult.Refused(
-                        $"Operator backend refused the change with 409 from {endpoint}: {reason}"
-                    );
-                }
                 return OperatorBackendPushResult.Failure(
                     $"Operator backend returned {(int)response.StatusCode} from {endpoint}."
                 );
@@ -369,48 +351,6 @@ internal sealed class HttpOperatorBackendPushAdapter(
             return OperatorBackendPushResult.Failure(ex.Message);
         }
     }
-
-    private const int MaxConflictReasonLength = 500;
-
-    /// <summary>
-    /// po9.31: the reason in a 409's body. The operator backend answers a refused grant with
-    /// <c>Results.Conflict("…")</c>, a JSON string; a ProblemDetails body gives its detail (else title). Anything else
-    /// is the body as sent. Capped, so an unexpected body cannot flood the log line.
-    /// </summary>
-    internal static string ConflictReason(string body)
-    {
-        var reason = body.Trim();
-        try
-        {
-            using var document = JsonDocument.Parse(reason);
-            var root = document.RootElement;
-            if (root.ValueKind == JsonValueKind.String)
-            {
-                reason = root.GetString() ?? string.Empty;
-            }
-            else if (root.ValueKind == JsonValueKind.Object)
-            {
-                reason = ReadString(root, "detail") ?? ReadString(root, "title") ?? reason;
-            }
-        }
-        catch (JsonException)
-        {
-            // Not JSON: the body as sent.
-        }
-
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return "no reason given";
-        }
-        return reason.Length > MaxConflictReasonLength ? reason[..MaxConflictReasonLength] : reason;
-    }
-
-    private static string? ReadString(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var value)
-        && value.ValueKind == JsonValueKind.String
-        && !string.IsNullOrWhiteSpace(value.GetString())
-            ? value.GetString()
-            : null;
 
     /// <summary>
     /// 2 retries (3 attempts total) with jittered exponential backoff, each

@@ -39,10 +39,8 @@ internal interface IStandardConfirmContactService
 ///   retry pipeline). If it cannot be delivered the step is abandoned —
 ///   UpstreamNotificationFailed, which the endpoint maps to a 500 — with
 ///   nothing written except the <c>status-push-failed</c> entry. The
-///   caseworker retries by confirming again. po9.31: a push the operator
-///   journey refuses (a 409: its record no longer allows the change) is
-///   OperatorJourneyRefused instead, a 409 the caseworker cannot retry. A type
-///   with no push target is not pushed.</item>
+///   caseworker retries by confirming again. A type with no push target is
+///   not pushed.</item>
 ///   <item><b>One write</b> through the type's
 ///   <see cref="IStandardDeterminationSteps.ApproveAsync"/> or
 ///   <see cref="IStandardDeterminationSteps.RefuseAsync"/>, which fires the
@@ -125,15 +123,6 @@ internal sealed class StandardConfirmContactService(
             user,
             cancellationToken
         );
-        if (delivery.Failed && delivery.Result.IsRefused)
-        {
-            // po9.31: the operator journey's record no longer allows the change; confirming again cannot succeed.
-            return WorkItemActionResult.Failure(
-                WorkItemActionFailureCode.OperatorJourneyRefused,
-                "Applicant contact could not be confirmed because the operator journey refused the change: its "
-                    + "record has changed. No change was made."
-            );
-        }
         if (delivery.Failed)
         {
             return WorkItemActionResult.Failure(
