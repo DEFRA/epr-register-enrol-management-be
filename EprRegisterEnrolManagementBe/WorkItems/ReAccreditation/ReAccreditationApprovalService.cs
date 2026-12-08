@@ -331,14 +331,7 @@ internal sealed class ReAccreditationApprovalService(
             }
 
             var validFrom = effectiveDate?.ToString(StandardEffectiveDate.DateFormat, CultureInfo.InvariantCulture);
-            if (validFrom is not null)
-            {
-                // Top level, where the confirm-contact push and the
-                // change-valid-from action read it.
-                var withDate = workItem.Payload.DeepClone().AsBsonDocument;
-                withDate[StandardEffectiveDate.Field] = validFrom;
-                workItem.ReplacePayload(withDate);
-            }
+            StampValidFrom(workItem, validFrom);
 
             workItem.StateId = ReAccreditationType.ApprovedPendingContactStateId;
             workItem.LastModifiedAt = nowUtc;
@@ -494,6 +487,22 @@ internal sealed class ReAccreditationApprovalService(
         // Checked on every attempt as well as by the log-decision service
         // before the mint.
         return ReAccreditationAccreditationNumber.RefuseIfAlreadyIssued(workItemId, workItem, logger);
+    }
+
+    /// <summary>
+    /// RA-854: puts the valid-from date at the top level of the payload, where
+    /// the confirm-contact push and the change-valid-from action read it.
+    /// </summary>
+    private static void StampValidFrom(WorkItem workItem, string? validFrom)
+    {
+        if (validFrom is null)
+        {
+            return;
+        }
+
+        var withDate = workItem.Payload.DeepClone().AsBsonDocument;
+        withDate[StandardEffectiveDate.Field] = validFrom;
+        workItem.ReplacePayload(withDate);
     }
 
     /// <summary>
