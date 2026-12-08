@@ -34,8 +34,12 @@ public sealed class StandardEffectiveDateDefaultTests
     public void DefaultFor_is_null_without_a_readable_year() =>
         Assert.Null(
             StandardEffectiveDate.DefaultFor(
-                new WorkItem { TypeId = "re-accreditation",
-            StateId = "awaiting-decision", Payload = new BsonDocument() },
+                new WorkItem
+                {
+                    TypeId = "re-accreditation",
+                    StateId = "awaiting-decision",
+                    Payload = new BsonDocument(),
+                },
                 DateTimeOffset.UtcNow
             )
         );

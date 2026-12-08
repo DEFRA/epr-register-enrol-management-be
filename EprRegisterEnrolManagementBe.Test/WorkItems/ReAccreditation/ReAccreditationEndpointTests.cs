@@ -3522,6 +3522,32 @@ public class ReAccreditationEndpointTests
         Assert.Contains(persisted.AuditLog, a => a.Action == "valid-from-changed");
     }
 
+    [Fact]
+    public async Task The_default_valid_from_date_is_returned_only_until_the_item_is_determined()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ReAccreditationFactory(_fixture);
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        var year = DateTime.UtcNow.Year + 1;
+        var workItem = BuildAwaitingDecision(id, TenantClientId);
+        var payload = workItem.Payload.DeepClone().AsBsonDocument;
+        payload["accreditationYear"] = year;
+        workItem.ReplacePayload(payload);
+        await factory.SeedAsync(workItem, cancellationToken);
+
+        var before = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
+        await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate = $"{year}-03-01" },
+            cancellationToken);
+        var after = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
+
+        Assert.Equal($"{year}-01-01", before.GetProperty("defaultEffectiveDate").GetString());
+        Assert.False(
+            after.TryGetProperty("defaultEffectiveDate", out var later) && later.ValueKind != JsonValueKind.Null);
+    }
+
     private static WorkItem BuildAwaitingDecision(Guid id, string submittedBy)
     {
         var type = new ReAccreditationType();
