@@ -15,6 +15,12 @@ internal static class StandardLifecycleProblems
     public const string WrongWorkItemTypeErrorCode = "wrong-work-item-type";
 
     /// <summary>
+    /// po9.31: the operator journey refused the change (its record no longer allows it), so the step cannot be
+    /// retried. The frontend says so rather than "try again".
+    /// </summary>
+    public const string OperatorJourneyRefusedErrorCode = "operator-journey-refused";
+
+    /// <summary>
     /// A failed duly-make (or change-payment-date) service result. 401 for a
     /// missing actor; 409 for the conflicts with the resource's current state
     /// (the frontend's answer is "this application has changed, reload it",
@@ -67,6 +73,9 @@ internal static class StandardLifecycleProblems
             // errorCode: the frontend shows a generic try-again.
             WorkItemActionFailureCode.UpstreamNotificationFailed
             or WorkItemActionFailureCode.AccreditationNumberUnavailable => StatusCodes.Status500InternalServerError,
+            // po9.31: the operator journey refused the change for its record's current state. A conflict with that
+            // state that a retry cannot fix, told apart from the other 409s by its errorCode.
+            WorkItemActionFailureCode.OperatorJourneyRefused => StatusCodes.Status409Conflict,
             _ => ServiceStatus(code),
         };
 
@@ -75,8 +84,17 @@ internal static class StandardLifecycleProblems
             title: title,
             detail: result.Message,
             statusCode: status,
-            extensions: FieldErrorExtensions(result) ?? WrongTypeExtensions(result) ?? AmountMismatchExtensions(result)
+            extensions: FieldErrorExtensions(result)
+                ?? WrongTypeExtensions(result)
+                ?? AmountMismatchExtensions(result)
+                ?? OperatorJourneyRefusedExtensions(result)
         );
+
+    // po9.31: a refused change names why, so the frontend never parses prose.
+    private static Dictionary<string, object?>? OperatorJourneyRefusedExtensions(WorkItemActionResult result) =>
+        result.FailureCode == WorkItemActionFailureCode.OperatorJourneyRefused
+            ? new Dictionary<string, object?> { [ErrorCodeKey] = OperatorJourneyRefusedErrorCode }
+            : null;
 
     // RA-720: a card payment refused for its amount names why, so the operator backend never parses prose.
     private static Dictionary<string, object?>? AmountMismatchExtensions(WorkItemActionResult result) =>

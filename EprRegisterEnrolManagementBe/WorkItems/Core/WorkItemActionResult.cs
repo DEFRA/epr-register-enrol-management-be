@@ -74,6 +74,17 @@ public enum WorkItemActionFailureCode
     UpstreamNotificationFailed,
 
     /// <summary>
+    /// po9.31: the operator journey refused the change a mutation is gated on
+    /// (it answered the decision push with a 409), because its record no longer
+    /// allows it — for example a New approved ORS whose accreditation is no
+    /// longer Approved. Nothing was persisted. Unlike
+    /// <see cref="UpstreamNotificationFailed"/> a retry gets the same answer,
+    /// so the endpoint maps it to a 409 with <c>errorCode:
+    /// operator-journey-refused</c> and the frontend offers no "try again".
+    /// </summary>
+    OperatorJourneyRefused,
+
+    /// <summary>
     /// RA-448 phase 2: the backend call to resolve a real accreditation
     /// number failed or timed out, so re-accreditation approval was
     /// abandoned before anything was persisted. Kept distinct from

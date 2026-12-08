@@ -712,7 +712,11 @@ already holds that status; the later `continue-review` move is pushed as usual.
   applies the outcome, doing what the old single-step approve or refuse did.
   Every check that could refuse the write (including payload readability)
   runs first; then it pushes `approved` or `rejected` to the operator journey
-  (on failure nothing is applied; only `status-push-failed` is recorded),
+  (on failure nothing is applied; only `status-push-failed` is recorded: a
+  500 the caseworker can retry, or, po9.31, a 409 with `errorCode:
+  operator-journey-refused` when the operator journey answered 409 because
+  its record no longer allows the change, which no retry fixes; the
+  backend's reason is logged and kept on the audit entry),
   then one write moves the item to its terminal state with "Applicant
   contacted" audited. An approval also stops the SLA clock, stamps the
   accreditation start date and year, queues publishing and sends the Decision
