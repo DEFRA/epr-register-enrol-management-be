@@ -32,7 +32,7 @@ internal static class StandardLifecycleEndpoints
     public const string DulyMakeProblemTitle = "Could not complete duly making";
     public const string LogDecisionProblemTitle = "Could not record decision";
     public const string ConfirmContactProblemTitle = "Could not confirm applicant contact";
-    public const string ChangeValidFromProblemTitle = "Could not change the valid from date";
+    public const string ChangeValidFromProblemTitle = "Could not change the effective date";
     public const string CardPaymentProblemTitle = "Could not record the card payment";
     public const string CardPaymentIncompleteErrorCode = "card-payment-incomplete";
 

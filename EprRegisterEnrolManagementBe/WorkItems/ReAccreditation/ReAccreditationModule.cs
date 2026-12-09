@@ -332,6 +332,16 @@ internal sealed class ReAccreditationModule : IWorkItemModule
                 Logger<StandardLogDecisionService>(sp)
             )
         );
+        // RA-854: correcting the valid-from date before confirm contact.
+        services.AddKeyedSingleton<IStandardChangeValidFromService>(
+            ReAccreditationType.Id,
+            (sp, _) => new StandardChangeValidFromService(
+                sp.GetRequiredService<IWorkItemPersistence>(),
+                StandardLifecycleStrategies.Of(Strategy(sp)),
+                sp.GetRequiredService<TimeProvider>(),
+                Logger<StandardChangeValidFromService>(sp)
+            )
+        );
         // RA-527: step 2 ("confirm applicant contact"): pre-commit
         // operator-journey push, then the approval or refusal service's single
         // write.

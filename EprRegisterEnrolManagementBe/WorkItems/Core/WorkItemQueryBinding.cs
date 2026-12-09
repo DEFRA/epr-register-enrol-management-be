@@ -46,6 +46,30 @@ internal static class WorkItemQueryBinding
     /// </summary>
     internal const int MaxQLength = 100;
 
+    // RA-755 (Admin UI Linked records panels): the work items naming one
+    // accreditation, registration or organisation. Exact matches; strictly
+    // parsed, see ValidateExactId.
+    internal const string AccreditationNumberParam = "accreditationNumber";
+    internal const string RegistrationNumberParam = "registrationNumber";
+    internal const string OperatorOrganisationIdParam = "operatorOrganisationId";
+
+    private static readonly string[] s_exactIdParams =
+    [
+        AccreditationNumberParam,
+        RegistrationNumberParam,
+        OperatorOrganisationIdParam,
+    ];
+
+    /// <summary>
+    /// RA-755: longest value accepted for an exact-id parameter, after
+    /// trimming. A real accreditation or registration number is 17
+    /// characters, a retired local accreditation number 16 and a ReEx
+    /// organisation id a 36-character GUID. Values are not format-checked,
+    /// so ids of an older shape still match; this bound only keeps a
+    /// nonsense value out of the query.
+    /// </summary>
+    internal const int MaxExactIdLength = 50;
+
     public static WorkItemQuery FromQueryString(IQueryCollection query)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -72,7 +96,10 @@ internal static class WorkItemQueryBinding
             Categories: ReadStrings(query, CategoryParam),
             Q: ReadString(query, QParam),
             Assigned: ReadStrictBool(query, AssignedParam).Value,
-            Archived: ReadStrictBool(query, ArchivedParam).Value);
+            Archived: ReadStrictBool(query, ArchivedParam).Value,
+            AccreditationNumber: ReadString(query, AccreditationNumberParam),
+            RegistrationNumber: ReadString(query, RegistrationNumberParam),
+            OperatorOrganisationId: ReadString(query, OperatorOrganisationIdParam));
     }
 
     /// <summary>
@@ -90,6 +117,10 @@ internal static class WorkItemQueryBinding
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
         ValidateAssignmentAndArchive(query, errors);
         ValidateQ(query, errors);
+        foreach (var key in s_exactIdParams)
+        {
+            ValidateExactId(query, errors, key);
+        }
         ValidateSort(query, errors);
         return errors;
     }
@@ -134,6 +165,36 @@ internal static class WorkItemQueryBinding
         else if ((qValues[0]?.Trim().Length ?? 0) > MaxQLength)
         {
             errors[QParam] = [$"'{QParam}' must be {MaxQLength} characters or fewer."];
+        }
+    }
+
+    // RA-755: an exact-id parameter, when sent, is sent once and names an
+    // id. Unlike q, a blank value is refused rather than ignored: the caller
+    // asked for one record's work items, and dropping the filter would answer
+    // with every work item instead.
+    private static void ValidateExactId(
+        IQueryCollection query,
+        Dictionary<string, string[]> errors,
+        string key
+    )
+    {
+        if (!query.TryGetValue(key, out var values))
+        {
+            return;
+        }
+
+        var value = values.Count == 1 ? values[0]?.Trim() ?? "" : null;
+        string? problem = value switch
+        {
+            null => $"'{key}' must be sent once.",
+            "" => $"'{key}' must not be blank.",
+            { Length: > MaxExactIdLength } => $"'{key}' must be {MaxExactIdLength} characters or fewer.",
+            _ when value.Any(char.IsControl) => $"'{key}' must not contain control characters.",
+            _ => null,
+        };
+        if (problem is not null)
+        {
+            errors[key] = [problem];
         }
     }
 

@@ -256,7 +256,7 @@ internal sealed class StandardLogDecisionService(
             return (null, StandardEffectiveDate.ForRefusal(workItem));
         }
 
-        return StandardEffectiveDate.Check(workItem, enteredDate) is { } dateFailure
+        return StandardEffectiveDate.Check(workItem, enteredDate, strategy.FallbackAccreditationYear) is { } dateFailure
             ? (dateFailure, null)
             : (null, enteredDate);
     }

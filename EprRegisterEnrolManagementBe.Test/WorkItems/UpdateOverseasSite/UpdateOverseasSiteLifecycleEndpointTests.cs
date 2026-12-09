@@ -209,11 +209,42 @@ public sealed class UpdateOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
         Assert.Equal(pending!.AuditLog.Count, after.AuditLog.Count);
     }
 
-    private static async Task<Guid> SubmitAsync(HttpClient client, string operatorRequestId)
+    // RA-683: approving an update of a registered ORS pushes the approval to the operator backend as for any
+    // update, though the item belongs to no accreditation.
+    [Fact]
+    public async Task A_registered_ors_update_is_approved_and_pushed_with_the_determination_date()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await DulyMadeAndStartedAsync(factory, client, "decide-registered", registered: true);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", effectiveDate: null, Ct)).StatusCode);
+        var pending = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.Equal("approved-pending-contact", pending!.StateId);
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, Ct)).StatusCode);
+
+        var closed = await factory.WaitForAuditAsync(id, "status-push-sent", Ct, count: 2);
+        Assert.Equal("approved", closed.StateId);
+        var determination = Assert.Single(pending.AuditLog, a => a.Action == "determination-made");
+        Assert.Equal(
+            new Push(
+                ChangeRequest,
+                Decision,
+                id,
+                "approved-pending-contact",
+                "approved",
+                "confirm-contact-approved",
+                UkCalendar.DateOf(determination.CreatedAt)
+            ),
+            factory.Pushes.Last()
+        );
+    }
+
+    private static async Task<Guid> SubmitAsync(HttpClient client, string operatorRequestId, bool registered = false)
     {
         var response = await client.PostAsJsonAsync(
             "/work-items",
-            UpdateOverseasSiteSubmissions.Body(operatorRequestId, siteCount: 1),
+            UpdateOverseasSiteSubmissions.Body(operatorRequestId, siteCount: 1, registered: registered),
             Ct
         );
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -224,10 +255,11 @@ public sealed class UpdateOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
     private static async Task<Guid> DulyMadeAndStartedAsync(
         OverseasSiteAppFactory factory,
         HttpClient client,
-        string operatorRequestId
+        string operatorRequestId,
+        bool registered = false
     )
     {
-        var id = await SubmitAsync(client, operatorRequestId);
+        var id = await SubmitAsync(client, operatorRequestId, registered);
         Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
         // The duly-made push lands in the background; let it settle first.
         await factory.WaitForAuditAsync(id, "status-push-sent", Ct);

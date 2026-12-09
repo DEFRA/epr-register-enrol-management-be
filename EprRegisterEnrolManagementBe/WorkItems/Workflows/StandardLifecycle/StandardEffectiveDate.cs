@@ -6,8 +6,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 /// <summary>
 /// RA-495 AC6: the effective date a caseworker enters when making the
 /// determination on a type that takes one
-/// (<see cref="IStandardLifecycleStrategy.TakesEffectiveDate"/>: add-ORS, not
-/// re-accreditation or an ORS update, whose approval takes effect from the
+/// (<see cref="IStandardLifecycleStrategy.TakesEffectiveDate"/>: add-ORS, an ORS
+/// withdrawal and (RA-854) re-accreditation, not an ORS update, whose approval takes effect from the
 /// date it was determined, <see cref="OfApprovedDetermination"/>).
 /// On an approval it is the date the operator's accreditation shows the site
 /// as accredited from.
@@ -76,6 +76,27 @@ internal static class StandardEffectiveDate
             ? stamped
             : null;
 
+    /// <summary>
+    /// RA-854: the date an approval's date field starts filled in with: 1 January
+    /// of a later accreditation year, or today (UK) in the accreditation year
+    /// itself. Null for a past or unreadable year, where no default is valid.
+    /// </summary>
+    public static DateOnly? DefaultFor(WorkItem workItem, DateTimeOffset now, int? fallbackYear = null)
+    {
+        if (!TryReadYear(workItem, fallbackYear, out var year))
+        {
+            return null;
+        }
+
+        var today = UkCalendar.DateOf(now.UtcDateTime);
+        if (year > today.Year)
+        {
+            return new DateOnly(year, 1, 1);
+        }
+
+        return year == today.Year ? today : null;
+    }
+
     /// <summary>The audit action step 1 of a determination records (<see cref="StandardDeterminationWrites"/>).</summary>
     public const string DeterminationMadeAction = "determination-made";
 
@@ -104,7 +125,11 @@ internal static class StandardEffectiveDate
     /// accreditation year. Null when the date may be used, otherwise the
     /// failure to hand back.
     /// </summary>
-    public static WorkItemActionResult? Check(WorkItem workItem, DateOnly? effectiveDate)
+    public static WorkItemActionResult? Check(
+        WorkItem workItem,
+        DateOnly? effectiveDate,
+        int? fallbackYear = null
+    )
     {
         if (effectiveDate is not { } date)
         {
@@ -115,7 +140,7 @@ internal static class StandardEffectiveDate
             );
         }
 
-        return CheckWithinAccreditationYear(workItem, date);
+        return CheckWithinAccreditationYear(workItem, date, fallbackYear);
     }
 
     /// <summary>
@@ -125,11 +150,17 @@ internal static class StandardEffectiveDate
     /// accreditation year. Null when it is, otherwise the failure to hand back.
     /// An unreadable year is a server-side fault
     /// (<see cref="WorkItemActionFailureCode.AccreditationYearUnavailable"/>),
-    /// never a silent accept: the year is mandatory at submission.
+    /// never a silent accept: the year is mandatory at submission. RA-854: except
+    /// that an item with no year at all takes <paramref name="fallbackYear"/>
+    /// (<see cref="IStandardLifecycleStrategy.FallbackAccreditationYear"/>).
     /// </summary>
-    public static WorkItemActionResult? CheckWithinAccreditationYear(WorkItem workItem, DateOnly date)
+    public static WorkItemActionResult? CheckWithinAccreditationYear(
+        WorkItem workItem,
+        DateOnly date,
+        int? fallbackYear = null
+    )
     {
-        if (!AccreditationYear.TryRead(workItem.Payload, out var year))
+        if (!TryReadYear(workItem, fallbackYear, out var year))
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.AccreditationYearUnavailable,
@@ -156,5 +187,18 @@ internal static class StandardEffectiveDate
                 CodeAfterYearEnd
             )
             : null;
+    }
+
+    // RA-854: the fallback stands in for a missing year only, never a malformed one.
+    private static bool TryReadYear(WorkItem workItem, int? fallbackYear, out int year)
+    {
+        if (AccreditationYear.TryRead(workItem.Payload, out year))
+        {
+            return true;
+        }
+
+        var absent = !workItem.Payload.TryGetValue(AccreditationYear.Field, out var value) || value.IsBsonNull;
+        year = fallbackYear ?? 0;
+        return absent && fallbackYear is not null;
     }
 }
