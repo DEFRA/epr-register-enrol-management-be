@@ -11,7 +11,7 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.WithdrawOverseasSite;
 
 /// <summary>
 /// RA-813: an ORS withdrawal through the shared Standard-lifecycle routes. It
-/// is never charged, takes a payment date at duly making, and an approval
+/// is never charged, takes no payment date at duly making (RA-813 AC4), and an approval
 /// names the date the ORS leaves the accreditation. Driven through the real
 /// ASP.NET pipeline with the production modules registered, against ephemeral
 /// MongoDB.
@@ -25,7 +25,7 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Duly_make_details_take_a_payment_date_and_show_no_charge()
+    public async Task Duly_make_details_take_no_payment_date_and_show_no_charge()
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
@@ -33,38 +33,57 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
 
         var details = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}/duly-make", Ct);
 
-        Assert.True(details.GetProperty("takesPaymentDate").GetBoolean());
+        Assert.False(details.GetProperty("takesPaymentDate").GetBoolean());
         Assert.Equal(0, details.GetProperty("chargePence").GetInt32());
     }
 
-    [Fact]
-    public async Task Duly_make_requires_a_payment_date_and_changes_nothing_without_one()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task Duly_make_without_a_payment_date_starts_the_sla_clock_on_the_day_it_is_duly_made(
+        string? paymentDate
+    )
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
-        var id = await SubmitAsync(client, "no-payment-date");
+        var id = await SubmitAsync(client, $"duly-make-{paymentDate is null}");
 
-        var response = await PostDulyMakeAsync(client, id, paymentDate: null, Ct);
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        Assert.Equal("payment-date-required", problem.GetProperty("errorCode").GetString());
-        Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
-    }
-
-    [Fact]
-    public async Task Duly_make_records_the_payment_date()
-    {
-        await using var factory = new OverseasSiteAppFactory(fixture);
-        using var client = factory.CreateClient();
-        var id = await SubmitAsync(client, "duly-make");
-
-        var response = await PostDulyMakeAsync(client, id, Ct);
+        var before = DateTime.UtcNow.Date;
+        var response = await PostDulyMakeAsync(client, id, paymentDate, Ct);
+        var after = DateTime.UtcNow.Date;
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var dulyMade = await factory.Persistence.GetByIdAsync(id, Ct);
         Assert.Equal("duly-made", dulyMade!.StateId);
-        Assert.Equal(PaymentDate.ToString("yyyy-MM-dd"), dulyMade.Payload["paymentDate"].AsString);
+        Assert.False(dulyMade.Payload.Contains("paymentDate"));
+        // Midnight UTC of the duly-made day, for the same 12 weeks as re-accreditation (RA-813 AC4b).
+        Assert.Equal(TimeSpan.Zero, dulyMade.SlaClock!.StartedAt.TimeOfDay);
+        Assert.InRange(dulyMade.SlaClock.StartedAt, before, after);
+        Assert.Equal(TimeSpan.FromDays(84), dulyMade.SlaClock.TargetDuration);
+
+        var applied = Assert.Single(dulyMade.AuditLog, a => a.Action == "action-applied");
+        Assert.Equal("duly-make", applied.Details["actionId"]);
+        Assert.False(applied.Details.ContainsKey("paymentDate"));
+        var clock = Assert.Single(dulyMade.AuditLog, a => a.Action == "sla-clock-started");
+        Assert.Equal("duly-made", clock.Details["anchoredTo"]);
+    }
+
+    [Fact]
+    public async Task Duly_make_refuses_a_payment_date_with_nothing_changed()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "payment-date");
+
+        var response = await PostDulyMakeAsync(client, id, PaymentDate.ToString("yyyy-MM-dd"), Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal("payment-date-not-taken", problem.GetProperty("errorCode").GetString());
+        var untouched = await factory.Persistence.GetByIdAsync(id, Ct);
+        Assert.Equal("submitted", untouched!.StateId);
+        Assert.Null(untouched.SlaClock);
+        Assert.False(untouched.Payload.Contains("paymentDate"));
     }
 
     [Fact]
@@ -334,7 +353,7 @@ public sealed class WithdrawOverseasSiteLifecycleEndpointTests(MongoIntegrationF
     )
     {
         var id = await SubmitAsync(client, operatorRequestId);
-        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
         // The duly-made push lands in the background; let it settle first.
         await factory.WaitForAuditAsync(id, "status-push-sent", Ct);
         Assert.Equal(HttpStatusCode.OK, (await PostStartAssessmentAsync(client, id, Ct)).StatusCode);

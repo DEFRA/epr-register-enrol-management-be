@@ -114,13 +114,6 @@ internal interface IStandardDulyMakingRules
     int? ReadChargePence(WorkItem workItem);
 
     /// <summary>
-    /// RA-813 AC4: true for an uncharged type whose duly making still asks for
-    /// the payment date (the ORS withdrawal). Otherwise the date follows the
-    /// charge (<see cref="StandardDulyMakingRulesExtensions.TakesPaymentDate"/>).
-    /// </summary>
-    bool TakesPaymentDateWithoutCharge => false;
-
-    /// <summary>
     /// Records the payment date entered at duly making on the payload.
     /// Returns false (logged) when the payload cannot be read, which refuses
     /// the duly make with nothing written. The default writes a top-level
@@ -149,10 +142,8 @@ internal static class StandardDulyMakingRulesExtensions
     /// than the type: a charge of 0 means nothing was paid, so no date is taken,
     /// a date sent anyway is refused (<see cref="StandardDulyMakingValidator.CodeNotTaken"/>)
     /// and the clock starts when the work item is duly made. Any other charge,
-    /// or none recorded on the payload, takes one. A type that asks for the
-    /// date regardless (<see cref="IStandardDulyMakingRules.TakesPaymentDateWithoutCharge"/>,
-    /// the ORS withdrawal, RA-813 AC4) always takes one.
+    /// or none recorded on the payload, takes one.
     /// </summary>
     public static bool TakesPaymentDate(this IStandardDulyMakingRules rules, WorkItem workItem) =>
-        rules.TakesPaymentDateWithoutCharge || rules.ReadChargePence(workItem) is not 0;
+        rules.ReadChargePence(workItem) is not 0;
 }
