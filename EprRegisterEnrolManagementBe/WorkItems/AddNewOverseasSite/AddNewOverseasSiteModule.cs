@@ -1,4 +1,5 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
@@ -8,8 +9,17 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 /// <see cref="UpdateOverseasSite.UpdateOverseasSiteModule"/> does for the ORS
 /// update. Submission is the framework's <c>POST /work-items</c> (the type
 /// splits a submission per site), and its work items are duly made, determined
-/// and closed through the shared Standard-lifecycle routes. It has no
-/// endpoints and, being new, no snapshot migrations.
+/// and closed through the shared Standard-lifecycle routes.
+///
+/// RA-667: a new ORS (approved or registered) is queried and answered as an
+/// add-ORS is (RA-698): this module opts its type in to the shared ORS query
+/// (<see cref="OverseasSiteQueryServiceCollectionExtensions.AddOverseasSiteQuery"/>),
+/// so the type-less query and continue-review routes and the query push hook
+/// take it, and maps its own
+/// <c>/work-items/add-new-overseas-site/{id}/resume-from-query</c>. It needs no
+/// snapshot migration: the type was created on the Standard workflow, whose
+/// query, resume and continue-review transitions are already in every snapshot
+/// and <c>CallerInvocable: false</c>.
 /// </summary>
 internal sealed class AddNewOverseasSiteModule : IWorkItemModule
 {
@@ -17,8 +27,12 @@ internal sealed class AddNewOverseasSiteModule : IWorkItemModule
 
     public IWorkItemType Type => s_type;
 
-    public void RegisterServices(IServiceCollection services, IConfiguration configuration) =>
+    public void RegisterServices(IServiceCollection services, IConfiguration configuration)
+    {
         services.AddStandardLifecycle<AddNewOverseasSiteLifecycleStrategy>();
+        services.AddOverseasSiteQuery(AddNewOverseasSiteType.Id);
+    }
 
-    public void MapEndpoints(IEndpointRouteBuilder endpoints) { }
+    public void MapEndpoints(IEndpointRouteBuilder endpoints) =>
+        endpoints.MapOverseasSiteResumeFromQuery(AddNewOverseasSiteType.Id, "ResumeAddNewOverseasSiteFromQuery");
 }

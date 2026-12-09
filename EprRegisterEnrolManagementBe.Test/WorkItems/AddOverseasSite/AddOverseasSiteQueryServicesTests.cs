@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -117,10 +118,12 @@ public sealed class AddOverseasSiteQueryServicesTests
                 )
                 .Returns(true);
             var time = useDefaultTime ? null : new FakeTimeProvider(s_now);
+            var queryTypes = new OverseasSiteQueryTypes([new(AddOverseasSiteType.Id)]);
             Resume = new AddOverseasSiteResumeService(
                 Persistence,
                 Engine,
                 Audit,
+                queryTypes,
                 NullLogger<AddOverseasSiteResumeService>.Instance,
                 time
             );
@@ -128,12 +131,14 @@ public sealed class AddOverseasSiteQueryServicesTests
                 Persistence,
                 Engine,
                 Audit,
+                queryTypes,
                 NullLogger<AddOverseasSiteQueryService>.Instance,
                 time
             );
             Continue = new AddOverseasSiteContinueReviewService(
                 Persistence,
                 Engine,
+                queryTypes,
                 NullLogger<AddOverseasSiteContinueReviewService>.Instance
             );
         }
@@ -165,7 +170,7 @@ public sealed class AddOverseasSiteQueryServicesTests
         );
 
     private static async Task<WorkItemActionResult> ResumeAsync(Harness h, AddOverseasSiteResumeRequest? request = null) =>
-        await h.Resume.ResumeFromQueryAsync(h.Id, request ?? Response(), s_user, Ct);
+        await h.Resume.ResumeFromQueryAsync(h.Id, request ?? Response(), s_user, cancellationToken: Ct);
 
     // ------------------------------------------------------------ resume
 
@@ -664,6 +669,172 @@ public sealed class AddOverseasSiteQueryServicesTests
             );
     }
 
+    // RA-667: an answer to an interim site the request adds corrects that addition's proposed details.
+    [Fact]
+    public async Task A_response_changing_an_added_interim_site_updates_its_proposed_details()
+    {
+        var changeId = Guid.NewGuid();
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument { ["changeId"] = Guid.NewGuid().ToString(), ["action"] = "change", ["proposed"] = new BsonDocument { ["siteName"] = "Other" } },
+            new BsonDocument
+            {
+                ["changeId"] = changeId.ToString(),
+                ["action"] = "add",
+                ["proposed"] = new BsonDocument { ["siteName"] = "Added hub", ["country"] = "Belgium" },
+            },
+        };
+        var h = new Harness(item);
+        BsonDocument? saved = null;
+        BsonDocument? stamped = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+        h.Persistence
+            .SetPayloadFieldAsync(
+                Arg.Any<Guid>(),
+                AddOverseasSiteResumeService.LatestResponsePayloadField,
+                Arg.Do<BsonValue>(v => stamped = v.AsBsonDocument),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+
+        var result = await ResumeAsync(
+            h,
+            Response(site: new(), interimSites: [new(null, null, new() { ["siteName"] = "Added hub corrected" }, changeId)])
+        );
+
+        Assert.True(result.IsSuccess);
+        var changes = saved!["interimSiteChanges"].AsBsonArray;
+        Assert.Equal("Added hub corrected", changes[1]["proposed"]["siteName"].AsString);
+        Assert.Equal("Belgium", changes[1]["proposed"]["country"].AsString);
+        Assert.Equal("Other", changes[0]["proposed"]["siteName"].AsString);
+        Assert.Equal("Old interim", saved["interimSites"][0]["siteName"].AsString);
+        var stampedChange = stamped!["interimSiteChanges"][0];
+        Assert.Equal(changeId.ToString(), stampedChange["changeId"].AsString);
+        Assert.Equal("Added hub", stampedChange["changes"]["siteName"]["from"].AsString);
+        await h.Audit
+            .Received(1)
+            .AppendAsync(
+                h.WorkItem!.Id,
+                AddOverseasSiteResumeService.AuditAction,
+                AddOverseasSiteResumeService.AuditActionDisplayName,
+                Arg.Is<Dictionary<string, string?>>(d =>
+                    d["interimSiteChanges"]!.Contains(changeId.ToString()) && d["unmatchedInterimSites"] == ""
+                ),
+                s_user,
+                CancellationToken.None
+            );
+    }
+
+    // RA-667: an existing interim site the request changes is shown (and answered) at its proposed details, so an
+    // answer to it corrects those, not the ORS's record of it.
+    [Fact]
+    public async Task A_response_changing_an_interim_site_the_request_changes_updates_that_changes_proposed_details()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument
+            {
+                ["changeId"] = Guid.NewGuid().ToString(),
+                ["action"] = "change",
+                ["interimSiteId"] = 7,
+                ["proposed"] = new BsonDocument { ["siteName"] = "Requested interim", ["country"] = "Belgium" },
+            },
+        };
+        var h = new Harness(item);
+        BsonDocument? saved = null;
+        BsonDocument? stamped = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+        h.Persistence
+            .SetPayloadFieldAsync(
+                Arg.Any<Guid>(),
+                AddOverseasSiteResumeService.LatestResponsePayloadField,
+                Arg.Do<BsonValue>(v => stamped = v.AsBsonDocument),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+
+        var result = await ResumeAsync(
+            h,
+            Response(site: new(), interimSites: [new(7, "I-001", new() { ["siteName"] = "Answered interim" })])
+        );
+
+        Assert.True(result.IsSuccess);
+        var proposed = saved!["interimSiteChanges"][0]["proposed"];
+        Assert.Equal("Answered interim", proposed["siteName"].AsString);
+        Assert.Equal("Belgium", proposed["country"].AsString);
+        Assert.Equal("Old interim", saved["interimSites"][0]["siteName"].AsString);
+        var stampedChange = stamped!["interimSiteChanges"][0];
+        Assert.Equal("I-001", stampedChange["siteNumber"].AsString);
+        Assert.Equal("Requested interim", stampedChange["changes"]["siteName"]["from"].AsString);
+    }
+
+    // RA-667: an interim site the request removes can't be answered, so a change to it is recorded as unmatched.
+    [Fact]
+    public async Task A_response_for_an_interim_site_the_request_removes_is_unmatched()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument { ["changeId"] = Guid.NewGuid().ToString(), ["action"] = "remove", ["interimSiteId"] = 7 },
+        };
+        var h = new Harness(item);
+        BsonDocument? saved = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        var result = await ResumeAsync(
+            h,
+            Response(
+                site: new() { ["siteName"] = "New site" },
+                interimSites: [new(7, "I-001", new() { ["siteName"] = "Answered interim" })]
+            )
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("Old interim", saved!["interimSites"][0]["siteName"].AsString);
+        await h.Audit
+            .Received(1)
+            .AppendAsync(
+                h.WorkItem!.Id,
+                AddOverseasSiteResumeService.AuditAction,
+                AddOverseasSiteResumeService.AuditActionDisplayName,
+                Arg.Is<Dictionary<string, string?>>(d => d["unmatchedInterimSites"] == "I-001"),
+                s_user,
+                CancellationToken.None
+            );
+    }
+
+    [Fact]
+    public async Task A_response_for_an_added_interim_site_the_request_does_not_add_is_unmatched()
+    {
+        var h = new Harness(QueriedItem());
+        var changeId = Guid.NewGuid();
+
+        var result = await ResumeAsync(
+            h,
+            Response(interimSites: [new(null, null, new() { ["siteName"] = "Nowhere" }, changeId)])
+        );
+
+        Assert.True(result.IsSuccess);
+        await h.Audit
+            .Received(1)
+            .AppendAsync(
+                h.WorkItem!.Id,
+                AddOverseasSiteResumeService.AuditAction,
+                AddOverseasSiteResumeService.AuditActionDisplayName,
+                Arg.Is<Dictionary<string, string?>>(d => d["unmatchedInterimSites"] == changeId.ToString()),
+                s_user,
+                CancellationToken.None
+            );
+    }
+
     [Fact]
     public async Task A_rejected_loads_answer_updates_the_submitted_repatriatedLoads_key_and_keeps_the_wire_key_in_the_audit()
     {
@@ -1006,7 +1177,7 @@ public sealed class AddOverseasSiteQueryServicesTests
             });
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            h.Resume.ResumeFromQueryAsync(h.Id, Response(), s_user, cts.Token)
+            h.Resume.ResumeFromQueryAsync(h.Id, Response(), s_user, cancellationToken: cts.Token)
         );
     }
 

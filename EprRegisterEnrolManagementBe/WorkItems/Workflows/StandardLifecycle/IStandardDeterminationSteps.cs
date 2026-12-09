@@ -57,13 +57,16 @@ internal interface IStandardDeterminationSteps
     /// <paramref name="pushedEffectiveDate"/> is the valid-from date the operator journey was just
     /// told (null for a type that takes none). That date can be corrected until this write lands
     /// (RA-800), so a type that takes one refuses with a concurrency conflict if the item no longer
-    /// holds it.
+    /// holds it. <paramref name="interimSiteNumbers"/> are the numbers the operator journey's grant gave the
+    /// interim sites the item adds (<see cref="Integrations.OperatorBackend.OperatorBackendPushResult.InterimSiteNumbers"/>),
+    /// empty when it numbered none.
     /// </summary>
     Task<WorkItemActionResult> ApproveAsync(
         Guid workItemId,
         ClaimsPrincipal user,
         DateTimeOffset appliedAt,
         DateOnly? pushedEffectiveDate,
+        IReadOnlyDictionary<Guid, string> interimSiteNumbers,
         CancellationToken cancellationToken
     );
 

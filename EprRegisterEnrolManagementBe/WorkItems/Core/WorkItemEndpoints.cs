@@ -503,7 +503,8 @@ public static class WorkItemEndpoints
         StandardLifecycleStrategies strategies,
         TimeProvider timeProvider
     ) =>
-        strategies.Find(workItem.TypeId) is { TakesEffectiveDate: true, DefaultsEffectiveDate: true } strategy
+        strategies.Find(workItem.TypeId) is { DefaultsEffectiveDate: true } strategy
+        && strategy.TakesEffectiveDate(workItem)
         && !StandardWorkflow.IsFinalState(workItem.StateId)
         && !IsPendingContact(workItem.StateId)
             ? StandardEffectiveDate.DefaultFor(

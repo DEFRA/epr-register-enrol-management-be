@@ -1,7 +1,7 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 
 /// <summary>
 /// RA-698 review: reports where an add-ORS item sitting in the <c>updated</c>
@@ -11,10 +11,12 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 /// was being duly made offers "Continue review" (which sends it back to
 /// Submitted) and refuses "Duly make". Abstains outside <c>updated</c>, and when
 /// the origin cannot be derived, so the engine falls back to the item's own state.
+/// RA-667: one per queryable ORS type (<see cref="OverseasSiteQueryTypes"/>), for the type named.
 /// </summary>
-internal sealed class AddOverseasSiteOriginStateResolver : IWorkItemOriginStateResolver
+internal sealed class AddOverseasSiteOriginStateResolver(string typeId)
+    : IWorkItemOriginStateResolver
 {
-    public string TypeId => AddOverseasSiteType.Id;
+    public string TypeId => typeId;
 
     public string? ResolveOriginStateId(WorkItem workItem, IWorkItemTemplate template)
     {
@@ -22,7 +24,7 @@ internal sealed class AddOverseasSiteOriginStateResolver : IWorkItemOriginStateR
         ArgumentNullException.ThrowIfNull(template);
 
         return
-            string.Equals(workItem.TypeId, AddOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase)
+            string.Equals(workItem.TypeId, typeId, StringComparison.OrdinalIgnoreCase)
             && string.Equals(workItem.StateId, StandardUpdatedOrigin.StateId, StringComparison.OrdinalIgnoreCase)
             ? StandardUpdatedOrigin.ResolveOriginatingStateId(workItem, template)
             : null;

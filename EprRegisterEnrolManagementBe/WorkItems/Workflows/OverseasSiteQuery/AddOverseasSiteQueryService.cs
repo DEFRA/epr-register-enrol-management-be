@@ -3,7 +3,7 @@ using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 using MongoDB.Bson;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 
 /// <summary>
 /// RA-698: <c>POST /work-items/{id}/query</c> body for an add-ORS item. The
@@ -87,6 +87,7 @@ internal sealed class AddOverseasSiteQueryService(
     IWorkItemPersistence persistence,
     IWorkItemService engine,
     IWorkItemAuditAppender auditAppender,
+    OverseasSiteQueryTypes queryTypes,
     ILogger<AddOverseasSiteQueryService> logger,
     TimeProvider? timeProvider = null
 ) : IAddOverseasSiteQueryService
@@ -123,11 +124,12 @@ internal sealed class AddOverseasSiteQueryService(
             );
         }
 
-        if (!string.Equals(workItem.TypeId, AddOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase))
+        // RA-667: a new ORS (approved or registered) is queried and answered as an add-ORS is.
+        if (!queryTypes.IsQueryable(workItem.TypeId))
         {
             return WorkItemActionResult.Failure(
                 WorkItemActionFailureCode.UnknownAction,
-                $"Work item {workItemId} is of type '{workItem.TypeId}', not '{AddOverseasSiteType.Id}'."
+                queryTypes.NotQueryableMessage(workItemId, workItem.TypeId)
             );
         }
 

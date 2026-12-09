@@ -1,4 +1,5 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
@@ -18,7 +19,9 @@ namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 /// RA-698: adds the regulator query, the operator's resume-from-query and
 /// continue review (<see cref="AddOverseasSiteEndpoints"/>), the query push
 /// hook, and the v2 to v3 snapshot migration
-/// (<see cref="AddOverseasSiteQuerySnapshotMigration"/>).
+/// (<see cref="AddOverseasSiteQuerySnapshotMigration"/>). RA-667: the query is
+/// shared with the new ORS (<see cref="OverseasSiteQueryServiceCollectionExtensions"/>);
+/// this module opts add-ORS in and maps its own resume route.
 ///
 /// RA-495 review: registers the type's v1 to v2 snapshot migration
 /// (<see cref="AddOverseasSiteWithdrawNotCallerInvocableSnapshotMigration"/>).
@@ -45,16 +48,9 @@ internal sealed class AddOverseasSiteModule : IWorkItemModule
         services.AddSingleton<IWorkItemMigration, AddOverseasSiteQuerySnapshotMigration>();
 
         // RA-698: regulator query, operator response and continue review.
-        services.AddSingleton<IAddOverseasSiteQueryService, AddOverseasSiteQueryService>();
-        services.AddSingleton<IAddOverseasSiteResumeService, AddOverseasSiteResumeService>();
-        services.AddSingleton<IAddOverseasSiteContinueReviewService, AddOverseasSiteContinueReviewService>();
-        // After the status push hook AddStandardLifecycle registers: a query
-        // is excluded from that push, and this hook pushes it with its note.
-        services.AddSingleton<IWorkItemPostActionHook, AddOverseasSiteQueryPushHook>();
-        // Reports where an item in the 'updated' waypoint was queried from, so
-        // the case page offers Duly make / Continue review correctly.
-        services.AddSingleton<IWorkItemOriginStateResolver, AddOverseasSiteOriginStateResolver>();
+        services.AddOverseasSiteQuery(AddOverseasSiteType.Id);
     }
 
-    public void MapEndpoints(IEndpointRouteBuilder endpoints) => endpoints.MapAddOverseasSiteEndpoints();
+    public void MapEndpoints(IEndpointRouteBuilder endpoints) =>
+        endpoints.MapOverseasSiteResumeFromQuery(AddOverseasSiteType.Id, "ResumeAddOverseasSiteFromQuery");
 }

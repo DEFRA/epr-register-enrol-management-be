@@ -80,7 +80,19 @@ public interface IOperatorBackendPushAdapter
 /// </summary>
 public sealed record OperatorBackendPushResult(bool IsSuccess, bool IsSkipped, string? ErrorMessage)
 {
+    private static readonly IReadOnlyDictionary<Guid, string> NoInterimSiteNumbers = new Dictionary<Guid, string>();
+
+    /// <summary>
+    /// The number the operator journey gave each interim site a granted change request item added, keyed by the
+    /// <c>changeId</c> of its <c>interimSiteChanges</c> entry. Empty for every other push, and for an operator
+    /// journey that predates the numbers.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, string> InterimSiteNumbers { get; init; } = NoInterimSiteNumbers;
+
     public static OperatorBackendPushResult Success() => new(true, false, null);
+
+    public static OperatorBackendPushResult Success(IReadOnlyDictionary<Guid, string> interimSiteNumbers) =>
+        new(true, false, null) { InterimSiteNumbers = interimSiteNumbers };
 
     public static OperatorBackendPushResult Skipped(string reason) => new(false, true, reason);
 

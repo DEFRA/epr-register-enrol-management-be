@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using MongoDB.Bson;
 using NSubstitute;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
@@ -120,6 +121,68 @@ public sealed class AddOverseasSiteStatusPushEndpointTests(MongoIntegrationFixtu
         Assert.Equal("2026-07-20", untouched.Payload["effectiveDate"].AsString);
         Assert.DoesNotContain(untouched.AuditLog, a => a.Action == "applicant-contacted");
     }
+
+    // The operator journey numbers the interim sites an add-ORS adds only when it grants it,
+    // so the case learns each number from the confirm-contact push's answer.
+    [Fact]
+    public async Task Confirm_contact_stores_the_number_the_grant_gave_each_added_interim_site()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var added = Guid.NewGuid();
+        var unnumbered = Guid.NewGuid();
+        var changed = Guid.NewGuid();
+        await using var factory = new OverseasSiteAppFactory(
+            fixture,
+            OperatorBackendPushResult.Success(new Dictionary<Guid, string> { [added] = "003", [changed] = "001" })
+        );
+        using var client = factory.CreateClient();
+        var id = await factory.DulyMadeAndStartedAsync(client, "push-interim-numbers", ct);
+        await factory.SetInterimSiteChangesAsync(
+            id,
+            [
+                InterimSiteChange(added, "add"),
+                InterimSiteChange(unnumbered, "add"),
+                InterimSiteChange(changed, "change"),
+            ],
+            ct
+        );
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", ct)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, ct)).StatusCode);
+
+        var granted = (await factory.Persistence.GetByIdAsync(id, ct))!;
+        Assert.Equal("approved", granted.StateId);
+        var changes = granted.Payload!["site"]["interimSiteChanges"].AsBsonArray.Select(c => c.AsBsonDocument).ToList();
+        Assert.Equal("003", changes[0]["interimSiteNumber"].AsString);
+        Assert.False(changes[1].Contains("interimSiteNumber"));
+        Assert.False(changes[2].Contains("interimSiteNumber"));
+        Assert.Equal("Interim add", changes[0]["proposed"]["siteName"].AsString);
+    }
+
+    [Fact]
+    public async Task Confirm_contact_stores_no_interim_site_numbers_when_the_operator_journey_sends_none()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await factory.DulyMadeAndStartedAsync(client, "push-no-interim-numbers", ct);
+        await factory.SetInterimSiteChangesAsync(id, [InterimSiteChange(Guid.NewGuid(), "add")], ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", ct)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, ct)).StatusCode);
+
+        var granted = (await factory.Persistence.GetByIdAsync(id, ct))!;
+        Assert.Equal("approved", granted.StateId);
+        Assert.False(granted.Payload!["site"]["interimSiteChanges"][0].AsBsonDocument.Contains("interimSiteNumber"));
+    }
+
+    private static BsonDocument InterimSiteChange(Guid changeId, string action) =>
+        new()
+        {
+            ["changeId"] = changeId.ToString(),
+            ["action"] = action,
+            ["proposed"] = new BsonDocument { ["siteName"] = $"Interim {action}" },
+        };
 
     [Fact]
     public async Task Confirm_contact_commits_nothing_when_the_push_fails_and_a_retry_completes_it()

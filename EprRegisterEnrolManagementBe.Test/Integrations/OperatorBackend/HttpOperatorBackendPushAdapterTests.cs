@@ -31,11 +31,13 @@ public class HttpOperatorBackendPushAdapterTests
 
     private static (HttpOperatorBackendPushAdapter Adapter, FakeHttpMessageHandler Handler) BuildSut(
         string? sharedSecret = null, string? url = BaseUrl,
-        IStructuredLogger<HttpOperatorBackendPushAdapter>? structuredLogger = null)
+        IStructuredLogger<HttpOperatorBackendPushAdapter>? structuredLogger = null,
+        bool streamResponseBody = false)
     {
         var handler = new FakeHttpMessageHandler();
         var httpClientFactory = Substitute.For<IHttpClientFactory>();
-        httpClientFactory.CreateClient("DefaultClient").Returns(new HttpClient(handler));
+        httpClientFactory.CreateClient("DefaultClient").Returns(
+            streamResponseBody ? new StreamingHttpClient(handler) : new HttpClient(handler));
 
         var config = Options.Create(new OperatorBackendApiConfig
         {
@@ -857,6 +859,99 @@ public class HttpOperatorBackendPushAdapterTests
         Assert.Equal(1, handler.CallCount);
     }
 
+    private static OperatorJourneyStatusChange Granted() =>
+        new(
+            Guid.NewGuid(), Guid.NewGuid(), "approved-pending-contact", "approved", "Granted",
+            "confirm-contact-approved", "Confirm applicant contacted", DateTime.UtcNow);
+
+    [Fact]
+    public async Task PushChangeRequestDecisionStatusChangedAsync_reads_the_number_of_each_interim_site_the_grant_added()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (adapter, handler) = BuildSut();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        handler.Respond(
+            HttpStatusCode.OK,
+            $$"""
+            {
+              "itemId": "{{Guid.NewGuid()}}",
+              "status": "Approved",
+              "interimSiteChanges": [
+                { "changeId": "{{first}}", "action": "add", "interimSiteId": 902599, "interimSiteNumber": "003" },
+                { "changeId": "{{Guid.NewGuid()}}", "action": "change", "interimSiteId": 902511, "interimSiteNumber": null },
+                { "changeId": "{{second}}", "action": "add", "interimSiteId": 902600, "interimSiteNumber": "004" },
+                { "changeId": "not-a-guid", "action": "add", "interimSiteNumber": "005" }
+              ]
+            }
+            """);
+
+        var result = await adapter.PushStatusChangedAsync(
+            OperatorBackendStatusRoute.ChangeRequest, OperatorBackendPushPipeline.Decision, Granted(), ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(
+            new Dictionary<Guid, string> { [first] = "003", [second] = "004" },
+            result.InterimSiteNumbers);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("""{ "itemId": "x", "status": "Approved" }""")]
+    [InlineData("""{ "interimSiteChanges": null }""")]
+    [InlineData("[]")]
+    public async Task PushChangeRequestDecisionStatusChangedAsync_succeeds_with_no_numbers_when_the_answer_names_none(
+        string body)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (adapter, handler) = BuildSut();
+        handler.Respond(HttpStatusCode.OK, body);
+
+        var result = await adapter.PushStatusChangedAsync(
+            OperatorBackendStatusRoute.ChangeRequest, OperatorBackendPushPipeline.Decision, Granted(), ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.InterimSiteNumbers);
+    }
+
+    // The operator backend has applied the push by the time its body is read, so a body that fails mid-read (a
+    // transport error, or a timeout the caller did not ask for) is still a success, with no numbers.
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task PushChangeRequestDecisionStatusChangedAsync_succeeds_with_no_numbers_when_the_answer_cannot_be_read(
+        Type exceptionType)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (adapter, handler) = BuildSut(streamResponseBody: true);
+        handler.ResponseContent = () => new ThrowingContent((Exception)Activator.CreateInstance(exceptionType, "read failed")!);
+
+        var result = await adapter.PushStatusChangedAsync(
+            OperatorBackendStatusRoute.ChangeRequest, OperatorBackendPushPipeline.Decision, Granted(), ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.InterimSiteNumbers);
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task PushDecisionStatusChangedAsync_reads_no_interim_site_numbers_from_the_accreditation_application_route()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (adapter, handler) = BuildSut();
+        handler.Respond(
+            HttpStatusCode.OK,
+            $$"""{ "interimSiteChanges": [ { "changeId": "{{Guid.NewGuid()}}", "interimSiteNumber": "003" } ] }""");
+
+        var result = await adapter.PushStatusChangedAsync(
+            OperatorBackendStatusRoute.AccreditationApplication, OperatorBackendPushPipeline.Decision, Granted(), ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.InterimSiteNumbers);
+    }
+
     private sealed class FakeHttpMessageHandler : HttpMessageHandler
     {
         public HttpRequestMessage? LastRequest { get; private set; }
@@ -923,7 +1018,71 @@ public class HttpOperatorBackendPushAdapterTests
                 _lastResponse = (status, content);
             }
 
-            return new HttpResponseMessage(status) { Content = new StringContent(content) };
+            return new HttpResponseMessage(status) { Content = ResponseContent?.Invoke() ?? new StringContent(content) };
         }
+
+        /// <summary>When set, the body of every response, in place of the status's text.</summary>
+        public Func<HttpContent>? ResponseContent { get; set; }
+    }
+
+    /// <summary>
+    /// Hands the response over once its headers are read, leaving the body to be read from the connection. A plain
+    /// <see cref="HttpClient"/> reads the whole body inside <c>SendAsync</c>, so a body that fails mid-read would fail
+    /// the send rather than the adapter's own read of it.
+    /// </summary>
+    private sealed class StreamingHttpClient(HttpMessageHandler handler) : HttpClient(handler)
+    {
+        public override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) =>
+            SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+    }
+
+    /// <summary>A response body whose stream throws <paramref name="failure"/> on the first read.</summary>
+    private sealed class ThrowingContent(Exception failure) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            Task.FromException(failure);
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new ThrowingStream(failure));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class ThrowingStream(Exception failure) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw failure;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(failure);
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            Task.FromException<int>(failure);
+
+        public override void Flush()
+        {
+            // Read-only.
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

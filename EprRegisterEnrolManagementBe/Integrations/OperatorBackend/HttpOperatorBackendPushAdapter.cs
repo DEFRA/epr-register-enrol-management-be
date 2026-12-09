@@ -137,11 +137,8 @@ internal sealed class HttpOperatorBackendPushAdapter(
 
         var body = new QueryRaisedPushRequest(queryNote, sectionKeys);
         return await ExecutePushAsync(
-            workItemId,
-            endpoint,
-            correlationId,
+            new PushTarget(workItemId, endpoint, correlationId, "query-raised"),
             body,
-            "query-raised",
             _retryPipeline,
             cancellationToken
         );
@@ -178,11 +175,8 @@ internal sealed class HttpOperatorBackendPushAdapter(
 
         var body = new ChangeRequestQueryRaisedPushRequest(queryNote, raisedAt);
         return await ExecutePushAsync(
-            workItemId,
-            endpoint,
-            correlationId,
+            new PushTarget(workItemId, endpoint, correlationId, "change-request-query-raised"),
             body,
-            "change-request-query-raised",
             _retryPipeline,
             cancellationToken
         );
@@ -265,13 +259,11 @@ internal sealed class HttpOperatorBackendPushAdapter(
             change.PaymentRecordedByName
         );
         return await ExecutePushAsync(
-            change.WorkItemId,
-            endpoint,
-            change.CorrelationId,
+            new PushTarget(change.WorkItemId, endpoint, change.CorrelationId, operationName),
             body,
-            operationName,
             resiliencePipeline,
-            cancellationToken
+            cancellationToken,
+            readsInterimSiteNumbers: route == OperatorBackendStatusRoute.ChangeRequest
         );
     }
 
@@ -283,15 +275,14 @@ internal sealed class HttpOperatorBackendPushAdapter(
     /// already-persisted transition it reports on.
     /// </summary>
     private async Task<OperatorBackendPushResult> ExecutePushAsync<TBody>(
-        Guid workItemId,
-        string endpoint,
-        Guid correlationId,
+        PushTarget target,
         TBody body,
-        string operationName,
         ResiliencePipeline<HttpResponseMessage> pipeline,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool readsInterimSiteNumbers = false
     )
     {
+        var (workItemId, endpoint, correlationId, operationName) = target;
         try
         {
             var response = await pipeline.ExecuteAsync(
@@ -336,7 +327,11 @@ internal sealed class HttpOperatorBackendPushAdapter(
                 correlationId,
                 (int)response.StatusCode
             );
-            return OperatorBackendPushResult.Success();
+            return readsInterimSiteNumbers
+                ? OperatorBackendPushResult.Success(
+                    await ReadInterimSiteNumbersAsync(response, workItemId, correlationId, cancellationToken)
+                )
+                : OperatorBackendPushResult.Success();
         }
         catch (Exception ex)
         {
@@ -350,6 +345,72 @@ internal sealed class HttpOperatorBackendPushAdapter(
             );
             return OperatorBackendPushResult.Failure(ex.Message);
         }
+    }
+
+    // The operator journey has already applied the push, so a body this cannot read must not turn it into a failure
+    // that abandons the outcome: it is logged and read as no numbers.
+    private async Task<IReadOnlyDictionary<Guid, string>> ReadInterimSiteNumbersAsync(
+        HttpResponseMessage response,
+        Guid workItemId,
+        Guid correlationId,
+        CancellationToken cancellationToken
+    )
+    {
+        var numbers = new Dictionary<Guid, string>();
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(
+                await response.Content.ReadAsStreamAsync(cancellationToken),
+                cancellationToken: cancellationToken
+            );
+            if (
+                body.RootElement.ValueKind != JsonValueKind.Object
+                || !body.RootElement.TryGetProperty("interimSiteChanges", out var changes)
+                || changes.ValueKind != JsonValueKind.Array
+            )
+            {
+                return numbers;
+            }
+
+            foreach (var change in changes.EnumerateArray())
+            {
+                if (
+                    change.ValueKind == JsonValueKind.Object
+                    && change.TryGetProperty("changeId", out var changeId)
+                    && changeId.ValueKind == JsonValueKind.String
+                    && changeId.TryGetGuid(out var id)
+                    && change.TryGetProperty("interimSiteNumber", out var number)
+                    && number.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(number.GetString())
+                )
+                {
+                    numbers[id] = number.GetString()!;
+                }
+            }
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Operator backend status push response for work item {WorkItemId} (correlation {CorrelationId}) is not JSON; its interim site numbers are not read.",
+                workItemId,
+                correlationId
+            );
+        }
+        // A body that fails while it is read (a transport error, or a timeout, which surfaces as a
+        // TaskCanceledException though the caller did not cancel) is treated the same way. Only the caller's own
+        // cancellation is let through.
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                ex,
+                "Operator backend status push response for work item {WorkItemId} (correlation {CorrelationId}) could not be read; its interim site numbers are not read.",
+                workItemId,
+                correlationId
+            );
+        }
+
+        return numbers;
     }
 
     /// <summary>
@@ -537,6 +598,8 @@ internal sealed class HttpOperatorBackendPushAdapter(
 
         return request;
     }
+
+    private sealed record PushTarget(Guid WorkItemId, string Endpoint, Guid CorrelationId, string OperationName);
 
     private sealed record QueryRaisedPushRequest(
         string QueryNote,

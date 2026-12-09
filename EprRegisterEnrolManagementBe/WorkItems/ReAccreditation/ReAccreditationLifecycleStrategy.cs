@@ -37,7 +37,7 @@ internal sealed class ReAccreditationLifecycleStrategy(
     public IOperatorJourneyPush? OperatorJourneyPush => OperatorJourneyRoutePush.AccreditationApplication;
 
     /// <summary>RA-854: the caseworker enters the valid-from date when approving.</summary>
-    public bool TakesEffectiveDate => true;
+    public bool TakesEffectiveDate(WorkItem workItem) => true;
 
     /// <summary>RA-854: and the date field starts filled in (<see cref="StandardEffectiveDate.DefaultFor"/>).</summary>
     public bool DefaultsEffectiveDate => true;
@@ -192,6 +192,7 @@ internal sealed class ReAccreditationDeterminationSteps(
         ClaimsPrincipal user,
         DateTimeOffset appliedAt,
         DateOnly? pushedEffectiveDate,
+        IReadOnlyDictionary<Guid, string> interimSiteNumbers,
         CancellationToken cancellationToken
     ) => approvalService.ApproveAsync(workItemId, user, appliedAt, pushedEffectiveDate, cancellationToken);
 

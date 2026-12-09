@@ -333,7 +333,7 @@ That is still a module-only change.
 The work item type definition (`IWorkItemType`) is the single place a case
 type is configured. Every setting is code, not runtime data:
 
-| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New registered ORS (`add-new-overseas-site`, RA-659) |
+| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New ORS (`add-new-overseas-site`, RA-659; approved, RA-667) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` | `"New registered ORS"` |
 | Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` |
@@ -341,6 +341,7 @@ type is configured. Every setting is code, not runtime data:
 | Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` |
 | `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn | the default: a new ORS on a registration is registered |
 | Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) |
+| Required fields for one site | `RequiredSiteSubmissionFields(site)` (RA-667) | `RequiredSubmissionFields` | the default | the default | the default | the default | `ChargedRequiredFields` when the site is `selected` (a "New approved ORS", charged £328.00), otherwise the uncharged fields |
 | Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` |
 | Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` | `v1` |
 
@@ -517,6 +518,16 @@ type is configured. Every setting is code, not runtime data:
   `payload.effectiveDate` (RA-495 AC6), which the operator journey grants the
   site from and requires on `approved`; re-accreditation stamps none, so its
   body has no `effectiveDate`.
+  The operator journey numbers the interim sites an add-ORS or a New approved
+  ORS adds only when it grants it. The change-request status route answers
+  with the item, whose `interimSiteChanges[]` carry each granted add's
+  `interimSiteNumber` keyed by `changeId` (again on a repeated push, so a
+  retried confirmation gets them too). The adapter reads them
+  (`OperatorBackendPushResult.InterimSiteNumbers`; an answer it cannot read is
+  logged and read as none, never a failed push) and the confirm-contact write
+  stamps each on its `payload.site.interimSiteChanges` `add` entry as
+  `interimSiteNumber`, in the same write that moves the item to `approved`, so
+  management-fe shows it once Granted and "-" before.
   The ORS withdrawal (`WithdrawOverseasSiteLifecycleStrategy`, RA-813) opts
   in like add-ORS: same push route and status push hook, no minting, no email
   (notifications for in-year decisions are RA-658), `TakesEffectiveDate` true so
@@ -604,8 +615,13 @@ A regulator can query an add-ORS item, and the operator answers it. The item is
 one ORS, so the query is implicitly a combined ORS and BES query: there are no
 section keys. The shared state machine already declares the transitions
 (`query-during-*`, `resume-during-*`, `continue-review-during-*`, all
-`CallerInvocable: false`); add-ORS **v3** wires them to bespoke endpoints in
-`WorkItems/AddOverseasSite/` and bumps `TemplateVersion` to `v3`.
+`CallerInvocable: false`); add-ORS **v3** wires them to bespoke endpoints, now
+shared in `WorkItems/Workflows/OverseasSiteQuery/` (RA-667: a new ORS,
+`add-new-overseas-site`, is queried and answered the same way), and bumps
+`TemplateVersion` to `v3`. A module opts its type in with
+`AddOverseasSiteQuery(typeId)` and maps its own resume route with
+`MapOverseasSiteResumeFromQuery`; the type-less routes are mapped once, with
+the framework.
 `AddOverseasSiteQuerySnapshotMigration` (registered after the v2 migration)
 brings v1/v2 snapshots onto v3: it makes those declarations (and `withdraw*`)
 non-invocable, adds any a snapshot lacks, and sets the version; it writes only
@@ -655,7 +671,13 @@ change something (a changed value, a new BES file or a removed one) and is valid
 `rejectedLoadsArrangements`. Any other key (country, coordinates, operation
 codes, `orsId`) is a `400`, so a locked field cannot be overwritten. Values
 are applied to `payload.site` and to the `payload.site.interimSites` entry
-matched on `siteNumber` (else `siteId`), the response is stamped on
+matched on `siteNumber` (else `siteId`) or, for an interim site the request
+adds (RA-667: no number until it is granted), to the `proposed` details of the
+`payload.site.interimSiteChanges` `add` entry matched on `changeId`. An
+existing interim site the request changes is answered as the request leaves
+it, so its values go onto the `proposed` details of that `change` entry
+(matched on `interimSiteId`); one the request removes can't be answered, so a
+change to it is unmatched. The response is stamped on
 `payload.latestQueryResponse` (including the new BES files, which are also
 appended to `payload.site.besEvidence.files`, de-duplicated by `fileId` and
 stamped `scanStatus: "Clean"` because the operator backend forwards only
@@ -682,7 +704,7 @@ already holds that status; the later `continue-review` move is pushed as usual.
 - A module's type-specific HTTP routes should namespace themselves under
   `/work-items/<type-id>` so they do not clash with another module's routes.
   Routes keyed by work item id alone (the framework lifecycle routes, and
-  add-ORS's `/work-items/{id}/query` and `/continue-review`) are allowed where
+  the shared ORS `/work-items/{id}/query` and `/continue-review`) are allowed where
   the type is resolved from the item and the service refuses other types.
 - Treat `IWorkItemType` as data: no I/O, no DI dependencies. Behaviour
   belongs in service objects registered via `RegisterServices`.

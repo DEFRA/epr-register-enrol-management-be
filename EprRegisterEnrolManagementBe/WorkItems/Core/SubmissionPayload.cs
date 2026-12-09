@@ -37,6 +37,9 @@ internal static class SubmissionPayload
     /// </summary>
     public const string SiteField = "site";
 
+    /// <summary>The site's charge, in pence, on <see cref="SiteField"/>.</summary>
+    public const string SiteChargePenceField = "chargePence";
+
     /// <summary>
     /// RA-739: stamped on every work item a submission creates: the number of
     /// applications in the operator's submission.
@@ -203,6 +206,17 @@ internal static class SubmissionPayload
     public static BsonDocument? ReadSite(BsonDocument? payload) =>
         payload is not null && payload.TryGetValue(SiteField, out var site) && site.IsBsonDocument
             ? site.AsBsonDocument
+            : null;
+
+    /// <summary>
+    /// The work item payload's site's own charge, in pence, or <c>null</c> when it has none: an add-ORS's, and
+    /// (RA-667) a new approved ORS's.
+    /// </summary>
+    public static int? ReadSiteChargePence(BsonDocument? payload) =>
+        ReadSite(payload) is { } site
+        && site.TryGetValue(SiteChargePenceField, out var charge)
+        && BsonWholeNumber.TryGet(charge, 0, int.MaxValue, out var pence)
+            ? pence
             : null;
 
     /// <summary>

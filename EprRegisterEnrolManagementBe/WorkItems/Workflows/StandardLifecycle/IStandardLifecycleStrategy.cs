@@ -46,8 +46,10 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     /// submission date on refusal.
     /// An ORS update's does not: it takes effect from the approval date
     /// instead (<see cref="AutomaticEffectiveDate"/>).
+    /// RA-667: per work item, as a new ORS takes one only when it is a new
+    /// approved ORS.
     /// </summary>
-    bool TakesEffectiveDate => false;
+    bool TakesEffectiveDate(WorkItem workItem) => false;
 
     /// <summary>
     /// RA-854: whether that date starts filled in

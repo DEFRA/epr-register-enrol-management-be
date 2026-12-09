@@ -2,15 +2,17 @@ using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 
-namespace EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
+namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 
 /// <summary>
-/// RA-698: the add-ORS query and response endpoints.
+/// RA-698: the add-ORS query and response endpoints; RA-667: shared by every
+/// queryable ORS type (<see cref="OverseasSiteQueryTypes"/>).
 /// <list type="bullet">
 ///   <item><c>POST /work-items/{id}/query</c>: the regulator raises a
 ///   reason-only query (type-less path, like the Standard lifecycle routes; a
 ///   work item of another type is refused).</item>
-///   <item><c>POST /work-items/add-overseas-site/{id}/resume-from-query</c>:
+///   <item><c>POST /work-items/add-overseas-site/{id}/resume-from-query</c>
+///   (RA-667: and <c>/work-items/add-new-overseas-site/{id}/resume-from-query</c>):
 ///   called by the operator backend once the operator has answered.</item>
 ///   <item><c>POST /work-items/{id}/continue-review</c>: the caseworker moves
 ///   an updated item on once the response has been reviewed.</item>
@@ -37,7 +39,12 @@ internal static class AddOverseasSiteEndpoints
     public const string ResumeProblemTitle = "Could not resume overseas reprocessing site from query";
     public const string ContinueReviewProblemTitle = "Could not continue review";
 
-    public static IEndpointRouteBuilder MapAddOverseasSiteEndpoints(this IEndpointRouteBuilder app)
+    /// <summary>
+    /// The type-less query and continue-review routes, mapped once alongside the
+    /// framework; each queryable type's module maps its own resume route
+    /// (<see cref="MapOverseasSiteResumeFromQuery"/>).
+    /// </summary>
+    public static IEndpointRouteBuilder MapOverseasSiteQueryEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/work-items/{id:guid}/query", Query)
             .WithTags("WorkItems")
@@ -49,13 +56,6 @@ internal static class AddOverseasSiteEndpoints
         app.MapPost("/work-items/{id:guid}/continue-review", ContinueReview)
             .WithTags("WorkItems")
             .WithName("ContinueAddOverseasSiteReview")
-            .RequireAuthorization();
-
-        app.MapPost("/work-items/add-overseas-site/{id:guid}/resume-from-query", ResumeFromQuery)
-            .WithTags("AddOverseasSite")
-            .WithName("ResumeAddOverseasSiteFromQuery")
-            .DisableValidation()
-            .WithMetadata(new RequestSizeLimitAttribute(MaxResumeBodyBytes))
             .RequireAuthorization();
 
         return app;
@@ -83,13 +83,44 @@ internal static class AddOverseasSiteEndpoints
         return ToResult(result, engine, QueryProblemTitle);
     }
 
+    /// <summary>
+    /// RA-667: <c>/work-items/{typeId}/{id}/resume-from-query</c>, a queryable type's own resume route, as the
+    /// operator backend routes a resubmit by type. Its module maps it.
+    /// </summary>
+    public static IEndpointRouteBuilder MapOverseasSiteResumeFromQuery(
+        this IEndpointRouteBuilder app,
+        string typeId,
+        string name
+    )
+    {
+        app.MapPost(
+                $"/work-items/{typeId}/{{id:guid}}/resume-from-query",
+                (
+                    [FromRoute] Guid id,
+                    AddOverseasSiteResumeRequest request,
+                    HttpContext httpContext,
+                    [FromServices] IAddOverseasSiteResumeService resumeService,
+                    [FromServices] IWorkItemService engine,
+                    CancellationToken cancellationToken
+                ) => ResumeFromQuery(id, request, httpContext, resumeService, engine, typeId, cancellationToken)
+            )
+            .WithTags("AddOverseasSite")
+            .WithName(name)
+            .DisableValidation()
+            .WithMetadata(new RequestSizeLimitAttribute(MaxResumeBodyBytes))
+            .RequireAuthorization();
+
+        return app;
+    }
+
     public static async Task<Results<Ok<WorkItemResponse>, NotFound, ProblemHttpResult>> ResumeFromQuery(
         [FromRoute] Guid id,
         AddOverseasSiteResumeRequest request,
         HttpContext httpContext,
         [FromServices] IAddOverseasSiteResumeService resumeService,
         [FromServices] IWorkItemService engine,
-        CancellationToken cancellationToken
+        string? typeId = null,
+        CancellationToken cancellationToken = default
     )
     {
         if (AddOverseasSiteResumeValidator.Validate(request) is { } validationError)
@@ -101,7 +132,13 @@ internal static class AddOverseasSiteEndpoints
             );
         }
 
-        var result = await resumeService.ResumeFromQueryAsync(id, request, httpContext.User, cancellationToken);
+        var result = await resumeService.ResumeFromQueryAsync(
+            id,
+            request,
+            httpContext.User,
+            typeId,
+            cancellationToken
+        );
         return ToResult(result, engine, ResumeProblemTitle);
     }
 

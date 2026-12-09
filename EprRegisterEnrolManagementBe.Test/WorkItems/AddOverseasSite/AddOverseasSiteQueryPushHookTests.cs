@@ -3,6 +3,7 @@ using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.Test.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using NSubstitute;
@@ -72,7 +73,12 @@ public sealed class AddOverseasSiteQueryPushHookTests
             )
             .Returns(auditPersists);
         return (
-            new AddOverseasSiteQueryPushHook(adapter, audit, NullLogger<AddOverseasSiteQueryPushHook>.Instance),
+            new AddOverseasSiteQueryPushHook(
+                adapter,
+                audit,
+                new OverseasSiteQueryTypes([new(AddOverseasSiteType.Id)]),
+                NullLogger<AddOverseasSiteQueryPushHook>.Instance
+            ),
             adapter,
             audit
         );

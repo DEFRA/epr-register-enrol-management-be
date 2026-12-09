@@ -30,9 +30,6 @@ internal sealed class AddOverseasSiteLifecycleStrategy(StandardDeterminationWrit
 {
     private static readonly AddOverseasSiteType s_type = new();
 
-    /// <summary>The site's charge, in pence, on <see cref="SubmissionPayload.SiteField"/>.</summary>
-    private const string SiteChargePenceField = "chargePence";
-
     public IWorkItemType Type => s_type;
 
     public IOperatorJourneyPush? OperatorJourneyPush => OperatorJourneyRoutePush.ChangeRequest;
@@ -40,7 +37,7 @@ internal sealed class AddOverseasSiteLifecycleStrategy(StandardDeterminationWrit
     public IStandardDeterminationSteps Determinations => determinations;
 
     /// <summary>RA-495 AC6: an approval names its effective date, and the site is accredited from it.</summary>
-    public bool TakesEffectiveDate => true;
+    public bool TakesEffectiveDate(WorkItem workItem) => true;
 
     /// <summary>
     /// RA-698: the operator journey sends the query response itself, so the
@@ -48,10 +45,5 @@ internal sealed class AddOverseasSiteLifecycleStrategy(StandardDeterminationWrit
     /// </summary>
     public bool PushesQueryResponseStatus => false;
 
-    public int? ReadChargePence(WorkItem workItem) =>
-        SubmissionPayload.ReadSite(workItem.Payload) is { } site
-        && site.TryGetValue(SiteChargePenceField, out var charge)
-        && BsonWholeNumber.TryGet(charge, 0, int.MaxValue, out var pence)
-            ? pence
-            : null;
+    public int? ReadChargePence(WorkItem workItem) => SubmissionPayload.ReadSiteChargePence(workItem.Payload);
 }

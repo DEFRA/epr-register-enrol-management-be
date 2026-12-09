@@ -396,14 +396,34 @@ public sealed class WorkItemService : IWorkItemService
         // No sites resolve no types; Validate then reports the missing sites.
         List<IWorkItemType> types =
             siteTypes.Count == 0 ? [requestType] : siteTypes.DistinctBy(t => t.TypeId).ToList();
-        var requiredFields = types
-            .SelectMany(t => t.RequiredSubmissionFields)
+        // RA-667: each site's own, so a request holding a charged new ORS needs its paymentReference.
+        var requiredFields = (
+            siteTypes.Count == 0
+                ? requestType.RequiredSubmissionFields
+                : SiteRequiredFields(payload, siteTypes)
+        )
             .Distinct(StringComparer.Ordinal)
             .ToList();
         return SubmissionPayload.Validate(payload, requiredFields)
             ?? types
                 .Select(t => _referenceGenerator.ForType(t).ValidatePayload(payload))
                 .FirstOrDefault(error => error is not null);
+    }
+
+    // RA-667: what each site's type needs of a submission holding that site. A site that is not an object is left to
+    // SubmissionPayload.Validate, which reports it.
+    private static IEnumerable<string> SiteRequiredFields(BsonDocument payload, IReadOnlyList<IWorkItemType> siteTypes)
+    {
+        var sites = payload.TryGetValue(SubmissionPayload.SitesField, out var value) && value.IsBsonArray
+            ? value.AsBsonArray
+            : [];
+        return sites
+            .Zip(siteTypes)
+            .SelectMany(pair =>
+                pair.First.IsBsonDocument
+                    ? pair.Second.RequiredSiteSubmissionFields(pair.First.AsBsonDocument)
+                    : pair.Second.RequiredSubmissionFields
+            );
     }
 
     /// <summary>
@@ -569,8 +589,8 @@ public sealed class WorkItemService : IWorkItemService
                 WorkItemTemplateSnapshot.Capture(siteType),
                 itemPayload,
                 applicationReference,
-                // An uncharged site (an update) is not what the operator paid for.
-                siteType.RequiredSubmissionFields.Contains(SubmissionPayload.PaymentReferenceField)
+                // An uncharged site (an update, a new registered ORS) is not what the operator paid for.
+                siteType.RequiredSiteSubmissionFields(site).Contains(SubmissionPayload.PaymentReferenceField)
                     ? operatorPaymentReference
                     : null,
                 submission.Now

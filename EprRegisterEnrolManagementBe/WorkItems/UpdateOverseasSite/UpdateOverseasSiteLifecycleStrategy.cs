@@ -41,7 +41,7 @@ internal sealed class UpdateOverseasSiteLifecycleStrategy(StandardDeterminationW
     /// No caseworker-entered valid-from date: neither the decision nor
     /// change-valid-from takes one (see <see cref="AutomaticEffectiveDate"/>).
     /// </summary>
-    public bool TakesEffectiveDate => false;
+    public bool TakesEffectiveDate(WorkItem workItem) => false;
 
     /// <summary>RA-782 AC6: an approved update takes effect from the date it was determined.</summary>
     public DateOnly? AutomaticEffectiveDate(
