@@ -535,7 +535,8 @@ type is configured. Every setting is code, not runtime data:
   (past or future, within the accreditation year, as add-ORS; RA-812 labels it
   the "Valid to date", `EffectiveDateLabel`). A refusal records
   the submission date. The charge is always 0 and the type declares
-  `UnchargedRequiredFields`, but duly making still takes a mandatory payment date.
+  `UnchargedRequiredFields`, so, as for the ORS update, duly making takes no payment
+  date and the SLA clock starts when it is duly made.
   The ORS update (`UpdateOverseasSiteLifecycleStrategy`, RA-682) opts in like
   add-ORS (same push route and status push hook, no minting, no GOV.UK Notify
   email, as add-ORS has none) with two differences (RA-782). The caseworker

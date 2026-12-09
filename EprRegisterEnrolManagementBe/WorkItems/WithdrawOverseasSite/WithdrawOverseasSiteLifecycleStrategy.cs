@@ -15,7 +15,9 @@ namespace EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 ///   <see cref="StandardDeterminationWrites"/>.</item>
 ///   <item>Notifications: the post-commit status push only. Emails for in-year
 ///   decisions are handled in RA-658.</item>
-///   <item>Charge: always 0, so no payment reference is required.</item>
+///   <item>Charge: always 0, so no payment reference is required and, as for the
+///   ORS update (RA-682), duly making takes no payment date: the SLA clock starts
+///   when the withdrawal is duly made (RA-813 AC4).</item>
 ///   <item>Effective date (RA-812: "Valid to date"): on approval the caseworker
 ///   enters the date the ORS leaves the accreditation, past or future within the accreditation year
 ///   (<see cref="StandardEffectiveDate"/>). A refusal records the submission
@@ -41,7 +43,4 @@ internal sealed class WithdrawOverseasSiteLifecycleStrategy(StandardDeterminatio
 
     /// <summary>RA-813: a withdrawal is never charged.</summary>
     public int? ReadChargePence(WorkItem workItem) => 0;
-
-    /// <summary>RA-813 AC4: duly making a withdrawal still asks for the payment date.</summary>
-    public bool TakesPaymentDateWithoutCharge => true;
 }
