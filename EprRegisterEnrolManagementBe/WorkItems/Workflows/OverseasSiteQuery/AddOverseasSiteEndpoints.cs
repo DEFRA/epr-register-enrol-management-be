@@ -102,7 +102,7 @@ internal static class AddOverseasSiteEndpoints
                     [FromServices] IAddOverseasSiteResumeService resumeService,
                     [FromServices] IWorkItemService engine,
                     CancellationToken cancellationToken
-                ) => ResumeFromQuery(id, request, httpContext, resumeService, engine, cancellationToken, typeId)
+                ) => ResumeFromQuery(id, request, httpContext, resumeService, engine, typeId, cancellationToken)
             )
             .WithTags("AddOverseasSite")
             .WithName(name)
@@ -119,8 +119,8 @@ internal static class AddOverseasSiteEndpoints
         HttpContext httpContext,
         [FromServices] IAddOverseasSiteResumeService resumeService,
         [FromServices] IWorkItemService engine,
-        CancellationToken cancellationToken,
-        string? typeId = null
+        string? typeId = null,
+        CancellationToken cancellationToken = default
     )
     {
         if (AddOverseasSiteResumeValidator.Validate(request) is { } validationError)
@@ -136,8 +136,8 @@ internal static class AddOverseasSiteEndpoints
             id,
             request,
             httpContext.User,
-            cancellationToken,
-            typeId
+            typeId,
+            cancellationToken
         );
         return ToResult(result, engine, ResumeProblemTitle);
     }

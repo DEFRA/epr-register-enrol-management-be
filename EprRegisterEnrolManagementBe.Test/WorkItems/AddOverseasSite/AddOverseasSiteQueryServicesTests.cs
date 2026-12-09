@@ -170,7 +170,7 @@ public sealed class AddOverseasSiteQueryServicesTests
         );
 
     private static async Task<WorkItemActionResult> ResumeAsync(Harness h, AddOverseasSiteResumeRequest? request = null) =>
-        await h.Resume.ResumeFromQueryAsync(h.Id, request ?? Response(), s_user, Ct);
+        await h.Resume.ResumeFromQueryAsync(h.Id, request ?? Response(), s_user, cancellationToken: Ct);
 
     // ------------------------------------------------------------ resume
 
@@ -1177,7 +1177,7 @@ public sealed class AddOverseasSiteQueryServicesTests
             });
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            h.Resume.ResumeFromQueryAsync(h.Id, Response(), s_user, cts.Token)
+            h.Resume.ResumeFromQueryAsync(h.Id, Response(), s_user, cancellationToken: cts.Token)
         );
     }
 

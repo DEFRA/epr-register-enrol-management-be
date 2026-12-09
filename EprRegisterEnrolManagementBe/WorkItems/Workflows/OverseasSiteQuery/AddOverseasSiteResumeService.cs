@@ -222,8 +222,8 @@ internal interface IAddOverseasSiteResumeService
         Guid workItemId,
         AddOverseasSiteResumeRequest request,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken = default,
-        string? expectedTypeId = null
+        string? expectedTypeId = null,
+        CancellationToken cancellationToken = default
     );
 }
 
@@ -263,6 +263,8 @@ internal sealed class AddOverseasSiteResumeService(
 
     private const string FileIdField = "fileId";
 
+    private const string SiteIdField = "siteId";
+
     private const string InterimSiteChangesField = "interimSiteChanges";
 
     private const string RejectedLoadsWireField = "rejectedLoadsArrangements";
@@ -281,8 +283,8 @@ internal sealed class AddOverseasSiteResumeService(
         Guid workItemId,
         AddOverseasSiteResumeRequest request,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken = default,
-        string? expectedTypeId = null
+        string? expectedTypeId = null,
+        CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -670,7 +672,7 @@ internal sealed class AddOverseasSiteResumeService(
         foreach (var entry in (prior ?? new BsonArray()).OfType<BsonDocument>())
         {
             var siteNumber = entry.GetValue("siteNumber", BsonNull.Value) is { IsString: true } n ? n.AsString : null;
-            var siteId = entry.GetValue("siteId", BsonNull.Value) is { IsInt32: true } i ? i.AsInt32 : (int?)null;
+            var siteId = entry.GetValue(SiteIdField, BsonNull.Value) is { IsInt32: true } i ? i.AsInt32 : (int?)null;
             var changeId = ReadGuid(entry, "changeId");
             var existing = merged.FindIndex(c => c.SiteNumber == siteNumber && c.SiteId == siteId && c.ChangeId == changeId);
             var changes = MergeChanges(
@@ -835,7 +837,7 @@ internal sealed class AddOverseasSiteResumeService(
     private static BsonDocument? RequestedInterimSite(BsonDocument site, BsonDocument? interim)
     {
         if (interim is null
-            || !interim.TryGetValue("siteId", out var siteId)
+            || !interim.TryGetValue(SiteIdField, out var siteId)
             || !siteId.IsNumeric
             || !site.TryGetValue(InterimSiteChangesField, out var list)
             || !list.IsBsonArray)
@@ -846,8 +848,10 @@ internal sealed class AddOverseasSiteResumeService(
                 c.TryGetValue("interimSiteId", out var id) && id.IsNumeric && id.ToInt64() == siteId.ToInt64()
                 && ReadString(c, "action") is "change" or "remove"
             );
-        return change is null ? interim
-            : ReadString(change, "action") == "remove" ? null
+        if (change is null)
+            return interim;
+        return ReadString(change, "action") == "remove"
+            ? null
             : change.GetValue("proposed", BsonNull.Value) as BsonDocument;
     }
 
@@ -874,7 +878,7 @@ internal sealed class AddOverseasSiteResumeService(
         }
 
         return change.SiteId is { } id
-            && interim.TryGetValue("siteId", out var siteId)
+            && interim.TryGetValue(SiteIdField, out var siteId)
             && siteId.IsNumeric
             && siteId.ToInt64() == id;
     }
@@ -914,7 +918,7 @@ internal sealed class AddOverseasSiteResumeService(
                 interimChanges.Select(c =>
                     new BsonDocument
                     {
-                        ["siteId"] = c.SiteId is { } siteId ? new BsonInt32(siteId) : BsonNull.Value,
+                        [SiteIdField] = c.SiteId is { } siteId ? new BsonInt32(siteId) : BsonNull.Value,
                         ["siteNumber"] = Text(c.SiteNumber),
                         ["changes"] = ChangesToBson(c.Changes),
                     }
