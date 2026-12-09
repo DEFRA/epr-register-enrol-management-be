@@ -31,11 +31,13 @@ public class HttpOperatorBackendPushAdapterTests
 
     private static (HttpOperatorBackendPushAdapter Adapter, FakeHttpMessageHandler Handler) BuildSut(
         string? sharedSecret = null, string? url = BaseUrl,
-        IStructuredLogger<HttpOperatorBackendPushAdapter>? structuredLogger = null)
+        IStructuredLogger<HttpOperatorBackendPushAdapter>? structuredLogger = null,
+        bool streamResponseBody = false)
     {
         var handler = new FakeHttpMessageHandler();
         var httpClientFactory = Substitute.For<IHttpClientFactory>();
-        httpClientFactory.CreateClient("DefaultClient").Returns(new HttpClient(handler));
+        httpClientFactory.CreateClient("DefaultClient").Returns(
+            streamResponseBody ? new StreamingHttpClient(handler) : new HttpClient(handler));
 
         var config = Options.Create(new OperatorBackendApiConfig
         {
@@ -913,6 +915,27 @@ public class HttpOperatorBackendPushAdapterTests
         Assert.Empty(result.InterimSiteNumbers);
     }
 
+    // The operator backend has applied the push by the time its body is read, so a body that fails mid-read (a
+    // transport error, or a timeout the caller did not ask for) is still a success, with no numbers.
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task PushChangeRequestDecisionStatusChangedAsync_succeeds_with_no_numbers_when_the_answer_cannot_be_read(
+        Type exceptionType)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (adapter, handler) = BuildSut(streamResponseBody: true);
+        handler.ResponseContent = () => new ThrowingContent((Exception)Activator.CreateInstance(exceptionType, "read failed")!);
+
+        var result = await adapter.PushStatusChangedAsync(
+            OperatorBackendStatusRoute.ChangeRequest, OperatorBackendPushPipeline.Decision, Granted(), ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.InterimSiteNumbers);
+        Assert.Equal(1, handler.CallCount);
+    }
+
     [Fact]
     public async Task PushDecisionStatusChangedAsync_reads_no_interim_site_numbers_from_the_accreditation_application_route()
     {
@@ -995,7 +1018,71 @@ public class HttpOperatorBackendPushAdapterTests
                 _lastResponse = (status, content);
             }
 
-            return new HttpResponseMessage(status) { Content = new StringContent(content) };
+            return new HttpResponseMessage(status) { Content = ResponseContent?.Invoke() ?? new StringContent(content) };
         }
+
+        /// <summary>When set, the body of every response, in place of the status's text.</summary>
+        public Func<HttpContent>? ResponseContent { get; set; }
+    }
+
+    /// <summary>
+    /// Hands the response over once its headers are read, leaving the body to be read from the connection. A plain
+    /// <see cref="HttpClient"/> reads the whole body inside <c>SendAsync</c>, so a body that fails mid-read would fail
+    /// the send rather than the adapter's own read of it.
+    /// </summary>
+    private sealed class StreamingHttpClient(HttpMessageHandler handler) : HttpClient(handler)
+    {
+        public override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) =>
+            SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+    }
+
+    /// <summary>A response body whose stream throws <paramref name="failure"/> on the first read.</summary>
+    private sealed class ThrowingContent(Exception failure) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            Task.FromException(failure);
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new ThrowingStream(failure));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class ThrowingStream(Exception failure) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw failure;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(failure);
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            Task.FromException<int>(failure);
+
+        public override void Flush()
+        {
+            // Read-only.
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

@@ -4,6 +4,7 @@ using System.Text.Json;
 using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.Notifications;
+using EprRegisterEnrolManagementBe.Utils.Background;
 using EprRegisterEnrolManagementBe.Utils.Mongo;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
@@ -271,6 +272,27 @@ internal sealed class OverseasSiteAppFactory : WebApplicationFactory<Program>
             }
             await Task.Delay(50, ct);
         }
+    }
+
+    /// <summary>
+    /// Waits until every job queued on the background task queue so far, the post-commit status pushes among them,
+    /// has run. The queue has one reader and runs its jobs in order, so a job queued now runs only after them. A push
+    /// is queued inside the request that applies the transition, so after the response this waits for that push.
+    /// </summary>
+    public async Task DrainBackgroundQueueAsync(CancellationToken ct)
+    {
+        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Services
+            .GetRequiredService<IBackgroundTaskQueue>()
+            .QueueAsync(
+                (_, _) =>
+                {
+                    drained.TrySetResult();
+                    return Task.CompletedTask;
+                },
+                ct
+            );
+        await drained.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
+using Microsoft.Extensions.DependencyInjection;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddNewOverseasSite;
@@ -243,7 +246,15 @@ public sealed class AddNewOverseasSiteQueryEndpointTests(MongoIntegrationFixture
 
         var response = await PostQueryAsync(client, id);
 
-        Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal(AddOverseasSiteEndpoints.QueryProblemTitle, problem.GetProperty("title").GetString());
+        var detail = problem.GetProperty("detail").GetString();
+        Assert.Equal(
+            factory.Services.GetRequiredService<OverseasSiteQueryTypes>().NotQueryableMessage(id, UpdateOverseasSiteType.Id),
+            detail
+        );
+        Assert.StartsWith($"Work item {id} is of type '{UpdateOverseasSiteType.Id}'", detail);
         Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
         Assert.Empty(factory.QueryPushes);
     }
@@ -292,8 +303,10 @@ public sealed class AddNewOverseasSiteQueryEndpointTests(MongoIntegrationFixture
 
         Assert.Equal("updated", item.GetProperty("stateId").GetString());
         Assert.Equal("submitted", item.GetProperty("originStateId").GetString());
-        // The operator journey sent the response, so the move onto Updated is not pushed back.
-        await Task.Delay(500, Ct);
+        // The operator journey sent the response, so the move onto Updated is not pushed back. A push would have been
+        // queued before the response, so once the queue has drained it would have been sent and audited.
+        await factory.DrainBackgroundQueueAsync(Ct);
+        Assert.DoesNotContain(factory.Pushes, p => p.WorkItemId == id);
         Assert.DoesNotContain(
             (await factory.Persistence.GetByIdAsync(id, Ct))!.AuditLog,
             a => a.Action.StartsWith("status-push", StringComparison.Ordinal)

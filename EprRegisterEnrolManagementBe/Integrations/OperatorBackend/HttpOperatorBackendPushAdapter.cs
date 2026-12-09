@@ -397,6 +397,18 @@ internal sealed class HttpOperatorBackendPushAdapter(
                 correlationId
             );
         }
+        // A body that fails while it is read (a transport error, or a timeout, which surfaces as a
+        // TaskCanceledException though the caller did not cancel) is treated the same way. Only the caller's own
+        // cancellation is let through.
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                ex,
+                "Operator backend status push response for work item {WorkItemId} (correlation {CorrelationId}) could not be read; its interim site numbers are not read.",
+                workItemId,
+                correlationId
+            );
+        }
 
         return numbers;
     }
