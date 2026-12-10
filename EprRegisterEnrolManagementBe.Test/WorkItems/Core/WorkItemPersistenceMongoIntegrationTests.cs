@@ -1409,6 +1409,110 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         );
     }
 
+    // ----------------- CorrectPayloadPathsAsync (RA-867 ORS ID correction) -----------------
+
+    private async Task<WorkItem> CreateWithSitesAsync(CancellationToken ct, params string[] orsIds)
+    {
+        var workItem = await CreateWithAccreditationIdAsync("A27ER5005270322PL", ct: ct);
+        var sites = new BsonArray(orsIds.Select((orsId, i) => new BsonDocument { ["siteId"] = i + 1, ["orsId"] = orsId }));
+        var payload = workItem.Payload.DeepClone().AsBsonDocument;
+        payload["overseasSites"] = new BsonDocument { ["sites"] = sites };
+        workItem.ReplacePayload(payload);
+        await _persistence.ReplaceAsync(workItem, ct);
+        return (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+    }
+
+    private static WorkItemAuditEntry OrsIdsCorrectedEntry() =>
+        new()
+        {
+            Action = "ors-ids-corrected",
+            ActionDisplayName = "ORS IDs corrected",
+            CreatedAt = s_seedNow.UtcDateTime,
+        };
+
+    [Fact]
+    public async Task CorrectPayloadPathsAsync_sets_every_path_appends_the_entry_and_bumps_the_version()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001", "002");
+        var entry = OrsIdsCorrectedEntry();
+
+        var written = await _persistence.CorrectPayloadPathsAsync(
+            workItem.Id,
+            workItem.Version,
+            new Dictionary<string, BsonValue>
+            {
+                ["payload.overseasSites.sites.0.orsId"] = "002",
+                ["payload.overseasSites.sites.1.orsId"] = "001",
+            },
+            entry,
+            ct
+        );
+
+        Assert.True(written);
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Equal("002", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
+        Assert.Equal("001", fetched.Payload["overseasSites"]["sites"][1]["orsId"].AsString);
+        Assert.Equal(entry.Id, fetched.AuditLog[^1].Id);
+        Assert.Equal(workItem.Version + 1, fetched.Version);
+        Assert.Equal("approved", fetched.StateId);
+        Assert.Equal(workItem.LastModifiedAt, fetched.LastModifiedAt);
+    }
+
+    [Fact]
+    public async Task CorrectPayloadPathsAsync_writes_nothing_when_the_version_has_moved_on()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001");
+
+        var written = await _persistence.CorrectPayloadPathsAsync(
+            workItem.Id,
+            workItem.Version - 1,
+            new Dictionary<string, BsonValue> { ["payload.overseasSites.sites.0.orsId"] = "009" },
+            OrsIdsCorrectedEntry(),
+            ct
+        );
+
+        Assert.False(written);
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Equal("001", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
+        Assert.DoesNotContain(fetched.AuditLog, a => a.Action == "ors-ids-corrected");
+        Assert.Equal(workItem.Version, fetched.Version);
+    }
+
+    [Theory]
+    [InlineData("stateId")]
+    [InlineData("payloadx.a")]
+    [InlineData("payload.overseasSites.sites.$[].orsId")]
+    [InlineData("payload..orsId")]
+    [InlineData("payload.")]
+    public async Task CorrectPayloadPathsAsync_rejects_paths_that_escape_the_payload(string path)
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _persistence.CorrectPayloadPathsAsync(
+                Guid.NewGuid(),
+                1,
+                new Dictionary<string, BsonValue> { [path] = "001" },
+                OrsIdsCorrectedEntry(),
+                TestContext.Current.CancellationToken
+            )
+        );
+    }
+
+    [Fact]
+    public async Task CorrectPayloadPathsAsync_requires_at_least_one_path()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _persistence.CorrectPayloadPathsAsync(
+                Guid.NewGuid(),
+                1,
+                new Dictionary<string, BsonValue>(),
+                OrsIdsCorrectedEntry(),
+                TestContext.Current.CancellationToken
+            )
+        );
+    }
+
     // RA-764: own seeding helper, so it can be removed with RA-764's tests.
     private async Task<WorkItem> CreateWithOrganisationAsync(
         string organisationName,

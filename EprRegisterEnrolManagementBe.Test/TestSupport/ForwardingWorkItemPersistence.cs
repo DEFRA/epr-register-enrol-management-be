@@ -78,6 +78,14 @@ public abstract class ForwardingWorkItemPersistence(IWorkItemPersistence inner) 
             cancellationToken
         );
 
+    public virtual Task<bool> CorrectPayloadPathsAsync(
+        Guid workItemId,
+        int expectedVersion,
+        IReadOnlyDictionary<string, BsonValue> payloadPaths,
+        WorkItemAuditEntry auditEntry,
+        CancellationToken cancellationToken = default
+    ) => Inner.CorrectPayloadPathsAsync(workItemId, expectedVersion, payloadPaths, auditEntry, cancellationToken);
+
     public virtual Task<WorkItem?> FindBySubmissionKeyAsync(
         string typeId,
         string payloadField,
