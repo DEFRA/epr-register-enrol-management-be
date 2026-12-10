@@ -151,6 +151,6 @@ public sealed class OrsIdCorrectionServiceTests
         Assert.Equal(OrsIdCorrectionOutcomes.Conflict, Assert.Single(result.WorkItems).Outcome);
         await _persistence
             .DidNotReceiveWithAnyArgs()
-            .CorrectPayloadPathsAsync(default, default, default!, default!, default);
+            .CorrectPayloadPathsAsync(default, default, default!, default!, TestContext.Current.CancellationToken);
     }
 }
