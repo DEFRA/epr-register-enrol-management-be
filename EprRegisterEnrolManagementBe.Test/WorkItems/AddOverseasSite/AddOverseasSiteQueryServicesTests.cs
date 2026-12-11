@@ -678,6 +678,21 @@ public sealed class AddOverseasSiteQueryServicesTests
         return item;
     }
 
+    private static BsonDocument? CaptureLatestResponse(Harness h)
+    {
+        var holder = new BsonDocument();
+        h.Persistence
+            .SetPayloadFieldAsync(
+                Arg.Any<Guid>(),
+                "latestQueryResponse",
+                Arg.Do<BsonValue>(v => holder["latest"] = v.AsBsonDocument),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+        return holder;
+    }
+
+    // The item keeps the number it was submitted with, so its record of the answer does too.
     [Fact]
     public async Task A_response_naming_an_interim_site_by_a_new_number_is_matched_on_its_id()
     {
@@ -686,11 +701,15 @@ public sealed class AddOverseasSiteQueryServicesTests
         h.Persistence
             .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
             .Returns(true);
+        var holder = CaptureLatestResponse(h);
 
         var result = await ResumeAsync(h, Response(interimSites: [new(7, "001", new() { ["siteName"] = "New interim" })]));
 
         Assert.True(result.IsSuccess);
         Assert.Equal("New interim", saved!["interimSites"][0]["siteName"].AsString);
+        var answer = Assert.Single(holder!["latest"]["interimSiteChanges"].AsBsonArray);
+        Assert.Equal(7, answer["siteId"].AsInt32);
+        Assert.Equal("SN-0101", answer["siteNumber"].AsString);
         await h.Audit
             .Received(1)
             .AppendAsync(
@@ -723,23 +742,74 @@ public sealed class AddOverseasSiteQueryServicesTests
             },
         };
         var h = new Harness(item);
-        BsonDocument? latest = null;
-        h.Persistence
-            .SetPayloadFieldAsync(
-                Arg.Any<Guid>(),
-                "latestQueryResponse",
-                Arg.Do<BsonValue>(v => latest = v.AsBsonDocument),
-                Arg.Any<CancellationToken>()
-            )
-            .Returns(true);
+        var holder = CaptureLatestResponse(h);
 
         var result = await ResumeAsync(h, Response(interimSites: [new(7, "001", new() { ["siteName"] = "Newer interim" })]));
 
         Assert.True(result.IsSuccess);
-        var answer = Assert.Single(latest!["interimSiteChanges"].AsBsonArray);
-        Assert.Equal("001", answer["siteNumber"].AsString);
+        var answer = Assert.Single(holder!["latest"]["interimSiteChanges"].AsBsonArray);
+        Assert.Equal("SN-0101", answer["siteNumber"].AsString);
         Assert.Equal("Old interim", answer["changes"]["siteName"]["from"].AsString);
         Assert.Equal("Newer interim", answer["changes"]["siteName"]["to"].AsString);
+    }
+
+    // When both sides have an id, the id decides: a matching number does not make a different site the same one.
+    [Fact]
+    public async Task A_response_whose_id_differs_is_unmatched_even_when_its_number_matches()
+    {
+        var h = new Harness(QueriedItem());
+
+        await ResumeAsync(h, Response(interimSites: [new(99, "I-001", new() { ["siteName"] = "Someone else's" })]));
+
+        await h.Persistence
+            .Received(1)
+            .SetPayloadFieldAsync(
+                h.WorkItem!.Id,
+                "site",
+                Arg.Is<BsonValue>(v => v.AsBsonDocument["interimSites"].AsBsonArray[0]["siteName"] == "Old interim"),
+                Arg.Any<CancellationToken>()
+            );
+        await h.Audit
+            .Received(1)
+            .AppendAsync(
+                h.WorkItem.Id,
+                AddOverseasSiteResumeService.AuditAction,
+                AddOverseasSiteResumeService.AuditActionDisplayName,
+                Arg.Is<Dictionary<string, string?>>(d => d["unmatchedInterimSites"] == "I-001"),
+                s_user,
+                CancellationToken.None
+            );
+    }
+
+    // An earlier answer recorded without an id (or in another case) is the same site as a later one with it.
+    [Fact]
+    public async Task An_earlier_answer_recorded_without_an_id_merges_with_the_later_answer_to_that_site()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSites"][0]["siteName"] = "New interim";
+        item.Payload["latestQueryResponse"] = new BsonDocument
+        {
+            ["respondedAt"] = s_now.UtcDateTime,
+            ["siteChanges"] = new BsonDocument(),
+            ["interimSiteChanges"] = new BsonArray
+            {
+                new BsonDocument
+                {
+                    ["siteId"] = BsonNull.Value,
+                    ["siteNumber"] = "i-001",
+                    ["changes"] = new BsonDocument { ["siteName"] = new BsonDocument { ["from"] = "Old interim", ["to"] = "New interim" } },
+                },
+            },
+        };
+        var h = new Harness(item);
+        var holder = CaptureLatestResponse(h);
+
+        await ResumeAsync(h, Response(interimSites: [new(7, "I-001", new() { ["siteName"] = "Newer interim" })]));
+
+        var answer = Assert.Single(holder!["latest"]["interimSiteChanges"].AsBsonArray);
+        Assert.Equal(7, answer["siteId"].AsInt32);
+        Assert.Equal("I-001", answer["siteNumber"].AsString);
+        Assert.Equal("Old interim", answer["changes"]["siteName"]["from"].AsString);
     }
 
     // RA-667: an answer to an interim site the request adds corrects that addition's proposed details.
