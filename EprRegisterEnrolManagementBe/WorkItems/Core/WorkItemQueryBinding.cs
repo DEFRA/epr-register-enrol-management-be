@@ -53,6 +53,11 @@ internal static class WorkItemQueryBinding
     internal const string RegistrationNumberParam = "registrationNumber";
     internal const string OperatorOrganisationIdParam = "operatorOrganisationId";
 
+    // RA-863 (Case Management Submission reference filter): the work items of
+    // one submission. Validated as an exact id and, in addition, must be in
+    // the SUB format; see ValidateExactId.
+    internal const string SubmissionReferenceParam = "submissionReference";
+
     private static readonly string[] s_exactIdParams =
     [
         AccreditationNumberParam,
@@ -99,7 +104,8 @@ internal static class WorkItemQueryBinding
             Archived: ReadStrictBool(query, ArchivedParam).Value,
             AccreditationNumber: ReadString(query, AccreditationNumberParam),
             RegistrationNumber: ReadString(query, RegistrationNumberParam),
-            OperatorOrganisationId: ReadString(query, OperatorOrganisationIdParam));
+            OperatorOrganisationId: ReadString(query, OperatorOrganisationIdParam),
+            SubmissionReference: ReadString(query, SubmissionReferenceParam));
     }
 
     /// <summary>
@@ -121,6 +127,13 @@ internal static class WorkItemQueryBinding
         {
             ValidateExactId(query, errors, key);
         }
+        ValidateExactId(
+            query,
+            errors,
+            SubmissionReferenceParam,
+            SubmissionReferenceFormat.IsValid,
+            "a submission reference like SUB-2026-0001"
+        );
         ValidateSort(query, errors);
         return errors;
     }
@@ -171,11 +184,15 @@ internal static class WorkItemQueryBinding
     // RA-755: an exact-id parameter, when sent, is sent once and names an
     // id. Unlike q, a blank value is refused rather than ignored: the caller
     // asked for one record's work items, and dropping the filter would answer
-    // with every work item instead.
+    // with every work item instead. RA-863: a parameter with a known format
+    // (isWellFormed) must also match it once trimmed, or it is refused as
+    // "must be {formatDescription}".
     private static void ValidateExactId(
         IQueryCollection query,
         Dictionary<string, string[]> errors,
-        string key
+        string key,
+        Func<string, bool>? isWellFormed = null,
+        string? formatDescription = null
     )
     {
         if (!query.TryGetValue(key, out var values))
@@ -190,6 +207,7 @@ internal static class WorkItemQueryBinding
             "" => $"'{key}' must not be blank.",
             { Length: > MaxExactIdLength } => $"'{key}' must be {MaxExactIdLength} characters or fewer.",
             _ when value.Any(char.IsControl) => $"'{key}' must not contain control characters.",
+            _ when isWellFormed is not null && !isWellFormed(value) => $"'{key}' must be {formatDescription}.",
             _ => null,
         };
         if (problem is not null)

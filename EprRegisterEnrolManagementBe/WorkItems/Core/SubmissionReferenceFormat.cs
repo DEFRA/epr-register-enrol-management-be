@@ -16,6 +16,12 @@ public static partial class SubmissionReferenceFormat
     private static partial Regex Pattern();
 
     /// <summary>
+    /// True when <paramref name="value"/> is exactly a SUB-format reference,
+    /// with nothing before or after it.
+    /// </summary>
+    public static bool IsValid(string value) => Pattern().IsMatch(value);
+
+    /// <summary>
     /// The SUB-format values of <paramref name="values"/>, each once, newest
     /// first: year descending, then sequence descending, both compared as
     /// numbers, so <c>SUB-2026-10000</c> comes before <c>SUB-2026-9999</c>.

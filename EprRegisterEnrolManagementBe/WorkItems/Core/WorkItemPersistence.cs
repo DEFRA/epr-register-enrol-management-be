@@ -769,6 +769,13 @@ public sealed class WorkItemPersistence
             yield return StringEquals(builder, OperatorOrganisationIdPath, operatorOrganisationId);
         }
 
+        if (query.NormalisedSubmissionReference is { } submissionReference)
+        {
+            // RA-863: the work items of one submission, every per-site item of
+            // a split submission included; served by the partial index.
+            yield return SubmissionReferenceFilter(submissionReference);
+        }
+
         if (query.Assigned is { } assigned)
         {
             // Any assignee, or none.
