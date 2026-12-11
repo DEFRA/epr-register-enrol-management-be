@@ -800,9 +800,7 @@ internal sealed class AddOverseasSiteResumeService(
 
         foreach (var change in requested ?? [])
         {
-            var interim = change.ChangeId is null
-                ? interimSites?.OfType<BsonDocument>().FirstOrDefault(i => Matches(i, change))
-                : null;
+            var interim = change.ChangeId is null ? FindInterimSite(interimSites, change) : null;
             var target = change.ChangeId is { } changeId ? AddedInterimSite(site, changeId) : RequestedInterimSite(site, interim);
             if (target is null)
             {
@@ -870,6 +868,14 @@ internal sealed class AddOverseasSiteResumeService(
             { IsGuid: true } g => g.AsGuid,
             _ => null,
         };
+
+    // The whole list is searched by id before any number is tried, so a legacy site with no id and the same number,
+    // listed first, cannot take a change meant for the site that holds the id.
+    private static BsonDocument? FindInterimSite(BsonArray? interimSites, AddOverseasSiteInterimSiteChange change)
+    {
+        var sites = interimSites?.OfType<BsonDocument>().ToList() ?? [];
+        return (change.SiteId is { } id ? sites.Find(i => SiteIdOf(i) == id) : null) ?? sites.Find(i => Matches(i, change));
+    }
 
     private static bool Matches(BsonDocument interim, AddOverseasSiteInterimSiteChange change) =>
         SameInterimSite(change.SiteId, change.SiteNumber, SiteIdOf(interim), SiteNumberOf(interim));

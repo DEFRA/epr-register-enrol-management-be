@@ -781,6 +781,51 @@ public sealed class AddOverseasSiteQueryServicesTests
             );
     }
 
+    // The id is looked for across the whole list before any number is: a legacy interim site with no id and the same
+    // number, listed first, must not take a change meant for the site that has the id.
+    [Fact]
+    public async Task A_response_is_matched_on_an_id_anywhere_in_the_list_before_any_number()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSites"] = new BsonArray
+        {
+            new BsonDocument { ["siteNumber"] = "001", ["siteName"] = "Legacy, no id" },
+            new BsonDocument { ["siteId"] = 7, ["siteNumber"] = "SN-0101", ["siteName"] = "Has the id" },
+        };
+        var h = new Harness(item);
+        BsonDocument? saved = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        await ResumeAsync(h, Response(interimSites: [new(7, "001", new() { ["siteName"] = "Answered" })]));
+
+        Assert.Equal("Legacy, no id", saved!["interimSites"][0]["siteName"].AsString);
+        Assert.Equal("Answered", saved["interimSites"][1]["siteName"].AsString);
+    }
+
+    // With no site holding the id, the number still finds a legacy site that has none.
+    [Fact]
+    public async Task A_response_whose_id_no_site_holds_falls_back_to_the_number()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSites"] = new BsonArray
+        {
+            new BsonDocument { ["siteId"] = 8, ["siteNumber"] = "002", ["siteName"] = "Other site" },
+            new BsonDocument { ["siteNumber"] = "001", ["siteName"] = "Legacy, no id" },
+        };
+        var h = new Harness(item);
+        BsonDocument? saved = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        await ResumeAsync(h, Response(interimSites: [new(7, "001", new() { ["siteName"] = "Answered" })]));
+
+        Assert.Equal("Other site", saved!["interimSites"][0]["siteName"].AsString);
+        Assert.Equal("Answered", saved["interimSites"][1]["siteName"].AsString);
+    }
+
     // An earlier answer recorded without an id (or in another case) is the same site as a later one with it.
     [Fact]
     public async Task An_earlier_answer_recorded_without_an_id_merges_with_the_later_answer_to_that_site()
