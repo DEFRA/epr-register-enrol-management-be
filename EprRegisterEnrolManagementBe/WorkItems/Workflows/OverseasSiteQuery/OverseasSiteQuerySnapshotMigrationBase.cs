@@ -28,7 +28,7 @@ internal abstract class OverseasSiteQuerySnapshotMigrationBase(string typeId, st
     private const string Updated = "updated";
 
     // Frozen as literals, like the other snapshot migrations: a later change
-    // to the live type must not silently change what this v3 migration writes.
+    // to the live type must not silently change what a migration to the target version writes.
     private static readonly IReadOnlyList<WorkItemTransition> s_queryTransitions =
     [
         new("query-during-duly-making", QueryName, "submitted", Queried, false),
@@ -45,7 +45,6 @@ internal abstract class OverseasSiteQuerySnapshotMigrationBase(string typeId, st
         new("continue-review-during-assessment", ContinueReviewName, Updated, "assessment-in-progress", false),
         new("continue-review-during-decision", ContinueReviewName, Updated, "awaiting-decision", false),
     ];
-
 
     protected override bool NeedsMigration(WorkItem workItem) =>
         workItem.TemplateSnapshot is { } snapshot
