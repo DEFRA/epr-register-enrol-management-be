@@ -88,26 +88,36 @@ internal static class OrsIdCorrectionValidator
         var siteIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var site in workItem.Sites)
         {
-            if (site is null || string.IsNullOrWhiteSpace(site.SiteId))
+            var result = ValidateSite(site, workItem.WorkItemId, siteIds);
+            if (!result.IsValid)
             {
-                return Fail("site-id-required", "siteId", $"A site on work item {workItem.WorkItemId} has no siteId.");
+                return result;
             }
-            if (!siteIds.Add(site.SiteId))
-            {
-                return Fail("duplicate-site", "siteId", $"Site {site.SiteId} is listed twice on work item {workItem.WorkItemId}.");
-            }
-            if (string.IsNullOrWhiteSpace(site.FromOrsId))
-            {
-                return Fail("from-ors-id-required", "fromOrsId", $"Site {site.SiteId} has no fromOrsId.");
-            }
-            if (string.IsNullOrWhiteSpace(site.ToOrsId) || site.ToOrsId.Length > MaxOrsIdLength)
-            {
-                return Fail(
-                    "to-ors-id-invalid",
-                    "toOrsId",
-                    $"Site {site.SiteId}'s toOrsId must be given, in {MaxOrsIdLength} characters or fewer."
-                );
-            }
+        }
+        return Result.Valid;
+    }
+
+    private static Result ValidateSite(OrsIdCorrectionSite? site, Guid workItemId, HashSet<string> seen)
+    {
+        if (site is null || string.IsNullOrWhiteSpace(site.SiteId))
+        {
+            return Fail("site-id-required", "siteId", $"A site on work item {workItemId} has no siteId.");
+        }
+        if (!seen.Add(site.SiteId))
+        {
+            return Fail("duplicate-site", "siteId", $"Site {site.SiteId} is listed twice on work item {workItemId}.");
+        }
+        if (string.IsNullOrWhiteSpace(site.FromOrsId))
+        {
+            return Fail("from-ors-id-required", "fromOrsId", $"Site {site.SiteId} has no fromOrsId.");
+        }
+        if (string.IsNullOrWhiteSpace(site.ToOrsId) || site.ToOrsId.Length > MaxOrsIdLength)
+        {
+            return Fail(
+                "to-ors-id-invalid",
+                "toOrsId",
+                $"Site {site.SiteId}'s toOrsId must be given, in {MaxOrsIdLength} characters or fewer."
+            );
         }
         return Result.Valid;
     }

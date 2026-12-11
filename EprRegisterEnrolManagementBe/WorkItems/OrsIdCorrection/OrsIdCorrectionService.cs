@@ -79,15 +79,7 @@ internal sealed class OrsIdCorrectionService(
 
         if (loaded.Any(l => l.Item is null || l.Plan!.Conflict is not null))
         {
-            var refused = loaded
-                .Select(l =>
-                    l.Item is null
-                        ? new OrsIdCorrectionOutcome(l.Request.WorkItemId, OrsIdCorrectionOutcomes.NotFound, $"No work item exists with id '{l.Request.WorkItemId}'.")
-                        : l.Plan!.Conflict is { } conflict
-                            ? new OrsIdCorrectionOutcome(l.Request.WorkItemId, OrsIdCorrectionOutcomes.Conflict, conflict)
-                            : new OrsIdCorrectionOutcome(l.Request.WorkItemId, OrsIdCorrectionOutcomes.NotApplied)
-                )
-                .ToList();
+            var refused = loaded.Select(l => RefusedOutcome(l.Request.WorkItemId, l.Item, l.Plan)).ToList();
             logger.LogWarning(
                 "ORS ID correction refused; nothing written. {Refused} of {Total} work items could not be corrected.",
                 refused.Count(o => o.Outcome is OrsIdCorrectionOutcomes.NotFound or OrsIdCorrectionOutcomes.Conflict),
@@ -123,7 +115,7 @@ internal sealed class OrsIdCorrectionService(
     )
     {
         var id = workItemRequest.WorkItemId;
-        for (var attempt = 1; ; attempt++)
+        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             if (plan.Conflict is not null)
             {
@@ -152,11 +144,7 @@ internal sealed class OrsIdCorrectionService(
 
             if (attempt == MaxAttempts)
             {
-                return new OrsIdCorrectionOutcome(
-                    id,
-                    OrsIdCorrectionOutcomes.Conflict,
-                    $"Work item {id} kept changing while it was being corrected."
-                );
+                break;
             }
 
             var reread = await persistence.GetByIdAsync(id, cancellationToken);
@@ -167,6 +155,23 @@ internal sealed class OrsIdCorrectionService(
             item = reread;
             plan = PlanFor(item, workItemRequest.Sites!);
         }
+        return new OrsIdCorrectionOutcome(
+            id,
+            OrsIdCorrectionOutcomes.Conflict,
+            $"Work item {id} kept changing while it was being corrected."
+        );
+    }
+
+    // Why the batch was refused, for one work item: missing, in conflict, or fine but not applied.
+    private static OrsIdCorrectionOutcome RefusedOutcome(Guid workItemId, WorkItem? item, Plan? plan)
+    {
+        if (item is null)
+        {
+            return new OrsIdCorrectionOutcome(workItemId, OrsIdCorrectionOutcomes.NotFound, $"No work item exists with id '{workItemId}'.");
+        }
+        return plan!.Conflict is { } conflict
+            ? new OrsIdCorrectionOutcome(workItemId, OrsIdCorrectionOutcomes.Conflict, conflict)
+            : new OrsIdCorrectionOutcome(workItemId, OrsIdCorrectionOutcomes.NotApplied);
     }
 
     /// <summary>
@@ -192,7 +197,7 @@ internal sealed class OrsIdCorrectionService(
                 continue;
             }
 
-            var current = match.Site.TryGetValue("orsId", out var orsId) && orsId.IsString ? orsId.AsString : null;
+            var current = StringOrNull(match.Site, "orsId");
             if (current == site.ToOrsId)
             {
                 continue;
@@ -204,25 +209,29 @@ internal sealed class OrsIdCorrectionService(
                     $"Site {site.SiteId} on work item {item.Id} holds '{current}', not '{site.FromOrsId}' or '{site.ToOrsId}'."
                 );
             }
-            // Written only while this position still holds what was read here, whether or not the version moved.
-            var expected = new Dictionary<string, BsonValue> { [$"{match.Path}.orsId"] = site.FromOrsId! };
-            if (!singleSite && match.Site.TryGetValue("siteId", out var storedSiteId))
-            {
-                expected[$"{match.Path}.siteId"] = storedSiteId;
-            }
-            changes.Add(
-                new SiteChange(
-                    SiteIdOf(match.Site),
-                    $"{match.Path}.orsId",
-                    site.FromOrsId!,
-                    site.ToOrsId!,
-                    StringOrNull(match.Site, "siteName"),
-                    StringOrNull(match.Site, "country"),
-                    expected
-                )
-            );
+            changes.Add(ChangeFor(match.Path, match.Site, site, singleSite));
         }
         return new Plan(changes, null);
+    }
+
+    // The change to one held site, written only while that position still holds what was read there (its ORS ID,
+    // and for an array position its site id), whether or not the work item's version moved.
+    private static SiteChange ChangeFor(string path, BsonDocument held, OrsIdCorrectionSite site, bool singleSite)
+    {
+        var expected = new Dictionary<string, BsonValue> { [$"{path}.orsId"] = site.FromOrsId! };
+        if (!singleSite && held.TryGetValue("siteId", out var storedSiteId))
+        {
+            expected[$"{path}.siteId"] = storedSiteId;
+        }
+        return new SiteChange(
+            SiteIdOf(held),
+            $"{path}.orsId",
+            site.FromOrsId!,
+            site.ToOrsId!,
+            StringOrNull(held, "siteName"),
+            StringOrNull(held, "country"),
+            expected
+        );
     }
 
     private const string SingleSitePath = "payload.site";
