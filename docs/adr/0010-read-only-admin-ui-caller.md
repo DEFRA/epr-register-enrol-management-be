@@ -1,7 +1,7 @@
 # ADR-0010: The Admin UI is a read-only caller
 
 **Date:** 2026-11-25
-**Status:** Accepted, amended by RA-752 (see amendment below)
+**Status:** Accepted, amended by RA-752 and RA-863 (see amendments below)
 **Issue:** RA-751 (epic RA-639, Production Support "Admin UI")
 
 ## Context
@@ -200,3 +200,26 @@ prior-year data ReEx has no record of, `502 reex-unavailable` for each ReEx
 failure (the timeout through the real `HttpClient` timeout), `405` for a
 method an opened route does not map, and is still refused on writes.
 `HttpReExAccreditationClientTests` cover each ReEx outcome.
+
+## Amendment: RA-863 (2026-12-11)
+
+RA-863 opts `GET /work-items/submission-references` in to
+`ReadOnlyCallerAllowed`. It returns the options for the Submission reference
+filter, and `GET /work-items?submissionReference=` applies that filter. The
+list is already open to read-only callers (decision 3), so it accepts the
+filter from the Admin UI. Opening the options route on the same policy lets
+case management search build the same filter. Otherwise a read-only caller
+could filter by reference but could not list the references it may filter by.
+RA-863's spec decided this: "Access policy: the same as `GET /work-items`
+(read-only callers allowed, per ADR-0010)", for the story "As a read-only
+caller (Admin UI), I want the reference filter and reference list available
+on the same access policy as the work-items list". The Admin UI does not call
+the route yet.
+
+The route returns only `SUB-yyyy-nnnn` strings, with no work item, submitter
+or operator data attached, so it does not weaken decision 5's projection.
+
+Nothing else in this ADR changes. Verification:
+`ClientIdAuthenticationAdminUiCallerTests` signs a GET to the route as the
+Admin UI, and its routing-table assertion now lists the route among the
+endpoints opened to read-only callers.

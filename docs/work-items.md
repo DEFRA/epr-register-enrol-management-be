@@ -900,7 +900,7 @@ these and nothing else:
 | --- | --- | --- | --- |
 | `GET /work-items` | RA-751 | Case management search | Projected items (below) |
 | `GET /work-items/re-accreditation/states` | RA-751 | State names and push kinds for search | Same as every caller |
-| `GET /work-items/submission-references` | RA-863 | None yet (opened on the list's policy) | Same as every caller |
+| `GET /work-items/submission-references` | RA-863 | Not called yet. Opened with `GET /work-items` so case management search can offer the same Submission reference filter, which the list already accepts from read-only callers (ADR-0010 RA-863 amendment) | Same as every caller |
 | `GET /work-items/{id}` | RA-752 | Work item page: Document tab and Regulator view | The full `WorkItemResponse`, same as every caller |
 | `GET /work-items/re-accreditation/{id}/prior-year` | RA-752 | Work item page: Regulator view's prior-year section | Same as every caller |
 
