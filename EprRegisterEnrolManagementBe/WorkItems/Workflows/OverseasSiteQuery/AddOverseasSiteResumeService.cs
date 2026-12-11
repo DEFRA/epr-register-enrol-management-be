@@ -267,6 +267,8 @@ internal sealed class AddOverseasSiteResumeService(
 
     private const string InterimSiteChangesField = "interimSiteChanges";
 
+    private const string ProposedField = "proposed";
+
     private const string RejectedLoadsWireField = "rejectedLoadsArrangements";
 
     private const string RepatriatedLoadsPayloadField = "repatriatedLoads";
@@ -355,13 +357,18 @@ internal sealed class AddOverseasSiteResumeService(
             );
         }
 
-        var siteChanges = ApplyChanges(site, request.Site);
-        var interimChanges = ApplyInterimSiteChanges(site, request.InterimSites, out var unmatchedInterimSites);
+        // RA-856: an ORS update keeps the submitted values; the response's changes are worked out against a copy and
+        // recorded on latestQueryResponse only.
+        var separate = queryTypes.StoresResponseSeparately(workItem.TypeId);
+        var working = separate ? EffectiveSite(site) : site;
+        var siteChanges = ApplyChanges(working, request.Site);
+        var interimChanges = ApplyInterimSiteChanges(working, request.InterimSites, out var unmatchedInterimSites);
         // A retry after a failed transition finds the payload already updated, so
         // the diff above is empty: carry the original "from" values over from the
-        // response stamped earlier in this same query round.
+        // response stamped earlier in this same query round. (Not for a separately stored
+        // response: the submitted values never change, so the diff is always complete.)
         var priorResponse = PriorResponseThisRound(workItem, queryEntry);
-        if (priorResponse is not null)
+        if (priorResponse is not null && !separate)
         {
             siteChanges = MergeChanges(priorResponse.GetValue("siteChanges", null) as BsonDocument, siteChanges);
             interimChanges = MergeInterimChanges(priorResponse.GetValue(InterimSiteChangesField, null) as BsonArray, interimChanges);
@@ -454,24 +461,26 @@ internal sealed class AddOverseasSiteResumeService(
             return NoOpReplay(workItem);
         }
 
-        var siteChanges = ApplyChanges(site, request.Site);
-        var interimChanges = ApplyInterimSiteChanges(site, request.InterimSites, out var unmatchedInterimSites);
+        var separate = queryTypes.StoresResponseSeparately(workItem.TypeId);
+        var working = separate ? EffectiveSite(site) : site;
+        var siteChanges = ApplyChanges(working, request.Site);
+        var interimChanges = ApplyInterimSiteChanges(working, request.InterimSites, out var unmatchedInterimSites);
         var newFileCount = AppendBesFiles(site, request.BesEvidenceFiles);
         var queryEntry = FindQueryEntry(workItem);
         var priorResponse = queryEntry is null ? null : PriorResponseThisRound(workItem, queryEntry);
         var removedFileIds = RemoveBesFiles(site, request.RemovedBesFileIds, StampedBesFileIds(priorResponse));
-        if (
-            siteChanges.Count == 0
-            && interimChanges.All(c => c.Changes.Count == 0)
-            && newFileCount == 0
-            && removedFileIds.Count == 0
-        )
+        // RA-856: a separately stored response never changes the submitted values, so a replay adds nothing when it
+        // records the same changes as the response already stamped.
+        var addsNothing = separate
+            ? SameAsPrior(priorResponse, siteChanges, interimChanges)
+            : siteChanges.Count == 0 && interimChanges.All(c => c.Changes.Count == 0);
+        if (addsNothing && newFileCount == 0 && removedFileIds.Count == 0)
         {
             return NoOpReplay(workItem);
         }
 
         // Keep the original "from" values of this query round (the earlier response already applied some).
-        if (priorResponse is not null)
+        if (priorResponse is not null && !separate)
         {
             siteChanges = MergeChanges(priorResponse.GetValue("siteChanges", null) as BsonDocument, siteChanges);
             interimChanges = MergeInterimChanges(priorResponse.GetValue(InterimSiteChangesField, null) as BsonArray, interimChanges);
@@ -914,18 +923,7 @@ internal sealed class AddOverseasSiteResumeService(
                 ["role"] = request.ResponderContactDetails?.Role,
             },
             ["siteChanges"] = ChangesToBson(siteChanges),
-            [InterimSiteChangesField] = new BsonArray(
-                interimChanges.Select(c =>
-                    new BsonDocument
-                    {
-                        [SiteIdField] = c.SiteId is { } siteId ? new BsonInt32(siteId) : BsonNull.Value,
-                        ["siteNumber"] = Text(c.SiteNumber),
-                        ["changes"] = ChangesToBson(c.Changes),
-                    }
-                    // RA-667: only on an interim site the request adds.
-                    .Add("changeId", c.ChangeId?.ToString(), c.ChangeId is not null)
-                )
-            ),
+            [InterimSiteChangesField] = InterimChangesToBson(interimChanges),
             ["besEvidenceFiles"] = new BsonArray(
                 (request.BesEvidenceFiles ?? [])
                 .Where(f => request.RemovedBesFileIds?.Contains(f.FileId) != true)
@@ -956,10 +954,52 @@ internal sealed class AddOverseasSiteResumeService(
 
     private static BsonValue Text(string? value) => value is null ? BsonNull.Value : new BsonString(value);
 
+    private static BsonArray InterimChangesToBson(List<InterimSiteChange> interimChanges) =>
+        new(
+            interimChanges.Select(c =>
+                new BsonDocument
+                {
+                    [SiteIdField] = c.SiteId is { } siteId ? new BsonInt32(siteId) : BsonNull.Value,
+                    ["siteNumber"] = Text(c.SiteNumber),
+                    ["changes"] = ChangesToBson(c.Changes),
+                }
+                // RA-667: only on an interim site the request adds.
+                .Add("changeId", c.ChangeId?.ToString(), c.ChangeId is not null)
+            )
+        );
+
+    /// <summary>
+    /// RA-856: the site as the request leaves it: the proposed values (an ORS update's) laid over the ORS's own, on a
+    /// copy. Changes are worked out against it and never written back, so the submitted values stay as sent.
+    /// </summary>
+    private static BsonDocument EffectiveSite(BsonDocument site)
+    {
+        var effective = site.DeepClone().AsBsonDocument;
+        if (effective.TryGetValue(ProposedField, out var proposed) && proposed is BsonDocument proposedValues)
+        {
+            foreach (var element in proposedValues)
+            {
+                effective[element.Name] = element.Value;
+            }
+        }
+
+        return effective;
+    }
+
+    /// <summary>RA-856: whether the changes are exactly those of the response stamped earlier this query round.</summary>
+    private static bool SameAsPrior(
+        BsonDocument? prior,
+        Dictionary<string, FieldChange> siteChanges,
+        List<InterimSiteChange> interimChanges
+    ) =>
+        prior is not null
+        && ChangesToBson(siteChanges).Equals(prior.GetValue("siteChanges", null))
+        && InterimChangesToBson(interimChanges).Equals(prior.GetValue(InterimSiteChangesField, null));
+
     private static BsonDocument ChangesToBson(Dictionary<string, FieldChange> changes)
     {
         var document = new BsonDocument();
-        foreach (var (field, change) in changes)
+        foreach (var (field, change) in changes.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             document[field] = new BsonDocument
             {

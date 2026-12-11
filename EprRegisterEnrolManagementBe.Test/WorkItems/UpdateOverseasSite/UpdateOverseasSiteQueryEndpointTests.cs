@@ -1,0 +1,251 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using EprRegisterEnrolManagementBe.Test.TestSupport;
+using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
+using MongoDB.Bson;
+using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
+
+namespace EprRegisterEnrolManagementBe.Test.WorkItems.UpdateOverseasSite;
+
+/// <summary>
+/// RA-856: a regulator can query an ORS update (approved or registered) before or after duly making it, as an add-ORS
+/// (RA-698), and the operator backend answers through the type's own resume route. The response is stored beside the
+/// update's submitted values, not over them, and the caseworker then continues the review. Driven through the real
+/// ASP.NET pipeline with a fake push adapter, against ephemeral MongoDB.
+/// </summary>
+public sealed class UpdateOverseasSiteQueryEndpointTests(MongoIntegrationFixture fixture)
+{
+    private const string Reason = "Please confirm the new site name.";
+    private static readonly Guid s_addedInterimChangeId = Guid.Parse("3b0f4c52-1d7e-4a39-8a6b-5e2c9d1f7a10");
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static async Task<Guid> SubmitAsync(HttpClient client, string operatorRequestId, bool registered)
+    {
+        var body = UpdateOverseasSiteSubmissions.Body(operatorRequestId, siteCount: 1, registered: registered);
+        if (!registered)
+        {
+            // The added interim site is answered by the id of its add change.
+            body["payload"]!["sites"]![0]!["interimSiteChanges"]![1]!["changeId"] = s_addedInterimChangeId.ToString();
+        }
+
+        var response = await client.PostAsJsonAsync("/work-items", body, Ct);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        return created.GetProperty("workItems").EnumerateArray().Single().GetProperty("id").GetGuid();
+    }
+
+    private static Task<HttpResponseMessage> PostQueryAsync(HttpClient client, Guid id) =>
+        client.PostAsJsonAsync($"/work-items/{id}/query", new { reason = Reason }, Ct);
+
+    private static Task<HttpResponseMessage> PostResumeAsync(HttpClient client, Guid id, object body) =>
+        client.PostAsJsonAsync($"/work-items/update-overseas-site/{id}/resume-from-query", body, Ct);
+
+    private static object ResumeBody(
+        object? site = null,
+        object? interimSites = null,
+        object? besEvidenceFiles = null
+    ) =>
+        new
+        {
+            responderContactDetails = new { fullName = "Ada Operator", email = "ada@example.test", role = "Director" },
+            submittedAt = DateTime.UtcNow,
+            site = site ?? new { siteName = "Corrected site name" },
+            interimSites = interimSites ?? Array.Empty<object>(),
+            besEvidenceFiles = besEvidenceFiles ?? Array.Empty<object>(),
+        };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_update_is_queried_before_duly_making_and_the_note_is_pushed(bool registered)
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, $"update-query-submitted-{registered}", registered);
+
+        var response = await PostQueryAsync(client, id);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+        Assert.Equal("queried", item.StateId);
+        Assert.Equal(
+            "query-during-duly-making",
+            Assert.Single(item.AuditLog, a => a.Action == "application-queried").Details["actionId"]
+        );
+        Assert.Equal([(id, Reason)], factory.QueryPushes);
+        Assert.Empty(factory.Pushes);
+    }
+
+    [Fact]
+    public async Task A_duly_made_update_is_queried_and_resumes_to_assessment()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "update-query-duly-made", registered: false);
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
+        await factory.DrainBackgroundQueueAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+
+        var resumed = await PostResumeAsync(client, id, ResumeBody());
+
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.Equal("assessment-in-progress", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_response_is_stored_beside_the_submitted_update_and_the_review_continues_to_approval(
+        bool registered
+    )
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, $"update-query-resume-{registered}", registered);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+
+        var resumed = await PostResumeAsync(
+            client,
+            id,
+            ResumeBody(
+                site: new { siteName = "Corrected site name" },
+                interimSites: registered
+                    ? null
+                    : new[] { new { changeId = s_addedInterimChangeId, changes = new { siteName = "Corrected interim" } } }
+            )
+        );
+
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        var updated = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        Assert.Equal("updated", updated.StateId);
+        var site = updated.Payload["site"].AsBsonDocument;
+        // The submitted update is as sent: the response is not written over it.
+        Assert.Equal("Overseas site 1", site["siteName"].AsString);
+        Assert.Equal("Renamed site 1", site["proposed"]["siteName"].AsString);
+        Assert.Equal("New Manager", site["proposed"]["contactName"].AsString);
+        // It is recorded beside it, against the proposed value.
+        var latest = updated.Payload["latestQueryResponse"].AsBsonDocument;
+        var siteName = latest["siteChanges"]["siteName"].AsBsonDocument;
+        Assert.Equal("Renamed site 1", siteName["from"].AsString);
+        Assert.Equal("Corrected site name", siteName["to"].AsString);
+        Assert.False(latest["siteChanges"].AsBsonDocument.Contains("contactName"));
+        if (!registered)
+        {
+            Assert.Equal("New interim 1", site["interimSiteChanges"][1]["proposed"]["siteName"].AsString);
+            var interim = latest["interimSiteChanges"][0].AsBsonDocument;
+            Assert.Equal(s_addedInterimChangeId.ToString(), interim["changeId"].AsString);
+            Assert.Equal("New interim 1", interim["changes"]["siteName"]["from"].AsString);
+            Assert.Equal("Corrected interim", interim["changes"]["siteName"]["to"].AsString);
+        }
+
+        Assert.Single(updated.AuditLog, a => a.Action == "query-responded");
+
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsync($"/work-items/{id}/continue-review", content: null, Ct)).StatusCode
+        );
+        Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+        // Each transition is pushed in the background, and each push's audit entry is a write; drain the queue
+        // before the next write, or it races it to a 409.
+        await factory.DrainBackgroundQueueAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, Ct)).StatusCode);
+        await factory.DrainBackgroundQueueAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostStartAssessmentAsync(client, id, Ct)).StatusCode);
+        await factory.DrainBackgroundQueueAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "approved", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_repeated_response_is_a_no_op_and_a_differing_one_replaces_the_recorded_changes()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "update-query-replay", registered: false);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostResumeAsync(client, id, ResumeBody())).StatusCode);
+
+        // The operator backend retries a resume it did not see succeed: the same response adds nothing.
+        Assert.Equal(HttpStatusCode.OK, (await PostResumeAsync(client, id, ResumeBody())).StatusCode);
+        var item = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        Assert.Single(item.AuditLog, a => a.Action == "query-responded");
+
+        // A fuller response replaces the recorded changes, with the original "from" still the proposed value.
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await PostResumeAsync(client, id, ResumeBody(site: new { siteName = "Second correction" }))).StatusCode
+        );
+        item = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        Assert.Equal(2, item.AuditLog.Count(a => a.Action == "query-responded"));
+        var siteName = item.Payload["latestQueryResponse"]["siteChanges"]["siteName"].AsBsonDocument;
+        Assert.Equal("Renamed site 1", siteName["from"].AsString);
+        Assert.Equal("Second correction", siteName["to"].AsString);
+        Assert.Equal("Renamed site 1", item.Payload["site"]["proposed"]["siteName"].AsString);
+    }
+
+    [Fact]
+    public async Task A_new_BES_file_is_added_to_the_site_and_recorded_on_the_response()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "update-query-bes", registered: false);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+
+        var resumed = await PostResumeAsync(
+            client,
+            id,
+            ResumeBody(besEvidenceFiles: new[] { new { fileId = "file-9", filename = "bes.pdf", s3Key = "bes/file-9.pdf" } })
+        );
+
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        var item = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        Assert.Equal(["file-9"], item.Payload["site"]["besEvidence"]["files"].AsBsonArray.Select(f => f["fileId"].AsString));
+        Assert.Equal("file-9", item.Payload["latestQueryResponse"]["besEvidenceFiles"][0]["fileId"].AsString);
+    }
+
+    [Theory]
+    [InlineData("country")]
+    [InlineData("operationCodes")]
+    public async Task A_response_that_changes_a_locked_field_is_a_400(string field)
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, $"update-query-locked-{field}", registered: false);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+
+        var response = await PostResumeAsync(
+            client,
+            id,
+            ResumeBody(site: new Dictionary<string, string> { [field] = "x" })
+        );
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("queried", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+    }
+
+    [Fact]
+    public async Task An_update_is_not_resumed_through_another_types_route()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "update-query-wrong-route", registered: false);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/add-overseas-site/{id}/resume-from-query",
+            ResumeBody(),
+            Ct
+        );
+
+        Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("queried", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+    }
+}
