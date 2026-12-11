@@ -121,6 +121,15 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Core;
 /// <c>SUB-{yyyy}-{sequence}</c> format (<see cref="SubmissionReferenceFormat"/>),
 /// so the filter is never dropped. Served by the partial index on the field.
 /// </param>
+/// <param name="ApplicationReference">
+/// RA-863: Case Management's Application reference search. Matched
+/// case-insensitively as a substring (regex characters literal) of
+/// <c>payload.applicationReference</c> (e.g. <c>IYC-ORS-…</c>, <c>AP…</c>) OR
+/// <c>payload.submissionReference</c> (<c>SUB-…</c>), so a full submission
+/// reference lists every per-site work item of a split submission. Lenient
+/// like <paramref name="Organisation"/>: the first value is used, trimmed, and
+/// a blank value is no filter. Unindexed, like <paramref name="Organisation"/>.
+/// </param>
 public sealed record WorkItemQuery(
     IReadOnlyCollection<string>? TypeIds = null,
     IReadOnlyCollection<string>? StateIds = null,
@@ -147,7 +156,8 @@ public sealed record WorkItemQuery(
     string? AccreditationNumber = null,
     string? RegistrationNumber = null,
     string? OperatorOrganisationId = null,
-    string? SubmissionReference = null)
+    string? SubmissionReference = null,
+    string? ApplicationReference = null)
 {
     /// <summary>
     /// RA-739: the typeIds this query restricts to, or <c>null</c> for any
@@ -222,6 +232,10 @@ public sealed record WorkItemQuery(
     /// <summary>RA-863: trimmed <see cref="SubmissionReference"/>, or <c>null</c> if blank/whitespace.</summary>
     public string? NormalisedSubmissionReference =>
         string.IsNullOrWhiteSpace(SubmissionReference) ? null : SubmissionReference.Trim();
+
+    /// <summary>RA-863: trimmed <see cref="ApplicationReference"/>, or <c>null</c> if blank/whitespace.</summary>
+    public string? NormalisedApplicationReference =>
+        string.IsNullOrWhiteSpace(ApplicationReference) ? null : ApplicationReference.Trim();
 
     /// <summary>Trimmed assignee id, or <c>null</c> if blank/whitespace.</summary>
     public string? NormalisedAssigneeId =>

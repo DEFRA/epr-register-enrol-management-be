@@ -29,6 +29,11 @@ internal static class WorkItemQueryBinding
     // RA-324 (Applications page) filter + sort params.
     internal const string MaterialParam = "material";
     internal const string OrganisationParam = "organisation";
+
+    // RA-863 (Case Management Application reference search). Lenient like
+    // organisation: first value, trimmed, blank is no filter, never a 400.
+    internal const string ApplicationReferenceParam = "applicationReference";
+
     internal const string SortParam = "sort";
     internal const string SortDirectionParam = "dir";
 
@@ -105,7 +110,8 @@ internal static class WorkItemQueryBinding
             AccreditationNumber: ReadString(query, AccreditationNumberParam),
             RegistrationNumber: ReadString(query, RegistrationNumberParam),
             OperatorOrganisationId: ReadString(query, OperatorOrganisationIdParam),
-            SubmissionReference: ReadString(query, SubmissionReferenceParam));
+            SubmissionReference: ReadString(query, SubmissionReferenceParam),
+            ApplicationReference: ReadString(query, ApplicationReferenceParam));
     }
 
     /// <summary>

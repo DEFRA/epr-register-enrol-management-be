@@ -592,6 +592,11 @@ public sealed class WorkItemPersistence
             );
         }
 
+        if (ApplicationReferenceClause(builder, query.NormalisedApplicationReference) is { } applicationReference)
+        {
+            clauses.Add(applicationReference);
+        }
+
         // RA-324: material filter (multi-select). payload.material stores a
         // single lowercase token (plastic/glass/paper/steel/wood/aluminium/
         // fibre); match each requested value case-insensitively as an exact
@@ -705,6 +710,28 @@ public sealed class WorkItemPersistence
             "exporter"
         );
         return wantsExporter ? exporterFilter : builder.Not(exporterFilter);
+    }
+
+    // RA-863: Case Management's Application reference search. The needle is
+    // matched case-insensitively as a substring (escaped, so regex characters
+    // are literal) of the application reference OR the submission reference,
+    // so a full SUB reference lists every per-site item of a split submission.
+    // Unindexed, like the RA-324 organisation search; null when blank.
+    private static FilterDefinition<WorkItem>? ApplicationReferenceClause(
+        FilterDefinitionBuilder<WorkItem> builder,
+        string? applicationReference
+    )
+    {
+        if (applicationReference is null)
+        {
+            return null;
+        }
+
+        var contains = ContainsRegex(applicationReference);
+        return builder.Or(
+            builder.Regex(ApplicationReferencePath, contains),
+            builder.Regex(SubmissionReferencePath, contains)
+        );
     }
 
     // Extracted from BuildFilter (S3776): case-insensitive substring on
