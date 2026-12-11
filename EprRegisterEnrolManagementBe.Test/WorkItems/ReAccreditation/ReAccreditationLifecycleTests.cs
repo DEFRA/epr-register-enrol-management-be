@@ -105,6 +105,8 @@ public class ReAccreditationLifecycleTests
                 ["operatorOrganisationId"] = "500027",
                 ["operatorApplicationId"] = "APP-500027",
                 ["nation"] = "England",
+                // RA-893: a payment date is taken only for a charged work item.
+                ["chargeAmountPence"] = 327600,
             },
             TemplateSnapshot = WorkItemTemplateSnapshot.Capture(type),
             TemplateVersion = type.TemplateVersion,

@@ -165,7 +165,6 @@ internal static class StandardLifecycleEndpoints
             );
         }
 
-        var related = await RelatedWorkItemsAsync(workItem, persistence, strategies, cancellationToken);
         // RA-720: a card payment already confirmed by GOV.UK Pay supplies the payment date, so none is asked for.
         var takesPaymentDate = strategy.TakesPaymentDate(workItem);
         var cardPayment = takesPaymentDate ? CardPaymentDetails.Read(workItem.Payload) : null;
@@ -174,7 +173,6 @@ internal static class StandardLifecycleEndpoints
                 id,
                 strategy.ReadChargePence(workItem),
                 takesPaymentDate && cardPayment is null,
-                related,
                 cardPayment is null
                     ? null
                     : new DulyMakeCardPaymentResponse(
@@ -223,32 +221,6 @@ internal static class StandardLifecycleEndpoints
         return result.FailureCode == WorkItemActionFailureCode.WorkItemNotFound
             ? TypedResults.NotFound()
             : StandardLifecycleProblems.ServiceFailure(result, CardPaymentProblemTitle);
-    }
-
-    /// <summary>
-    /// RA-495: every work item created from the same submission as
-    /// <paramref name="workItem"/>, itself included (one per site, matched on
-    /// <c>payload.submissionReference</c>, in reference order), so the
-    /// caseworker can see the whole payment (user decision 2026-11-18, as in
-    /// Figma). Empty for a work item with no submission reference. Each
-    /// item's charge comes from its own type's charge source.
-    /// </summary>
-    private static async Task<IReadOnlyList<RelatedWorkItemResponse>> RelatedWorkItemsAsync(
-        WorkItem workItem,
-        IWorkItemPersistence persistence,
-        StandardLifecycleStrategies strategies,
-        CancellationToken cancellationToken
-    )
-    {
-        if (!SubmissionPayload.TryReadSubmissionReference(workItem.Payload, out var reference))
-        {
-            return [];
-        }
-
-        var siblings = await persistence.FindBySubmissionReferenceAsync(reference, cancellationToken);
-        return siblings
-            .Select(sibling => RelatedWorkItemResponse.From(sibling, strategies.Find(sibling.TypeId)))
-            .ToList();
     }
 
     /// <summary>
@@ -453,15 +425,15 @@ internal sealed record StandardDecisionRequest(string? Outcome, string? Effectiv
 /// <summary>
 /// RA-495: <c>GET /work-items/{id}/duly-make</c>: the charge, in pence, the
 /// caseworker matches the payment against (null when the work item carries
-/// none), whether the duly make takes a payment date (false for a type that is
-/// never charged, so the page asks for none), and every work item from the
-/// same submission, itself included.
+/// none), and whether the duly make takes a payment date (false when this work
+/// item has no charge of its own, so the page asks for none). RA-893: it no
+/// longer lists the other work items from the same submission; the Related
+/// change requests tab (<see cref="RelatedWorkItemsEndpoints"/>) does.
 /// </summary>
 internal sealed record DulyMakeDetailsResponse(
     Guid WorkItemId,
     int? ChargePence,
     bool TakesPaymentDate,
-    IReadOnlyList<RelatedWorkItemResponse> RelatedWorkItems,
     DulyMakeCardPaymentResponse? CardPayment = null
 );
 
