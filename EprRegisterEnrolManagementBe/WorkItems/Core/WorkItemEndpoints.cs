@@ -69,6 +69,13 @@ public static class WorkItemEndpoints
             .WithName("ListWorkItems")
             .RequireAuthorization(CallerAccessPolicies.ReadOnlyCallerAllowed);
 
+        // RA-863: the Submission reference filter's options. On the list's
+        // policy, so read-only callers (the Admin UI) may read them too.
+        group
+            .MapGet("/submission-references", GetSubmissionReferences)
+            .WithName("ListSubmissionReferences")
+            .RequireAuthorization(CallerAccessPolicies.ReadOnlyCallerAllowed);
+
         group
             .MapPost("/{id:guid}/actions/{actionId}", ApplyAction)
             .WithName("ApplyWorkItemAction")
@@ -584,6 +591,22 @@ public static class WorkItemEndpoints
 
         return TypedResults.Ok(
             new WorkItemListResponse(items, page.TotalCount, page.Page, page.PageSize)
+        );
+    }
+
+    /// <summary>
+    /// RA-863: <c>GET /work-items/submission-references</c>. Every distinct
+    /// submission reference across all work items (any state, archived
+    /// included), newest first, leaving out values not in the SUB format.
+    /// </summary>
+    internal static async Task<Ok<SubmissionReferencesResponse>> GetSubmissionReferences(
+        [FromServices] IWorkItemPersistence persistence,
+        CancellationToken cancellationToken
+    )
+    {
+        var references = await persistence.ListSubmissionReferencesAsync(cancellationToken);
+        return TypedResults.Ok(
+            new SubmissionReferencesResponse(SubmissionReferenceFormat.NewestFirst(references))
         );
     }
 

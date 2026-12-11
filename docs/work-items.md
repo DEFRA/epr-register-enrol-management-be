@@ -1,3 +1,5 @@
+| `GET` | `/work-items/submission-references` | RA-863: the Submission reference filter's options, `{ "submissionReferences": ["SUB-2026-0012", "SUB-2026-0011", "SUB-2025-0420"] }`. Every distinct string `payload.submissionReference` across all work items, whatever their state, archived included, read with a `Distinct` restricted to strings so the partial index on the field serves it. Values not matching `^SUB-[0-9]{4}-[0-9]{4,}$` are left out. Sorted in the application newest first: year descending, then sequence descending, both as numbers (`SUB-2026-10000` before `SUB-2026-9999`). Same access policy as `GET /work-items`, so read-only callers may call it. |
+| `GET /work-items/submission-references` | RA-863 | None yet (opened on the list's policy) | Same as every caller |
 # Work item framework (backend)
 
 The case management system manages **work items**. Re-accreditation is one
@@ -890,7 +892,7 @@ union: items assigned to that user OR unassigned. `assigned` must be exactly
 endpoint answers `400` (ValidationProblem, title `Invalid query`, errors keyed
 `assigned`) otherwise. `archived` is validated the same way.
 
-### Read-only callers (RA-751, RA-752)
+### Read-only callers (RA-751, RA-752, RA-863)
 
 The Admin UI (`epr-register-enrol-admin`) is a read-only caller. It may call
 these and nothing else:
