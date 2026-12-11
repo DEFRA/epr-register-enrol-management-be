@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace EprRegisterEnrolManagementBe.WorkItems.OrsIdCorrection;
 
 /// <summary>
@@ -7,20 +5,23 @@ namespace EprRegisterEnrolManagementBe.WorkItems.OrsIdCorrection;
 /// read so a 400 can carry an <c>errorCode</c> and <c>field</c>. Whether the sites hold the IDs
 /// the request expects is the service's check.
 /// </summary>
-internal static partial class OrsIdCorrectionValidator
+internal static class OrsIdCorrectionValidator
 {
     public const int MaxReasonLength = 500;
     public const int MaxSourceLength = 100;
     public const int MaxWorkItems = 500;
     public const int MaxSitesPerWorkItem = 200;
 
+    /// <summary>
+    /// The longest <c>toOrsId</c> accepted. Not limited to 001 to 999: the operator backend checks every ID it
+    /// gives out, and puts a correction back by sending it reversed, which can restore a malformed ID it corrected.
+    /// </summary>
+    public const int MaxOrsIdLength = 50;
+
     public sealed record Result(bool IsValid, string? ErrorCode = null, string? Field = null, string? Detail = null)
     {
         public static readonly Result Valid = new(true);
     }
-
-    [GeneratedRegex("^(?!000)[0-9]{3}$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
-    private static partial Regex OrsIdPattern();
 
     public static Result Validate(OrsIdCorrectionRequest? request)
     {
@@ -99,9 +100,13 @@ internal static partial class OrsIdCorrectionValidator
             {
                 return Fail("from-ors-id-required", "fromOrsId", $"Site {site.SiteId} has no fromOrsId.");
             }
-            if (site.ToOrsId is null || !OrsIdPattern().IsMatch(site.ToOrsId))
+            if (string.IsNullOrWhiteSpace(site.ToOrsId) || site.ToOrsId.Length > MaxOrsIdLength)
             {
-                return Fail("to-ors-id-invalid", "toOrsId", $"Site {site.SiteId}'s toOrsId must be 001 to 999.");
+                return Fail(
+                    "to-ors-id-invalid",
+                    "toOrsId",
+                    $"Site {site.SiteId}'s toOrsId must be given, in {MaxOrsIdLength} characters or fewer."
+                );
             }
         }
         return Result.Valid;

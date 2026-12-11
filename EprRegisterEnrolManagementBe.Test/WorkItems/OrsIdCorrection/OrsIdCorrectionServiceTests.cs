@@ -56,6 +56,7 @@ public sealed class OrsIdCorrectionServiceTests
                 id,
                 Arg.Any<int>(),
                 Arg.Any<IReadOnlyDictionary<string, BsonValue>>(),
+                Arg.Any<IReadOnlyDictionary<string, BsonValue>>(),
                 Arg.Any<WorkItemAuditEntry>(),
                 Arg.Any<CancellationToken>()
             )
@@ -74,7 +75,7 @@ public sealed class OrsIdCorrectionServiceTests
         Assert.Equal(OrsIdCorrectionOutcomes.Updated, Assert.Single(result.WorkItems).Outcome);
         await _persistence
             .Received(1)
-            .CorrectPayloadPathsAsync(id, 2, Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<WorkItemAuditEntry>(), Arg.Any<CancellationToken>());
+            .CorrectPayloadPathsAsync(id, 2, Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<WorkItemAuditEntry>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -122,7 +123,7 @@ public sealed class OrsIdCorrectionServiceTests
         Assert.Contains("kept changing", outcome.Detail);
         await _persistence
             .Received(OrsIdCorrectionService.MaxAttempts)
-            .CorrectPayloadPathsAsync(id, Arg.Any<int>(), Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<WorkItemAuditEntry>(), Arg.Any<CancellationToken>());
+            .CorrectPayloadPathsAsync(id, Arg.Any<int>(), Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<WorkItemAuditEntry>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -139,7 +140,7 @@ public sealed class OrsIdCorrectionServiceTests
     }
 
     [Fact]
-    public async Task A_work_item_with_no_sites_refuses_the_batch()
+    public async Task A_work_item_holding_none_of_the_sites_is_left_unchanged()
     {
         var id = Guid.NewGuid();
         var item = new WorkItem { Id = id, TypeId = "re-accreditation", StateId = "approved" };
@@ -147,10 +148,10 @@ public sealed class OrsIdCorrectionServiceTests
 
         var result = await Service().CorrectAsync(Request(id), User, TestContext.Current.CancellationToken);
 
-        Assert.False(result.Applied);
-        Assert.Equal(OrsIdCorrectionOutcomes.Conflict, Assert.Single(result.WorkItems).Outcome);
+        Assert.True(result.Applied);
+        Assert.Equal(OrsIdCorrectionOutcomes.Unchanged, Assert.Single(result.WorkItems).Outcome);
         await _persistence
             .DidNotReceiveWithAnyArgs()
-            .CorrectPayloadPathsAsync(default, default, default!, default!, TestContext.Current.CancellationToken);
+            .CorrectPayloadPathsAsync(default, default, default!, default!, default!, TestContext.Current.CancellationToken);
     }
 }

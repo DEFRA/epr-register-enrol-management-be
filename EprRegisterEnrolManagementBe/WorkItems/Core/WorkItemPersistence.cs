@@ -140,19 +140,21 @@ public interface IWorkItemPersistence
     /// RA-867: atomically set each of <paramref name="payloadPaths"/> (dotted paths under
     /// <c>payload.</c>, such as <c>payload.overseasSites.sites.2.orsId</c>) AND append
     /// <paramref name="auditEntry"/>, but only while the work item is still at
-    /// <paramref name="expectedVersion"/>. Returns <c>false</c>, writing nothing, when it is not.
+    /// <paramref name="expectedVersion"/> and every one of <paramref name="expectedValues"/> still
+    /// holds its value. Returns <c>false</c>, writing nothing, when either has changed.
     ///
     /// <para>
-    /// The site-level form of <see cref="CorrectPayloadFieldAsync"/>: the caller read the
-    /// document, so the version guard stands in for an expected value on every path (an
-    /// array index is only safe while the array is unchanged). Bumps
-    /// <see cref="WorkItem.Version"/>; leaves <see cref="WorkItem.StateId"/> and
-    /// <see cref="WorkItem.LastModifiedAt"/> untouched, as a correction is not a workflow event.
+    /// The site-level form of <see cref="CorrectPayloadFieldAsync"/>. The version alone is not
+    /// enough: <see cref="SetPayloadFieldAsync"/> replaces payload fields without bumping it, so an
+    /// array index is only safe while the caller also checks what it read there (the site's id and
+    /// its old value). Bumps <see cref="WorkItem.Version"/>; leaves <see cref="WorkItem.StateId"/>
+    /// and <see cref="WorkItem.LastModifiedAt"/> untouched, as a correction is not a workflow event.
     /// </para>
     /// </summary>
     Task<bool> CorrectPayloadPathsAsync(
         Guid workItemId,
         int expectedVersion,
+        IReadOnlyDictionary<string, BsonValue> expectedValues,
         IReadOnlyDictionary<string, BsonValue> payloadPaths,
         WorkItemAuditEntry auditEntry,
         CancellationToken cancellationToken = default
@@ -951,11 +953,13 @@ public sealed class WorkItemPersistence
     public async Task<bool> CorrectPayloadPathsAsync(
         Guid workItemId,
         int expectedVersion,
+        IReadOnlyDictionary<string, BsonValue> expectedValues,
         IReadOnlyDictionary<string, BsonValue> payloadPaths,
         WorkItemAuditEntry auditEntry,
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentNullException.ThrowIfNull(expectedValues);
         ArgumentNullException.ThrowIfNull(payloadPaths);
         ArgumentNullException.ThrowIfNull(auditEntry);
         if (payloadPaths.Count == 0)
@@ -973,11 +977,20 @@ public sealed class WorkItemPersistence
         updates.Add(Builders<WorkItem>.Update.Push(w => w.AuditLog, auditEntry));
         updates.Add(Builders<WorkItem>.Update.Inc(w => w.Version, 1));
 
+        var filters = new List<FilterDefinition<WorkItem>>
+        {
+            Builders<WorkItem>.Filter.Eq(w => w.Id, workItemId),
+            Builders<WorkItem>.Filter.Eq(w => w.Version, expectedVersion),
+        };
+        foreach (var (path, value) in expectedValues)
+        {
+            EnsurePayloadPath(path);
+            ArgumentNullException.ThrowIfNull(value);
+            filters.Add(Builders<WorkItem>.Filter.Eq(path, value));
+        }
+
         var result = await Collection.UpdateOneAsync(
-            Builders<WorkItem>.Filter.And(
-                Builders<WorkItem>.Filter.Eq(w => w.Id, workItemId),
-                Builders<WorkItem>.Filter.Eq(w => w.Version, expectedVersion)
-            ),
+            Builders<WorkItem>.Filter.And(filters),
             Builders<WorkItem>.Update.Combine(updates),
             cancellationToken: cancellationToken
         );

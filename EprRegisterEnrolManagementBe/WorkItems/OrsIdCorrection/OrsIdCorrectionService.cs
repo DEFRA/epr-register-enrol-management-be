@@ -47,7 +47,15 @@ internal sealed class OrsIdCorrectionService(
     public const string AuditActionDisplayName = "ORS IDs corrected";
     public const int MaxAttempts = 3;
 
-    private sealed record SiteChange(string SiteId, string Path, string From, string To, string? SiteName, string? Country);
+    private sealed record SiteChange(
+        string SiteId,
+        string Path,
+        string From,
+        string To,
+        string? SiteName,
+        string? Country,
+        IReadOnlyDictionary<string, BsonValue> Expected
+    );
 
     private sealed record Plan(IReadOnlyList<SiteChange> Changes, string? Conflict);
 
@@ -127,10 +135,12 @@ internal sealed class OrsIdCorrectionService(
             }
 
             var paths = plan.Changes.ToDictionary(c => c.Path, c => (BsonValue)new BsonString(c.To));
+            var expected = plan.Changes.SelectMany(c => c.Expected).ToDictionary(kv => kv.Key, kv => kv.Value);
             if (
                 await persistence.CorrectPayloadPathsAsync(
                     id,
                     item.Version,
+                    expected,
                     paths,
                     AuditEntry(item, plan.Changes, request, user),
                     cancellationToken
@@ -168,13 +178,18 @@ internal sealed class OrsIdCorrectionService(
     private static Plan PlanFor(WorkItem item, IReadOnlyList<OrsIdCorrectionSite> sites)
     {
         var held = HeldSites(item.Payload);
+        // An in-year item holds one site in payload.site. The operator backend may since have changed the id it holds
+        // for it (a registration-only item's id follows its ORS ID), so that one site is matched by its ORS ID alone.
+        var singleSite = held.Count == 1 && held[0].Path == SingleSitePath;
         var changes = new List<SiteChange>();
         foreach (var site in sites)
         {
-            var match = held.FirstOrDefault(h => h.SiteId == site.SiteId);
+            var match = singleSite ? held[0] : held.FirstOrDefault(h => h.SiteId == site.SiteId);
             if (match.Site is null)
             {
-                return new Plan([], $"Site {site.SiteId} is not on work item {item.Id}.");
+                // Not on this work item: the operator backend sends every year's record of an ORS, and a
+                // re-accreditation item holds only the sites selected when it was submitted. Nothing to change.
+                continue;
             }
 
             var current = match.Site.TryGetValue("orsId", out var orsId) && orsId.IsString ? orsId.AsString : null;
@@ -189,26 +204,35 @@ internal sealed class OrsIdCorrectionService(
                     $"Site {site.SiteId} on work item {item.Id} holds '{current}', not '{site.FromOrsId}' or '{site.ToOrsId}'."
                 );
             }
+            // Written only while this position still holds what was read here, whether or not the version moved.
+            var expected = new Dictionary<string, BsonValue> { [$"{match.Path}.orsId"] = site.FromOrsId! };
+            if (!singleSite && match.Site.TryGetValue("siteId", out var storedSiteId))
+            {
+                expected[$"{match.Path}.siteId"] = storedSiteId;
+            }
             changes.Add(
                 new SiteChange(
-                    site.SiteId!,
+                    SiteIdOf(match.Site),
                     $"{match.Path}.orsId",
                     site.FromOrsId!,
                     site.ToOrsId!,
                     StringOrNull(match.Site, "siteName"),
-                    StringOrNull(match.Site, "country")
+                    StringOrNull(match.Site, "country"),
+                    expected
                 )
             );
         }
         return new Plan(changes, null);
     }
 
+    private const string SingleSitePath = "payload.site";
+
     private static List<(string SiteId, string Path, BsonDocument? Site)> HeldSites(BsonDocument payload)
     {
         var held = new List<(string, string, BsonDocument?)>();
         if (payload.TryGetValue("site", out var single) && single is BsonDocument singleSite)
         {
-            held.Add((SiteIdOf(singleSite), "payload.site", singleSite));
+            held.Add((SiteIdOf(singleSite), SingleSitePath, singleSite));
         }
         if (
             payload.TryGetValue("overseasSites", out var overseasSites)

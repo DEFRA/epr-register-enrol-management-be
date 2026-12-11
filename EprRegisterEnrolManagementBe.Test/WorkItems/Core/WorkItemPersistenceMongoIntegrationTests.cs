@@ -1442,6 +1442,11 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
             workItem.Version,
             new Dictionary<string, BsonValue>
             {
+                ["payload.overseasSites.sites.0.orsId"] = "001",
+                ["payload.overseasSites.sites.1.orsId"] = "002",
+            },
+            new Dictionary<string, BsonValue>
+            {
                 ["payload.overseasSites.sites.0.orsId"] = "002",
                 ["payload.overseasSites.sites.1.orsId"] = "001",
             },
@@ -1468,6 +1473,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         var written = await _persistence.CorrectPayloadPathsAsync(
             workItem.Id,
             workItem.Version - 1,
+            new Dictionary<string, BsonValue>(),
             new Dictionary<string, BsonValue> { ["payload.overseasSites.sites.0.orsId"] = "009" },
             OrsIdsCorrectedEntry(),
             ct
@@ -1478,6 +1484,41 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         Assert.Equal("001", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
         Assert.DoesNotContain(fetched.AuditLog, a => a.Action == "ors-ids-corrected");
         Assert.Equal(workItem.Version, fetched.Version);
+    }
+
+    // RA-867 review: some writers replace payload fields without bumping the version, so the version alone cannot
+    // show that an array position still holds the site the caller read.
+    [Fact]
+    public async Task CorrectPayloadPathsAsync_writes_nothing_when_an_expected_value_has_changed_at_the_same_version()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001", "002");
+        await _persistence.SetPayloadFieldAsync(
+            workItem.Id,
+            "overseasSites",
+            new BsonDocument
+            {
+                ["sites"] = new BsonArray { new BsonDocument { ["siteId"] = 2, ["orsId"] = "002" } },
+            },
+            ct
+        );
+
+        var written = await _persistence.CorrectPayloadPathsAsync(
+            workItem.Id,
+            workItem.Version,
+            new Dictionary<string, BsonValue>
+            {
+                ["payload.overseasSites.sites.0.siteId"] = 1,
+                ["payload.overseasSites.sites.0.orsId"] = "001",
+            },
+            new Dictionary<string, BsonValue> { ["payload.overseasSites.sites.0.orsId"] = "009" },
+            OrsIdsCorrectedEntry(),
+            ct
+        );
+
+        Assert.False(written);
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Equal("002", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
     }
 
     [Theory]
@@ -1492,6 +1533,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
             _persistence.CorrectPayloadPathsAsync(
                 Guid.NewGuid(),
                 1,
+                new Dictionary<string, BsonValue>(),
                 new Dictionary<string, BsonValue> { [path] = "001" },
                 OrsIdsCorrectedEntry(),
                 TestContext.Current.CancellationToken
@@ -1506,6 +1548,7 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
             _persistence.CorrectPayloadPathsAsync(
                 Guid.NewGuid(),
                 1,
+                new Dictionary<string, BsonValue>(),
                 new Dictionary<string, BsonValue>(),
                 OrsIdsCorrectedEntry(),
                 TestContext.Current.CancellationToken

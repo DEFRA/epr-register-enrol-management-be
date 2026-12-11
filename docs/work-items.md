@@ -964,13 +964,16 @@ There are two such routes. `PUT /work-items/ors-ids` (RA-867) corrects the ORS
 IDs work items hold, as the last step of a Reg-Accred ORS ID alignment, made
 while the backend's own transaction is still open. Each listed work item names
 its sites as `{siteId, fromOrsId, toOrsId}`: a re-accreditation item's sites are
-in `payload.overseasSites.sites`, an in-year site item's one site in
-`payload.site`, and `siteId` is compared as a string. Every work item is read and
-checked first; if any is missing or has a site holding neither its from nor its
-to ID, the answer is `409` `ors-id-correction-refused`, nothing is written, and
-`workItems` gives each one's outcome (`not-found`, `conflict`, or `not-applied`
-for the rest). Otherwise each work item is written in one version-guarded update
-(`CorrectPayloadPathsAsync`) with one `ors-ids-corrected` audit entry (details
+in `payload.overseasSites.sites`, matched by `siteId` as a string; an in-year
+site item's one site is in `payload.site`, matched by its ORS ID alone (the
+backend may since have changed the id it holds for it). A site not on a work
+item has nothing to change. Every work item is read and checked first; if any is
+missing or has a site holding neither its from nor its to ID, the answer is `409`
+`ors-id-correction-refused`, nothing is written, and `workItems` gives each one's
+outcome (`not-found`, `conflict`, or `not-applied` for the rest). `toOrsId` is any
+non-blank value up to 50 characters, so a correction can be put back. Otherwise
+each work item is written in one update guarded on its version and on each
+position still holding the site and ID read there (`CorrectPayloadPathsAsync`) with one `ors-ids-corrected` audit entry (details
 `reason`, `source`, `siteCount`, `sites.N.siteId|siteName|country|from|to`), in
 any state and without changing it. A site already on its to ID is left alone, so
 a resend is `200` with every item `unchanged`. A concurrent write is retried

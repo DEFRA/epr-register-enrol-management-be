@@ -50,6 +50,20 @@ internal static class OrsIdCorrectionEndpoints
         CancellationToken cancellationToken
     )
     {
+        // Who is asking comes first: a request with no user is 401 whatever its body.
+        if (string.IsNullOrWhiteSpace(httpContext.User.FindFirstValue("user:id")))
+        {
+            return TypedResults.Problem(
+                title: ProblemTitle,
+                detail: "The request did not say which user is making the correction.",
+                statusCode: StatusCodes.Status401Unauthorized,
+                extensions: new Dictionary<string, object?>
+                {
+                    [StandardLifecycleProblems.ErrorCodeKey] = UserRequiredErrorCode,
+                }
+            );
+        }
+
         var validation = OrsIdCorrectionValidator.Validate(request);
         if (!validation.IsValid)
         {
@@ -61,19 +75,6 @@ internal static class OrsIdCorrectionEndpoints
                 {
                     [StandardLifecycleProblems.ErrorCodeKey] = validation.ErrorCode,
                     [StandardLifecycleProblems.FieldKey] = validation.Field,
-                }
-            );
-        }
-
-        if (string.IsNullOrWhiteSpace(httpContext.User.FindFirstValue("user:id")))
-        {
-            return TypedResults.Problem(
-                title: ProblemTitle,
-                detail: "The request did not say which user is making the correction.",
-                statusCode: StatusCodes.Status401Unauthorized,
-                extensions: new Dictionary<string, object?>
-                {
-                    [StandardLifecycleProblems.ErrorCodeKey] = UserRequiredErrorCode,
                 }
             );
         }

@@ -222,7 +222,7 @@ public sealed class OrsIdCorrectionEndpointTests(MongoIntegrationFixture fixture
     }
 
     [Fact]
-    public async Task A_missing_work_item_or_site_refuses_the_batch()
+    public async Task A_missing_work_item_refuses_the_batch()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture);
@@ -232,7 +232,7 @@ public sealed class OrsIdCorrectionEndpointTests(MongoIntegrationFixture fixture
 
         var response = await PutAsync(
             client,
-            Body(Item(id, Site("99", "007", "003")), Item(missing, Site("1", "001", "002"))),
+            Body(Item(id, Site("1", "007", "003")), Item(missing, Site("1", "001", "002"))),
             ct
         );
 
@@ -241,9 +241,89 @@ public sealed class OrsIdCorrectionEndpointTests(MongoIntegrationFixture fixture
             .GetProperty("workItems")
             .EnumerateArray()
             .ToDictionary(o => o.GetProperty("workItemId").GetGuid(), o => o.GetProperty("outcome").GetString());
-        Assert.Equal("conflict", outcomes[id]);
+        Assert.Equal("not-applied", outcomes[id]);
         Assert.Equal("not-found", outcomes[missing]);
         Assert.Equal("007", OrsIdOf((await factory.Persistence.GetByIdAsync(id, ct))!, 0));
+    }
+
+    // RA-867 review: the operator backend sends every year's record of an ORS, and a re-accreditation work item
+    // holds only the sites selected when it was submitted. A site it never held has nothing to correct.
+    [Fact]
+    public async Task A_site_not_on_the_work_item_is_left_alone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SeedReAccreditationAsync(factory, ct, sites: [OrsSite(1, "007", "A")]);
+
+        var response = await PutAsync(client, Body(Item(id, Site("99", "007", "003"))), ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var outcome = Assert.Single((await response.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("workItems").EnumerateArray());
+        Assert.Equal("unchanged", outcome.GetProperty("outcome").GetString());
+        Assert.Equal("007", OrsIdOf((await factory.Persistence.GetByIdAsync(id, ct))!, 0));
+    }
+
+    // RA-867 review: an in-year item holds one site, and the operator backend may since have rewritten the site id
+    // it holds for it (a registration-only item's id follows its ORS ID). The one site is matched by its ORS ID.
+    [Fact]
+    public async Task An_in_year_site_is_matched_whatever_site_id_it_is_sent_under()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var inYear = (await factory.SubmitAsync(client, "ors-id-correction-site-id", siteCount: 1, ct))[0];
+
+        var response = await PutAsync(client, Body(Item(inYear, Site("7", "ORS-001", "004"))), ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("004", (await factory.Persistence.GetByIdAsync(inYear, ct))!.Payload["site"]["orsId"].AsString);
+    }
+
+    [Fact]
+    public async Task A_correction_partly_applied_already_records_only_the_sites_it_changes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SeedReAccreditationAsync(factory, ct, sites: [OrsSite(1, "003", "A"), OrsSite(2, "001", "B")]);
+
+        var response = await PutAsync(client, Body(Item(id, Site("1", "007", "003"), Site("2", "001", "002"))), ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var entry = Assert.Single((await factory.Persistence.GetByIdAsync(id, ct))!.AuditLog, a => a.Action == OrsIdCorrectionService.AuditAction);
+        Assert.Equal("1", entry.Details["siteCount"]);
+        Assert.Equal("2", entry.Details["sites.0.siteId"]);
+    }
+
+    // RA-867 review: the operator backend puts a correction back by sending it reversed, so the ID it puts back can
+    // be the malformed one it corrected.
+    [Fact]
+    public async Task A_correction_can_put_back_a_malformed_id()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SeedReAccreditationAsync(factory, ct, sites: [OrsSite(1, "012", "A")]);
+
+        var response = await PutAsync(client, Body(Item(id, Site("1", "012", "12"))), ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("12", OrsIdOf((await factory.Persistence.GetByIdAsync(id, ct))!, 0));
+    }
+
+    [Fact]
+    public async Task A_request_without_a_user_is_refused_before_its_body_is_checked()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Remove("x-cdp-user-id");
+        client.DefaultRequestHeaders.Remove("x-cdp-user-name");
+
+        var response = await PutAsync(client, new { reason = "", source = "", workItems = Array.Empty<object>() }, ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Theory]
@@ -290,8 +370,8 @@ public sealed class OrsIdCorrectionEndpointTests(MongoIntegrationFixture fixture
             { """{"reason":"r","source":"s","workItems":[{"workItemId":"6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01","sites":[{"siteId":"1","fromOrsId":"007","toOrsId":"003"},{"siteId":"1","fromOrsId":"003","toOrsId":"007"}]}]}""", "duplicate-site" },
             { """{"reason":"r","source":"s","workItems":[{"workItemId":"6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01","sites":[{"siteId":"","fromOrsId":"007","toOrsId":"003"}]}]}""", "site-id-required" },
             { """{"reason":"r","source":"s","workItems":[{"workItemId":"6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01","sites":[{"siteId":"1","toOrsId":"003"}]}]}""", "from-ors-id-required" },
-            { """{"reason":"r","source":"s","workItems":[{"workItemId":"6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01","sites":[{"siteId":"1","fromOrsId":"007","toOrsId":"000"}]}]}""", "to-ors-id-invalid" },
-            { """{"reason":"r","source":"s","workItems":[{"workItemId":"6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01","sites":[{"siteId":"1","fromOrsId":"007","toOrsId":"3"}]}]}""", "to-ors-id-invalid" },
+            { """{"reason":"r","source":"s","workItems":[{"workItemId":"6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01","sites":[{"siteId":"1","fromOrsId":"007","toOrsId":" "}]}]}""", "to-ors-id-invalid" },
+            { $$"""{"reason":"r","source":"s","workItems":[{"workItemId":"6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01","sites":[{"siteId":"1","fromOrsId":"007","toOrsId":"{{new string('9', 51)}}"}]}]}""", "to-ors-id-invalid" },
             { """{"reason":"r","source":"s","workItems":[{"workItemId":"00000000-0000-0000-0000-000000000000","sites":[{"siteId":"1","fromOrsId":"007","toOrsId":"003"}]}]}""", "work-item-id-required" },
         };
 

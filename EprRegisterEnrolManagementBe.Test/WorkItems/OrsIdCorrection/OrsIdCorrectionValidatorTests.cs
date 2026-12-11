@@ -27,6 +27,26 @@ public sealed class OrsIdCorrectionValidatorTests
     public void No_body_is_refused() => Assert.Equal("body-required", ErrorCode(null));
 
     [Fact]
+    public void Exactly_the_most_work_items_and_sites_are_accepted() =>
+        Assert.True(
+            OrsIdCorrectionValidator.Validate(
+                Request(
+                    [
+                        WorkItem(Enumerable.Range(1, OrsIdCorrectionValidator.MaxSitesPerWorkItem).Select(Site).ToArray()),
+                        .. Enumerable.Range(1, OrsIdCorrectionValidator.MaxWorkItems - 1).Select(_ => WorkItem(Site(1))),
+                    ]
+                )
+            ).IsValid
+        );
+
+    [Fact]
+    public void A_to_id_over_the_length_limit_is_refused() =>
+        Assert.Equal(
+            "to-ors-id-invalid",
+            ErrorCode(Request(WorkItem(new OrsIdCorrectionSite("1", "007", new string('9', OrsIdCorrectionValidator.MaxOrsIdLength + 1)))))
+        );
+
+    [Fact]
     public void A_source_over_the_limit_is_refused() =>
         Assert.Equal(
             "source-too-long",
