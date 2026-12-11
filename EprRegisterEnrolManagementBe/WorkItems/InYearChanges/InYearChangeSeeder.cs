@@ -1,10 +1,5 @@
 using EprRegisterEnrolManagementBe.Auth;
-using EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
-using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
-using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Models;
-using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
-using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using MongoDB.Bson;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
@@ -72,6 +67,15 @@ internal static class InYearChangeSeedData
     public const int ChargePerSitePence = 32_800;
 
     private const string InYearChangeCode = "ORS";
+
+    // The ORS modules' type ids, and below the nations as Nation.ToString() writes them, as
+    // plain strings: InYearChanges is shared by those modules, so it must not depend on them
+    // (docs/work-items.md, Conventions). InYearChangeSeederTests fails if an id drifts.
+    private const string AddTypeId = "add-overseas-site";
+    private const string AddNewTypeId = "add-new-overseas-site";
+    private const string UpdateTypeId = "update-overseas-site";
+    private const string WithdrawTypeId = "withdraw-overseas-site";
+
     private const string SeedSource = "seeder";
     private const string BesBucket = "epr-register-enrol-bes-evidence";
 
@@ -86,7 +90,7 @@ internal static class InYearChangeSeedData
 
     private sealed record Organisation(
         string Name,
-        Nation Nation,
+        string Nation,
         int OrgNumber,
         string Material,
         string MaterialCode,
@@ -96,9 +100,9 @@ internal static class InYearChangeSeedData
     {
         private string Agency => Nation switch
         {
-            Nation.Scotland => "S",
-            Nation.Wales => "W",
-            Nation.NorthernIreland => "N",
+            "Scotland" => "S",
+            "Wales" => "W",
+            "NorthernIreland" => "N",
             _ => "E",
         };
 
@@ -142,19 +146,19 @@ internal static class InYearChangeSeedData
     private sealed record Submission(Organisation Organisation, int SubmittedDaysAgo, Site[] Sites);
 
     private static readonly Organisation s_humber = new(
-        "Humber Polymer Exports Ltd", Nation.England, 500501, "Plastic", "PL", "Hannah Lee", "hannah.lee@example.com");
+        "Humber Polymer Exports Ltd", "England", 500501, "Plastic", "PL", "Hannah Lee", "hannah.lee@example.com");
 
     private static readonly Organisation s_mersey = new(
-        "Mersey Fibre Exports Ltd", Nation.England, 500502, "Fibre", "FB", "Daniel Okafor", "daniel.okafor@example.com");
+        "Mersey Fibre Exports Ltd", "England", 500502, "Fibre", "FB", "Daniel Okafor", "daniel.okafor@example.com");
 
     private static readonly Organisation s_clyde = new(
-        "Clyde Glass Exports Ltd", Nation.Scotland, 500503, "Glass", "GR", "Fiona MacLeod", "fiona.macleod@example.com");
+        "Clyde Glass Exports Ltd", "Scotland", 500503, "Glass", "GR", "Fiona MacLeod", "fiona.macleod@example.com");
 
     private static readonly Organisation s_severn = new(
-        "Severn Paper Exports Ltd", Nation.Wales, 500504, "Paper", "PA", "Rhys Evans", "rhys.evans@example.com");
+        "Severn Paper Exports Ltd", "Wales", 500504, "Paper", "PA", "Rhys Evans", "rhys.evans@example.com");
 
     private static readonly Organisation s_lagan = new(
-        "Lagan Steel Exports Ltd", Nation.NorthernIreland, 500505, "Steel", "ST", "Ciara Byrne", "ciara.byrne@example.com");
+        "Lagan Steel Exports Ltd", "NorthernIreland", 500505, "Steel", "ST", "Ciara Byrne", "ciara.byrne@example.com");
 
     // Oldest first, so the reference sequence rises with submission time as the generator's would.
     private static Submission[] Submissions() =>
@@ -238,7 +242,7 @@ internal static class InYearChangeSeedData
                 ["accreditationReference"] = organisation.AccreditationReference,
                 ["material"] = organisation.Material,
                 ["accreditationYear"] = AccreditationYear,
-                ["nation"] = organisation.Nation.ToString(),
+                ["nation"] = organisation.Nation,
                 ["wasteProcessingType"] = "exporter",
                 ["operatorOrgNumber"] = organisation.OrgNumber,
                 ["chargePence"] = charged * ChargePerSitePence,
@@ -310,19 +314,19 @@ internal static class InYearChangeSeedData
         site["suppliedFields"] = new BsonArray();
         site["chargePence"] = ChargePerSitePence;
         site["accreditationApplicationId"] = organisation.AccreditationApplicationId;
-        return new Site(AddOverseasSiteType.Id, Charged: true, site);
+        return new Site(AddTypeId, Charged: true, site);
     }
 
     // RA-659: a new ORS the operator only registers: its own details, not selected, free, registration-only.
     private static Site NewRegistered(Ors ors) =>
-        new(AddNewOverseasSiteType.Id, Charged: false, NewOrs(ors, selected: false));
+        new(AddNewTypeId, Charged: false, NewOrs(ors, selected: false));
 
     // RA-667: a new ORS added to the accreditation: selected, with its answers, BES evidence and charge.
     private static Site NewApproved(Organisation organisation, Ors ors)
     {
         var site = NewOrs(ors, selected: true);
         site["accreditationApplicationId"] = organisation.AccreditationApplicationId;
-        return new Site(AddNewOverseasSiteType.Id, Charged: true, site);
+        return new Site(AddNewTypeId, Charged: true, site);
     }
 
     private static BsonDocument NewOrs(Ors ors, bool selected)
@@ -400,7 +404,7 @@ internal static class InYearChangeSeedData
             site["addedBesEvidence"] = BesEvidence($"seed-bes-{ors.OrsId}-{ors.SiteId}-added");
         }
         site["accreditationApplicationId"] = organisation.AccreditationApplicationId;
-        return new Site(UpdateOverseasSiteType.Id, Charged: false, site);
+        return new Site(UpdateTypeId, Charged: false, site);
     }
 
     // RA-683: a registered ORS's update, as it stood (previous) and as proposed; registration-only and free.
@@ -437,7 +441,7 @@ internal static class InYearChangeSeedData
             ["interimSiteChanges"] = new BsonArray(),
             ["accreditationApplicationId"] = BsonNull.Value,
         };
-        return new Site(UpdateOverseasSiteType.Id, Charged: false, site);
+        return new Site(UpdateTypeId, Charged: false, site);
     }
 
     // RA-676: a withdrawal is the ORS as it stands; only an approved ORS can be withdrawn, so it is selected.
@@ -446,7 +450,7 @@ internal static class InYearChangeSeedData
         var site = OrsAsHeld(ors, selected: true);
         site["chargePence"] = 0;
         site["accreditationApplicationId"] = organisation.AccreditationApplicationId;
-        return new Site(WithdrawOverseasSiteType.Id, Charged: false, site);
+        return new Site(WithdrawTypeId, Charged: false, site);
     }
 
     private static BsonDocument Details(Ors ors, string siteName, string contactName) =>

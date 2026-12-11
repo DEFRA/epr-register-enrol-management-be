@@ -50,8 +50,7 @@ signed-in user.
    route, refuses the Admin UI with `403`. An endpoint opts in with the
    `ReadOnlyCallerAllowed` policy, which lets other callers through unchanged
    and the read-only caller through only for GET or HEAD. Only
-   `GET /work-items` and `GET /work-items/re-accreditation/states` opt in
-   (RA-752 later added `GET /work-items/{id}` and the prior-year read).
+   `GET /work-items` and `GET /work-items/re-accreditation/states` opt in.
    The Admin UI also labels and filters add-overseas-site items with the
    re-accreditation states, which is right because both types use the
    Standard workflow's states. `AddOverseasSiteTypeTests` pins that.
