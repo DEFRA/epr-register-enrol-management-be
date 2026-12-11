@@ -669,6 +669,79 @@ public sealed class AddOverseasSiteQueryServicesTests
             );
     }
 
+    // RA-872: the domain model migration can renumber an interim site (SN-0101 becomes 001) but keeps its id, so once
+    // the operator backend reads from the model, a response names it by a number this item has never held.
+    private static WorkItem QueriedItemWithRenumberedInterimSite()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSites"][0]["siteNumber"] = "SN-0101";
+        return item;
+    }
+
+    [Fact]
+    public async Task A_response_naming_an_interim_site_by_a_new_number_is_matched_on_its_id()
+    {
+        var h = new Harness(QueriedItemWithRenumberedInterimSite());
+        BsonDocument? saved = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => saved = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        var result = await ResumeAsync(h, Response(interimSites: [new(7, "001", new() { ["siteName"] = "New interim" })]));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("New interim", saved!["interimSites"][0]["siteName"].AsString);
+        await h.Audit
+            .Received(1)
+            .AppendAsync(
+                h.WorkItem!.Id,
+                AddOverseasSiteResumeService.AuditAction,
+                AddOverseasSiteResumeService.AuditActionDisplayName,
+                Arg.Is<Dictionary<string, string?>>(d => d["unmatchedInterimSites"] == ""),
+                s_user,
+                CancellationToken.None
+            );
+    }
+
+    [Fact]
+    public async Task A_resend_naming_an_interim_site_by_a_new_number_merges_with_the_earlier_answer_to_it()
+    {
+        var item = QueriedItemWithRenumberedInterimSite();
+        item.Payload["site"]["interimSites"][0]["siteName"] = "New interim";
+        item.Payload["latestQueryResponse"] = new BsonDocument
+        {
+            ["respondedAt"] = s_now.UtcDateTime,
+            ["siteChanges"] = new BsonDocument(),
+            ["interimSiteChanges"] = new BsonArray
+            {
+                new BsonDocument
+                {
+                    ["siteId"] = 7,
+                    ["siteNumber"] = "SN-0101",
+                    ["changes"] = new BsonDocument { ["siteName"] = new BsonDocument { ["from"] = "Old interim", ["to"] = "New interim" } },
+                },
+            },
+        };
+        var h = new Harness(item);
+        BsonDocument? latest = null;
+        h.Persistence
+            .SetPayloadFieldAsync(
+                Arg.Any<Guid>(),
+                "latestQueryResponse",
+                Arg.Do<BsonValue>(v => latest = v.AsBsonDocument),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+
+        var result = await ResumeAsync(h, Response(interimSites: [new(7, "001", new() { ["siteName"] = "Newer interim" })]));
+
+        Assert.True(result.IsSuccess);
+        var answer = Assert.Single(latest!["interimSiteChanges"].AsBsonArray);
+        Assert.Equal("001", answer["siteNumber"].AsString);
+        Assert.Equal("Old interim", answer["changes"]["siteName"]["from"].AsString);
+        Assert.Equal("Newer interim", answer["changes"]["siteName"]["to"].AsString);
+    }
+
     // RA-667: an answer to an interim site the request adds corrects that addition's proposed details.
     [Fact]
     public async Task A_response_changing_an_added_interim_site_updates_its_proposed_details()

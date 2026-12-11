@@ -674,12 +674,22 @@ internal sealed class AddOverseasSiteResumeService(
             var siteNumber = entry.GetValue("siteNumber", BsonNull.Value) is { IsString: true } n ? n.AsString : null;
             var siteId = entry.GetValue(SiteIdField, BsonNull.Value) is { IsInt32: true } i ? i.AsInt32 : (int?)null;
             var changeId = ReadGuid(entry, "changeId");
-            var existing = merged.FindIndex(c => c.SiteNumber == siteNumber && c.SiteId == siteId && c.ChangeId == changeId);
+            // RA-872: by id when both have one, as Matches does, so an answer resent under a new number is the same site.
+            var existing = merged.FindIndex(c =>
+                c.ChangeId == changeId
+                && (c.SiteId is { } id && siteId is { } priorId ? id == priorId : c.SiteNumber == siteNumber)
+            );
             var changes = MergeChanges(
                 entry.GetValue("changes", null) as BsonDocument,
                 existing >= 0 ? merged[existing].Changes : []
             );
-            var combined = new InterimSiteChange(siteId, siteNumber, changes, changeId);
+            // The number this response used, which the operator now sees.
+            var combined = new InterimSiteChange(
+                siteId,
+                existing >= 0 ? merged[existing].SiteNumber : siteNumber,
+                changes,
+                changeId
+            );
             if (existing >= 0)
             {
                 merged[existing] = combined;
@@ -864,23 +874,20 @@ internal sealed class AddOverseasSiteResumeService(
             _ => null,
         };
 
-    // Matched on the interim site number, which the operator journey and
-    // caseworkers see; the numeric id is the fallback for a payload without one.
+    // Matched on the numeric id when both sides have one, and otherwise on the interim site number. RA-872: the id
+    // never changes, but the domain model migration can renumber a site (SN-0101 becomes 001), so a response can name
+    // it by a number this item has never held.
     private static bool Matches(BsonDocument interim, AddOverseasSiteInterimSiteChange change)
     {
-        if (
-            !string.IsNullOrWhiteSpace(change.SiteNumber)
-            && interim.TryGetValue("siteNumber", out var number)
-            && number.IsString
-        )
+        if (change.SiteId is { } id && interim.TryGetValue(SiteIdField, out var siteId) && siteId.IsNumeric)
         {
-            return string.Equals(number.AsString, change.SiteNumber, StringComparison.OrdinalIgnoreCase);
+            return siteId.ToInt64() == id;
         }
 
-        return change.SiteId is { } id
-            && interim.TryGetValue(SiteIdField, out var siteId)
-            && siteId.IsNumeric
-            && siteId.ToInt64() == id;
+        return !string.IsNullOrWhiteSpace(change.SiteNumber)
+            && interim.TryGetValue("siteNumber", out var number)
+            && number.IsString
+            && string.Equals(number.AsString, change.SiteNumber, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<WorkItemActionResult?> StampAsync(
