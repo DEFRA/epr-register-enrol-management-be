@@ -1,4 +1,5 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
@@ -35,6 +36,8 @@ internal sealed class AddOverseasSiteModule : IWorkItemModule
     public void RegisterServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddStandardLifecycle<AddOverseasSiteLifecycleStrategy>();
+        // RA-863: demo data, run only in Development with WorkItems:SeedOnStartup.
+        services.AddSingleton<IWorkItemSeeder>(new InYearChangeSeeder(AddOverseasSiteType.Id));
         // RA-495 review: makes the withdraw* transitions not caller-invocable
         // in every existing add-ORS snapshot, so the generic action endpoint
         // cannot withdraw a v1 item (v1 to v2). Writes only the stored rules

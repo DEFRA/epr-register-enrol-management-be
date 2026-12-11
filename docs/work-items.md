@@ -1188,6 +1188,32 @@ fixture is the same pattern applied a second time: it needed its own new
 `seedKey` because it exercises a shape (`wasteProcessingType: "exporter"`
 with no `siteAddress`) that no existing fixture covers.
 
+### In-year change demo data and seeded references (RA-863)
+
+Each ORS module (add, new, update and withdraw overseas site) registers an
+`InYearChangeSeeder` for its own type, and each yields its share of
+`InYearChangeSeedData` (`WorkItems/InYearChanges/InYearChangeSeeder.cs`).
+That data is nine 2026 submissions from five exporters across all four
+nations. Each one is split the way `WorkItemService.SubmitPerSiteAsync` splits
+a real one: one `submitted` work item per site, sharing the request's fields,
+`submissionReference` and `submissionSize`, each with its own
+`applicationReference`. Every type and variant is covered: add (registered,
+charged), new ORS (registered and free, or approved and charged), update
+(approved or registered) and withdraw (approved). Some submissions hold one
+type and others mix types. Two re-accreditation fixtures (`acme-recycling`,
+`northern-plastics`) also carry a one-item submission reference.
+
+Seeded references never collide with generated ones because they come from
+reserved blocks (`WorkItemSeed.SubmissionReference` /
+`InYearChangeReference`). Submission references start at
+`SUB-{yyyy}-9001` and in-year change references at `IYC-ORS-{yyyy}-90001`.
+The generators count up from 1 per year, so a database reaches these blocks
+only after 9,000 submissions, or 90,000 in-year changes, in one year. No
+counter has to move. A database that already holds real submissions also
+takes the new seed items on its next boot without any reference being
+shared, so these items need no volume reset. Seeded `operatorRequestId`s
+start with `seed-`, so a real request can never replay onto one.
+
 ### End-to-end test fixtures (RA-000): reset, not insert
 
 A second, separate hook covers fixtures the mgmt-tests journey suite needs but
