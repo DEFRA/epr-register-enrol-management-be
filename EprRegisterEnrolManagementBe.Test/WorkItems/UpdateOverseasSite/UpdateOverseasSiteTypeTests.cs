@@ -3,6 +3,7 @@ using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.UpdateOverseasSite;
 
@@ -12,6 +13,16 @@ public sealed class UpdateOverseasSiteTypeTests
 
     // RA-682: the ORS update case type configuration. It shares add-ORS's
     // in-year change code (one IYC-ORS series) and is never charged.
+    // RA-856: the operator journey sends a query response itself and saves it after, so an Updated push back to it
+    // would land first and make that save a conflict. Found on the local stack.
+    [Fact]
+    public void Does_not_push_the_move_onto_updated_back_to_the_operator()
+    {
+        IStandardLifecycleStrategy strategy = new UpdateOverseasSiteLifecycleStrategy(null!);
+
+        Assert.False(strategy.PushesQueryResponseStatus);
+    }
+
     [Fact]
     public void Declares_its_case_type_configuration()
     {
