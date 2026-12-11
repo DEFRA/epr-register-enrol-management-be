@@ -29,7 +29,7 @@ namespace EprRegisterEnrolManagementBe.Test.Auth;
 /// <c>AUTH_SHARED_SECRET__ADMIN_UI</c>, and may only GET (or HEAD) the
 /// endpoints that opt in to <see cref="CallerAccessPolicies.ReadOnlyCallerAllowed"/>:
 /// <c>GET /work-items</c> and <c>GET /work-items/re-accreditation/states</c>
-/// (RA-751), <c>GET /work-items/submission-references</c> (RA-863), and <c>GET /work-items/{id}</c> and
+/// (RA-751), and <c>GET /work-items/{id}</c> and
 /// <c>GET /work-items/re-accreditation/{id}/prior-year</c> (RA-752, the Admin
 /// UI's Work item page). Every other route it calls is refused with 403 and
 /// logged at Error. A method an opened route doesn't map (PUT/DELETE on
@@ -179,26 +179,6 @@ public class ClientIdAuthenticationAdminUiCallerTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
-    [Fact]
-    public async Task Admin_ui_can_read_the_submission_references()
-    {
-        // RA-863: on the same read-only policy as GET /work-items.
-        var (factory, app, _) = NewApp();
-        await using var _f = factory;
-        await using var _a = app;
-        factory
-            .MockPersistence.ListSubmissionReferencesAsync(Arg.Any<CancellationToken>())
-            .Returns(["SUB-2026-0001"]);
-        using var client = AdminClient(factory, app, "nonce-admin-submission-references");
-
-        var response = await client.GetAsync(
-            "/work-items/submission-references",
-            TestContext.Current.CancellationToken
-        );
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
     public static TheoryData<string, string> RefusedRequests =>
         new()
         {
@@ -276,13 +256,7 @@ public class ClientIdAuthenticationAdminUiCallerTests
             .ToList();
 
         Assert.Equal(
-            [
-                "GetReAccreditationPriorYear",
-                "GetReAccreditationStates",
-                "GetWorkItemById",
-                "ListSubmissionReferences",
-                "ListWorkItems",
-            ],
+            ["GetReAccreditationPriorYear", "GetReAccreditationStates", "GetWorkItemById", "ListWorkItems"],
             endpoints.Select(e => e.Metadata.GetMetadata<EndpointNameMetadata>()?.EndpointName).Order()
         );
         Assert.All(

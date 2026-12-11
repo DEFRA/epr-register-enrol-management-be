@@ -219,15 +219,6 @@ public interface IWorkItemPersistence
         string submissionReference,
         CancellationToken cancellationToken = default
     );
-
-    /// <summary>
-    /// RA-863: every distinct string <c>payload.submissionReference</c>,
-    /// whatever the work item's state, archived included, in no particular
-    /// order. A <c>Distinct</c> restricted to strings, so the partial index on
-    /// the submission reference serves it. Backs
-    /// <c>GET /work-items/submission-references</c>.
-    /// </summary>
-    Task<IReadOnlyList<string>> ListSubmissionReferencesAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed class WorkItemPersistence
@@ -374,19 +365,6 @@ public sealed class WorkItemPersistence
             .Find(SubmissionReferenceFilter(submissionReference))
             .Sort(Builders<WorkItem>.Sort.Ascending(ApplicationReferencePath))
             .ToListAsync(cancellationToken);
-    }
-
-    [ExcludeFromCodeCoverage]
-    public async Task<IReadOnlyList<string>> ListSubmissionReferencesAsync(
-        CancellationToken cancellationToken = default
-    )
-    {
-        var references = await Collection.DistinctAsync<string>(
-            SubmissionReferencePath,
-            Builders<WorkItem>.Filter.Type(SubmissionReferencePath, BsonType.String),
-            cancellationToken: cancellationToken
-        );
-        return await references.ToListAsync(cancellationToken);
     }
 
     private const string ApplicationReferencePath = "payload.applicationReference";
@@ -794,13 +772,6 @@ public sealed class WorkItemPersistence
         {
             // RA-755: as accreditationNumber; every type uses the one field.
             yield return StringEquals(builder, OperatorOrganisationIdPath, operatorOrganisationId);
-        }
-
-        if (query.NormalisedSubmissionReference is { } submissionReference)
-        {
-            // RA-863: the work items of one submission, every per-site item of
-            // a split submission included; served by the partial index.
-            yield return SubmissionReferenceFilter(submissionReference);
         }
 
         if (query.Assigned is { } assigned)

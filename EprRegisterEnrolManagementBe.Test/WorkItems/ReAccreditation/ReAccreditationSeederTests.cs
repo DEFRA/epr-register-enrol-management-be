@@ -78,7 +78,7 @@ public class ReAccreditationSeederTests
         Assert.All(withReference, item =>
         {
             var reference = item.Payload["submissionReference"].AsString;
-            Assert.True(SubmissionReferenceFormat.IsValid(reference), reference);
+            Assert.Matches(@"\ASUB-[0-9]{4}-[0-9]{4,}\z", reference);
             Assert.StartsWith($"SUB-{item.Payload["accreditationYear"].AsInt32}-", reference);
             Assert.True(long.Parse(reference[9..]) >= WorkItemSeed.SeededSubmissionSequenceFloor, reference);
             Assert.Equal(1, item.Payload["submissionSize"].AsInt32);

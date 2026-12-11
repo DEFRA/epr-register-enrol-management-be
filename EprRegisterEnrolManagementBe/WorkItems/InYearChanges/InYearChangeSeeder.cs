@@ -11,7 +11,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 
 /// <summary>
 /// RA-863: the demo in-year change (ORS) work items of one type, for local
-/// manual testing of the Application type and Submission reference filters.
+/// manual testing of the Application type and Application reference filters.
 /// Every ORS module registers one with its own type id, and each yields its
 /// share of <see cref="InYearChangeSeedData"/>, so the framework stamps every
 /// item with its own type's template snapshot even when one submission mixes

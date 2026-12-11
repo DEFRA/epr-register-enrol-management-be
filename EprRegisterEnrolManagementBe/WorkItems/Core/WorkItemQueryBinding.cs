@@ -58,11 +58,6 @@ internal static class WorkItemQueryBinding
     internal const string RegistrationNumberParam = "registrationNumber";
     internal const string OperatorOrganisationIdParam = "operatorOrganisationId";
 
-    // RA-863 (Case Management Submission reference filter): the work items of
-    // one submission. Validated as an exact id and, in addition, must be in
-    // the SUB format; see ValidateSubmissionReference.
-    internal const string SubmissionReferenceParam = "submissionReference";
-
     private static readonly string[] s_exactIdParams =
     [
         AccreditationNumberParam,
@@ -110,7 +105,6 @@ internal static class WorkItemQueryBinding
             AccreditationNumber: ReadString(query, AccreditationNumberParam),
             RegistrationNumber: ReadString(query, RegistrationNumberParam),
             OperatorOrganisationId: ReadString(query, OperatorOrganisationIdParam),
-            SubmissionReference: ReadString(query, SubmissionReferenceParam),
             ApplicationReference: ReadString(query, ApplicationReferenceParam));
     }
 
@@ -133,7 +127,6 @@ internal static class WorkItemQueryBinding
         {
             ValidateExactId(query, errors, key);
         }
-        ValidateSubmissionReference(query, errors);
         ValidateSort(query, errors);
         return errors;
     }
@@ -184,9 +177,8 @@ internal static class WorkItemQueryBinding
     // RA-755: an exact-id parameter, when sent, is sent once and names an
     // id. Unlike q, a blank value is refused rather than ignored: the caller
     // asked for one record's work items, and dropping the filter would answer
-    // with every work item instead. Returns the trimmed value when it was sent
-    // and passed, otherwise null.
-    private static string? ValidateExactId(
+    // with every work item instead.
+    private static void ValidateExactId(
         IQueryCollection query,
         Dictionary<string, string[]> errors,
         string key
@@ -194,7 +186,7 @@ internal static class WorkItemQueryBinding
     {
         if (!query.TryGetValue(key, out var values))
         {
-            return null;
+            return;
         }
 
         var value = values.Count == 1 ? values[0]?.Trim() ?? "" : null;
@@ -209,26 +201,6 @@ internal static class WorkItemQueryBinding
         if (problem is not null)
         {
             errors[key] = [problem];
-            return null;
-        }
-        return value;
-    }
-
-    // RA-863: submissionReference is an exact id that must also be in the SUB
-    // format once trimmed. The format is checked only when the exact-id checks
-    // pass, so a parameter has at most one problem.
-    private static void ValidateSubmissionReference(
-        IQueryCollection query,
-        Dictionary<string, string[]> errors
-    )
-    {
-        var value = ValidateExactId(query, errors, SubmissionReferenceParam);
-        if (value is not null && !SubmissionReferenceFormat.IsValid(value))
-        {
-            errors[SubmissionReferenceParam] =
-            [
-                $"'{SubmissionReferenceParam}' must be a submission reference like SUB-2026-0001.",
-            ];
         }
     }
 

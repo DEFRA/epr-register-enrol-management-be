@@ -16,7 +16,7 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.InYearChanges;
 /// RA-863: the whole demo seed (re-accreditation and in-year change) goes
 /// into a real collection, with its unique indexes, in one boot, and a mixed
 /// submission reads back whole by its reference, as the Related requests tab
-/// (RA-770) and the Submission reference filter read it.
+/// (RA-770) and the Application reference filter read it.
 /// </summary>
 public sealed class InYearChangeSeederMongoTests : IAsyncDisposable
 {

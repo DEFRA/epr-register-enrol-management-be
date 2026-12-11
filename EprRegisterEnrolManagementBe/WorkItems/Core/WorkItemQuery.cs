@@ -112,15 +112,6 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Core;
 /// <c>payload.operatorOrganisationId</c> (the ReEx organisation id), which
 /// every type carries.
 /// </param>
-/// <param name="SubmissionReference">
-/// RA-863: restrict to the work items of one submission, for Case
-/// Management's Submission reference filter: <c>payload.submissionReference</c>
-/// equal to the value, exactly and case-sensitively after trimming. Every
-/// per-site work item of a split submission shares the reference, so all of
-/// them match. The endpoint refuses a value that is blank or not in the
-/// <c>SUB-{yyyy}-{sequence}</c> format (<see cref="SubmissionReferenceFormat"/>),
-/// so the filter is never dropped. Served by the partial index on the field.
-/// </param>
 /// <param name="ApplicationReference">
 /// RA-863: Case Management's Application reference search. Matched
 /// case-insensitively as a substring (regex characters literal) of
@@ -156,7 +147,6 @@ public sealed record WorkItemQuery(
     string? AccreditationNumber = null,
     string? RegistrationNumber = null,
     string? OperatorOrganisationId = null,
-    string? SubmissionReference = null,
     string? ApplicationReference = null)
 {
     /// <summary>
@@ -228,10 +218,6 @@ public sealed record WorkItemQuery(
     /// <summary>RA-755: trimmed <see cref="OperatorOrganisationId"/>, or <c>null</c> if blank/whitespace.</summary>
     public string? NormalisedOperatorOrganisationId =>
         string.IsNullOrWhiteSpace(OperatorOrganisationId) ? null : OperatorOrganisationId.Trim();
-
-    /// <summary>RA-863: trimmed <see cref="SubmissionReference"/>, or <c>null</c> if blank/whitespace.</summary>
-    public string? NormalisedSubmissionReference =>
-        string.IsNullOrWhiteSpace(SubmissionReference) ? null : SubmissionReference.Trim();
 
     /// <summary>RA-863: trimmed <see cref="ApplicationReference"/>, or <c>null</c> if blank/whitespace.</summary>
     public string? NormalisedApplicationReference =>

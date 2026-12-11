@@ -186,8 +186,8 @@ public class InYearChangeSeederTests
         foreach (var item in items)
         {
             var submissionReference = item.Payload["submissionReference"].AsString;
-            Assert.True(SubmissionReferenceFormat.IsValid(submissionReference), submissionReference);
-            var submission = Regex.Match(submissionReference, @"^SUB-(\d{4})-(\d+)$");
+            var submission = Regex.Match(submissionReference, @"\ASUB-([0-9]{4})-([0-9]{4,})\z");
+            Assert.True(submission.Success, submissionReference);
             Assert.Equal(item.Payload["accreditationYear"].AsInt32.ToString(), submission.Groups[1].Value);
             Assert.True(long.Parse(submission.Groups[2].Value) >= WorkItemSeed.SeededSubmissionSequenceFloor);
 

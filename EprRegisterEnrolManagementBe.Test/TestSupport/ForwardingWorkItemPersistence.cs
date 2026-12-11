@@ -89,8 +89,4 @@ public abstract class ForwardingWorkItemPersistence(IWorkItemPersistence inner) 
         string submissionReference,
         CancellationToken cancellationToken = default
     ) => Inner.FindBySubmissionReferenceAsync(submissionReference, cancellationToken);
-
-    public virtual Task<IReadOnlyList<string>> ListSubmissionReferencesAsync(
-        CancellationToken cancellationToken = default
-    ) => Inner.ListSubmissionReferencesAsync(cancellationToken);
 }

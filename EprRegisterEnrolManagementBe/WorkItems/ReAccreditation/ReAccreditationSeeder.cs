@@ -1246,7 +1246,7 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
         // RA-863: a real re-accreditation carries its one-item submission's
         // reference (RA-739, WorkItemService.SubmitAsync). Only the fixtures
         // that pass one get it, from the reserved seed block
-        // (WorkItemSeed.SubmissionReference), so the Submission reference filter
+        // (WorkItemSeed.SubmissionReference), so the Application reference filter
         // has a re-accreditation to find without touching the other fixtures.
         if (submissionReference is not null)
         {

@@ -14,7 +14,7 @@ namespace EprRegisterEnrolManagementBe.Test.TestSupport;
 /// RA-863: the app with the production modules registered (no fakes), against
 /// a fresh ephemeral MongoDB database named from
 /// <paramref name="databaseNamePrefix"/> and dropped on dispose, for the
-/// submission reference endpoint tests. Clients call as <c>test-client</c>
+/// work-items list filter endpoint tests. Clients call as <c>test-client</c>
 /// with user <c>alice-1</c>. A test class derives from it to add its own
 /// seeding and listing helpers.
 /// </summary>

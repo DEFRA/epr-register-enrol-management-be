@@ -13,7 +13,9 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.Core;
 /// <c>payload.submissionReference</c> contains the value, case-insensitively,
 /// ANDed with every other filter. Lenient like <c>organisation</c>: the first
 /// value is used, it is trimmed, blank means no filter and nothing is ever a
-/// 400. Regex characters match literally. Driven through the real ASP.NET
+/// 400. Regex characters match literally. It replaced the strict
+/// <c>submissionReference</c> param and <c>GET /work-items/submission-references</c>,
+/// which are gone: the param is ignored and the route is 404. Driven through the real ASP.NET
 /// pipeline with the production modules registered, against ephemeral MongoDB.
 /// </summary>
 public sealed class WorkItemApplicationReferenceFilterEndpointTests(MongoIntegrationFixture fixture)
@@ -145,6 +147,34 @@ public sealed class WorkItemApplicationReferenceFilterEndpointTests(MongoIntegra
 
         Assert.Equal(0, body.GetProperty("totalCount").GetInt32());
         Assert.Empty(IdsOf(body));
+    }
+
+    [Theory]
+    [InlineData("submissionReference=SUB-2026-0001")]
+    [InlineData("submissionReference=not-a-reference")]
+    [InlineData("submissionReference=")]
+    public async Task The_removed_submissionReference_param_is_ignored_and_never_a_400(string queryString)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new AppFactory(fixture);
+        await factory.SeedAsync(ReAccreditation, "AP26EA0001", "SUB-2026-0001", cancellationToken);
+        await factory.SeedAsync(AddOverseasSite, "IYC-ORS-2026-00001", "SUB-2026-0002", cancellationToken);
+
+        var body = await factory.ListAsync($"/work-items?{queryString}", cancellationToken);
+
+        Assert.Equal(2, body.GetProperty("totalCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_removed_submission_references_route_is_not_found()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new AppFactory(fixture);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/work-items/submission-references", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     private static string[] IdsOf(JsonElement body) =>
