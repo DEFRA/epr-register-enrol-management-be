@@ -141,11 +141,13 @@ internal static class StandardDulyMakingRulesExtensions
     /// RA-659: whether duly making <paramref name="workItem"/> records the date
     /// the operator paid, which the SLA clock is anchored to. It follows the
     /// charge (<see cref="IStandardDulyMakingRules.ReadChargePence"/>) rather
-    /// than the type: a charge of 0 means nothing was paid, so no date is taken,
-    /// a date sent anyway is refused (<see cref="StandardDulyMakingValidator.CodeNotTaken"/>)
-    /// and the clock starts when the work item is duly made. Any other charge,
-    /// or none recorded on the payload, takes one.
+    /// than the type. RA-893: only a charge on this work item itself takes one;
+    /// charges on other work items from the same submission don't count. A
+    /// charge of 0, or none recorded on the payload, means nothing was paid for
+    /// it, so no date is taken, a date sent anyway is refused
+    /// (<see cref="StandardDulyMakingValidator.CodeNotTaken"/>) and the clock
+    /// starts when the work item is duly made.
     /// </summary>
     public static bool TakesPaymentDate(this IStandardDulyMakingRules rules, WorkItem workItem) =>
-        rules.ReadChargePence(workItem) is not 0;
+        rules.ReadChargePence(workItem) > 0;
 }
