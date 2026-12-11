@@ -550,30 +550,15 @@ public sealed class WorkItemPersistence
             );
         }
 
-        // RA-324: the Applications page merges the old separate orgName / orgId
-        // inputs into ONE "Organisation name or ID" box. It matches the needle
-        // case-insensitively as a substring of payload.organisationName OR
-        // payload.operatorOrganisationId (e.g. ORG-123-001). Registration-id is
-        // deliberately NOT matched here (dropped from the product per RA-324).
-        // Uses a regex on organisationName rather than the $text index because
-        // Mongo forbids OR-ing a $text clause with other conditions; fine at
-        // this volume since the list is always pre-filtered by typeId/state.
-        var organisation = query.NormalisedOrganisation;
-        if (!string.IsNullOrEmpty(organisation))
-        {
-            var contains = ContainsRegex(organisation);
-            clauses.Add(
-                builder.Or(
-                    builder.Regex("payload.organisationName", contains),
-                    builder.Regex(OperatorOrganisationIdPath, contains)
-                )
-            );
-        }
-
-        if (ApplicationReferenceClause(builder, query.NormalisedApplicationReference) is { } applicationReference)
-        {
-            clauses.Add(applicationReference);
-        }
+        // RA-324 Organisation and RA-863 Application reference text searches.
+        // Extracted helpers (S3776) each return null when their box is blank.
+        clauses.AddRange(
+            new[]
+            {
+                OrganisationClause(builder, query.NormalisedOrganisation),
+                ApplicationReferenceClause(builder, query.NormalisedApplicationReference),
+            }.OfType<FilterDefinition<WorkItem>>()
+        );
 
         // RA-324: material filter (multi-select). payload.material stores a
         // single lowercase token (plastic/glass/paper/steel/wood/aluminium/
@@ -688,6 +673,32 @@ public sealed class WorkItemPersistence
             "exporter"
         );
         return wantsExporter ? exporterFilter : builder.Not(exporterFilter);
+    }
+
+    // RA-324: the Applications page merges the old separate orgName / orgId
+    // inputs into ONE "Organisation name or ID" box. It matches the needle
+    // case-insensitively as a substring of payload.organisationName OR
+    // payload.operatorOrganisationId (e.g. ORG-123-001). Registration-id is
+    // deliberately NOT matched here (dropped from the product per RA-324).
+    // Uses a regex on organisationName rather than the $text index because
+    // Mongo forbids OR-ing a $text clause with other conditions; fine at
+    // this volume since the list is always pre-filtered by typeId/state.
+    // Null when blank.
+    private static FilterDefinition<WorkItem>? OrganisationClause(
+        FilterDefinitionBuilder<WorkItem> builder,
+        string? organisation
+    )
+    {
+        if (string.IsNullOrEmpty(organisation))
+        {
+            return null;
+        }
+
+        var contains = ContainsRegex(organisation);
+        return builder.Or(
+            builder.Regex("payload.organisationName", contains),
+            builder.Regex(OperatorOrganisationIdPath, contains)
+        );
     }
 
     // RA-863: Case Management's Application reference search. The needle is
