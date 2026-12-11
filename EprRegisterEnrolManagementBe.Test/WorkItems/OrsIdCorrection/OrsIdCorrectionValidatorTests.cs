@@ -84,6 +84,25 @@ public sealed class OrsIdCorrectionValidatorTests
         Assert.Equal("site-id-required", ErrorCode(Request(WorkItem(new OrsIdCorrectionSite[] { null! }))));
 
     [Fact]
+    public void A_request_id_and_a_reversal_of_another_request_are_accepted() =>
+        Assert.True(OrsIdCorrectionValidator.Validate(Request(WorkItem(Site(1))) with { RequestId = "put-back", ReversalOf = "original" }).IsValid);
+
+    [Fact]
+    public void A_request_id_over_the_length_limit_is_refused() =>
+        Assert.Equal(
+            "request-id-too-long",
+            ErrorCode(Request(WorkItem(Site(1))) with { RequestId = new string('a', OrsIdCorrectionValidator.MaxRequestIdLength + 1) })
+        );
+
+    [Fact]
+    public void A_blank_reversal_of_is_refused() =>
+        Assert.Equal("reversal-of-invalid", ErrorCode(Request(WorkItem(Site(1))) with { ReversalOf = " " }));
+
+    [Fact]
+    public void A_request_cannot_put_back_itself() =>
+        Assert.Equal("reversal-of-invalid", ErrorCode(Request(WorkItem(Site(1))) with { RequestId = "a", ReversalOf = "a" }));
+
+    [Fact]
     public void A_missing_to_id_is_refused() =>
         Assert.Equal("to-ors-id-invalid", ErrorCode(Request(WorkItem(new OrsIdCorrectionSite("1", "007", null)))));
 }

@@ -8,14 +8,27 @@ namespace EprRegisterEnrolManagementBe.WorkItems.OrsIdCorrection;
 /// <param name="Reason">Why the IDs are being corrected, shown in the audit entry. At most 500 characters.</param>
 /// <param name="Source">Where the correction came from, shown in the audit entry (for example "Re/Ex admin").</param>
 /// <param name="WorkItems">The work items to correct. Each is listed once.</param>
+/// <param name="RequestId">
+/// The operator backend's id for the alignment this call belongs to. Optional; recorded in the audit entry.
+/// </param>
+/// <param name="ReversalOf">
+/// Set when this call puts back an earlier call: the <paramref name="RequestId"/> that call carried. Case
+/// Management then refuses to apply that earlier call to any work item it has put back, so a slow original that
+/// lands after its own reversal cannot undo it. Optional.
+/// </param>
 public sealed record OrsIdCorrectionRequest(
     string? Reason,
     string? Source,
-    IReadOnlyList<OrsIdCorrectionWorkItem>? WorkItems
+    IReadOnlyList<OrsIdCorrectionWorkItem>? WorkItems,
+    string? RequestId = null,
+    string? ReversalOf = null
 );
 
 /// <param name="WorkItemId">The Case Management work item id the operator backend holds.</param>
-/// <param name="Sites">The sites to correct on it. Each is listed once.</param>
+/// <param name="Sites">
+/// The sites to correct on it. Each is listed once. An in-year site item holds one site, so at most one of them
+/// may name an ORS ID it holds.
+/// </param>
 public sealed record OrsIdCorrectionWorkItem(Guid WorkItemId, IReadOnlyList<OrsIdCorrectionSite>? Sites);
 
 /// <param name="SiteId">
@@ -23,7 +36,10 @@ public sealed record OrsIdCorrectionWorkItem(Guid WorkItemId, IReadOnlyList<OrsI
 /// on a re-accreditation item, <c>payload.site.siteId</c> on an in-year site item.
 /// </param>
 /// <param name="FromOrsId">The ORS ID the site holds now, exactly as held.</param>
-/// <param name="ToOrsId">The ORS ID it should hold: <c>001</c> to <c>999</c>.</param>
+/// <param name="ToOrsId">
+/// The ORS ID it should hold. The operator backend sends <c>001</c> to <c>999</c>, but a put-back can restore a
+/// malformed ID, so any non-blank value up to 50 characters is accepted.
+/// </param>
 public sealed record OrsIdCorrectionSite(string? SiteId, string? FromOrsId, string? ToOrsId);
 
 /// <summary>The outcome for each work item in the request, in request order.</summary>
@@ -46,7 +62,7 @@ public static class OrsIdCorrectionOutcomes
     /// <summary>No work item has this id.</summary>
     public const string NotFound = "not-found";
 
-    /// <summary>A site is not on the work item, or holds neither its from nor its to ID.</summary>
+    /// <summary>A site on the work item holds neither its from nor its to ID, or the request names it ambiguously.</summary>
     public const string Conflict = "conflict";
 
     /// <summary>Nothing wrong with this work item, but the batch was refused because of another.</summary>

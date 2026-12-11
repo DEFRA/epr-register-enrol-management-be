@@ -95,6 +95,13 @@ public abstract class ForwardingWorkItemPersistence(IWorkItemPersistence inner) 
             cancellationToken
         );
 
+    public virtual Task<bool> MarkOrsIdRequestReversedAsync(
+        Guid workItemId,
+        int expectedVersion,
+        string requestId,
+        CancellationToken cancellationToken = default
+    ) => Inner.MarkOrsIdRequestReversedAsync(workItemId, expectedVersion, requestId, cancellationToken);
+
     public virtual Task<WorkItem?> FindBySubmissionKeyAsync(
         string typeId,
         string payloadField,

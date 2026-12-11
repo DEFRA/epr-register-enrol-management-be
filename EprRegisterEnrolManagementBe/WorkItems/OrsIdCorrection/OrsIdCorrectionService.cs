@@ -25,14 +25,18 @@ public sealed record OrsIdCorrectionResult(bool Applied, IReadOnlyList<OrsIdCorr
 ///
 /// <list type="number">
 ///   <item>Every work item is read and checked before any is written. A missing work item, a site
-///   not on its work item, or a site holding neither its from nor its to ID refuses the whole
-///   batch, and nothing is written.</item>
+///   holding neither its from nor its to ID, or an in-year item the request names twice refuses
+///   the whole batch, and nothing is written. A site that is not on its work item is left alone.</item>
 ///   <item>Each work item is then written in one version-guarded update: the new IDs, one
 ///   <c>ors-ids-corrected</c> audit entry listing every site changed on it, and a version bump. A
 ///   site already holding its to ID is left alone, so a resend changes nothing.</item>
 ///   <item>If another write lands between the read and the write, the work item is re-read and
 ///   re-checked, up to <see cref="MaxAttempts"/> times. Only such a race can leave the batch part
 ///   applied; the outcomes then say which work items were updated, so the caller can reverse them.</item>
+///   <item>A reversal (<see cref="OrsIdCorrectionRequest.ReversalOf"/>) also records the request it puts
+///   back on every work item it finds already correct, in a version-guarded write. A slow original that
+///   reads such a work item before that write then fails its own guarded write, re-reads it, finds its
+///   request id and applies nothing, so it cannot land after its own reversal.</item>
 /// </list>
 ///
 /// The work item's state is not changed: a correction is not a workflow event.
@@ -45,6 +49,7 @@ internal sealed class OrsIdCorrectionService(
 {
     public const string AuditAction = "ors-ids-corrected";
     public const string AuditActionDisplayName = "ORS IDs corrected";
+    public const string ReversalDisplayName = "ORS ID correction put back";
     public const int MaxAttempts = 3;
 
     private sealed record SiteChange(
@@ -74,7 +79,7 @@ internal sealed class OrsIdCorrectionService(
         foreach (var workItem in requested)
         {
             var item = await persistence.GetByIdAsync(workItem.WorkItemId, cancellationToken);
-            loaded.Add((workItem, item, item is null ? null : PlanFor(item, workItem.Sites!)));
+            loaded.Add((workItem, item, item is null ? null : PlanFor(item, workItem.Sites!, request.RequestId)));
         }
 
         if (loaded.Any(l => l.Item is null || l.Plan!.Conflict is not null))
@@ -123,21 +128,16 @@ internal sealed class OrsIdCorrectionService(
             }
             if (plan.Changes.Count == 0)
             {
-                return new OrsIdCorrectionOutcome(id, OrsIdCorrectionOutcomes.Unchanged);
-            }
-
-            var paths = plan.Changes.ToDictionary(c => c.Path, c => (BsonValue)new BsonString(c.To));
-            var expected = plan.Changes.SelectMany(c => c.Expected).ToDictionary(kv => kv.Key, kv => kv.Value);
-            if (
-                await persistence.CorrectPayloadPathsAsync(
-                    id,
-                    item.Version,
-                    expected,
-                    paths,
-                    AuditEntry(item, plan.Changes, request, user),
-                    cancellationToken
+                // A reversal marks what it finds already correct, so a slow original cannot change it afterwards.
+                if (
+                    request.ReversalOf is null
+                    || await persistence.MarkOrsIdRequestReversedAsync(id, item.Version, request.ReversalOf, cancellationToken)
                 )
-            )
+                {
+                    return new OrsIdCorrectionOutcome(id, OrsIdCorrectionOutcomes.Unchanged);
+                }
+            }
+            else if (await WriteAsync(item, plan, request, user, cancellationToken))
             {
                 return new OrsIdCorrectionOutcome(id, OrsIdCorrectionOutcomes.Updated);
             }
@@ -153,12 +153,32 @@ internal sealed class OrsIdCorrectionService(
                 return new OrsIdCorrectionOutcome(id, OrsIdCorrectionOutcomes.NotFound, $"Work item {id} no longer exists.");
             }
             item = reread;
-            plan = PlanFor(item, workItemRequest.Sites!);
+            plan = PlanFor(item, workItemRequest.Sites!, request.RequestId);
         }
         return new OrsIdCorrectionOutcome(
             id,
             OrsIdCorrectionOutcomes.Conflict,
             $"Work item {id} kept changing while it was being corrected."
+        );
+    }
+
+    private Task<bool> WriteAsync(
+        WorkItem item,
+        Plan plan,
+        OrsIdCorrectionRequest request,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken
+    )
+    {
+        var paths = plan.Changes.ToDictionary(c => c.Path, c => (BsonValue)new BsonString(c.To));
+        var expected = plan.Changes.SelectMany(c => c.Expected).ToDictionary(kv => kv.Key, kv => kv.Value);
+        return persistence.CorrectPayloadPathsAsync(
+            item.Id,
+            item.Version,
+            expected,
+            paths,
+            AuditEntry(item, plan.Changes, request, user),
+            cancellationToken
         );
     }
 
@@ -180,12 +200,26 @@ internal sealed class OrsIdCorrectionService(
     /// site item holds one site in <c>payload.site</c>. A siteId is compared as a string, because
     /// the operator backend stores it as a number and fixtures as a string.
     /// </summary>
-    private static Plan PlanFor(WorkItem item, IReadOnlyList<OrsIdCorrectionSite> sites)
+    private static Plan PlanFor(WorkItem item, IReadOnlyList<OrsIdCorrectionSite> sites, string? requestId)
     {
+        // A correction that was put back on this work item before it arrived is not applied.
+        if (requestId is not null && item.ReversedOrsIdRequests?.Contains(requestId) == true)
+        {
+            return new Plan([], null);
+        }
+
         var held = HeldSites(item.Payload);
         // An in-year item holds one site in payload.site. The operator backend may since have changed the id it holds
         // for it (a registration-only item's id follows its ORS ID), so that one site is matched by its ORS ID alone.
         var singleSite = held.Count == 1 && held[0].Path == SingleSitePath;
+        if (singleSite)
+        {
+            sites = SitesNamingOrsId(held[0].Site!, sites);
+            if (sites.Count > 1)
+            {
+                return new Plan([], $"Work item {item.Id} holds one site, but the request names its ORS ID {sites.Count} times.");
+            }
+        }
         var changes = new List<SiteChange>();
         foreach (var site in sites)
         {
@@ -212,6 +246,18 @@ internal sealed class OrsIdCorrectionService(
             changes.Add(ChangeFor(match.Path, match.Site, site, singleSite));
         }
         return new Plan(changes, null);
+    }
+
+    // Of the sites requested for a one-site item, those naming the ORS ID it holds. A lone requested site is kept
+    // whatever it names, so that an item holding some other ID is still refused as a conflict.
+    private static IReadOnlyList<OrsIdCorrectionSite> SitesNamingOrsId(BsonDocument held, IReadOnlyList<OrsIdCorrectionSite> sites)
+    {
+        if (sites.Count == 1)
+        {
+            return sites;
+        }
+        var current = StringOrNull(held, "orsId");
+        return sites.Where(s => s.FromOrsId == current || s.ToOrsId == current).ToList();
     }
 
     // The change to one held site, written only while that position still holds what was read there (its ORS ID,
@@ -280,6 +326,14 @@ internal sealed class OrsIdCorrectionService(
             ["source"] = request.Source,
             ["siteCount"] = changes.Count.ToString(CultureInfo.InvariantCulture),
         };
+        if (request.RequestId is not null)
+        {
+            details["requestId"] = request.RequestId;
+        }
+        if (request.ReversalOf is not null)
+        {
+            details["reversalOf"] = request.ReversalOf;
+        }
         for (var i = 0; i < changes.Count; i++)
         {
             var prefix = $"sites.{i.ToString(CultureInfo.InvariantCulture)}.";
@@ -293,7 +347,7 @@ internal sealed class OrsIdCorrectionService(
         return new WorkItemAuditEntry
         {
             Action = AuditAction,
-            ActionDisplayName = AuditActionDisplayName,
+            ActionDisplayName = request.ReversalOf is null ? AuditActionDisplayName : ReversalDisplayName,
             Details = details,
             CreatedAt = timeProvider.GetUtcNow().UtcDateTime,
             CreatedBy = user.FindFirstValue("user:id"),

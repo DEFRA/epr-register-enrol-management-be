@@ -148,4 +148,11 @@ public sealed class WorkItem
     /// overwrite one another's changes.
     /// </summary>
     public int Version { get; set; }
+
+    /// <summary>
+    /// RA-867: the request ids of ORS ID corrections that were put back on this work item. A correction carrying one
+    /// of them is not applied, so a slow original cannot land after its own reversal. <c>null</c> until a put-back.
+    /// </summary>
+    [BsonIgnoreIfNull]
+    public List<string>? ReversedOrsIdRequests { get; set; }
 }

@@ -1465,6 +1465,35 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
     }
 
     [Fact]
+    public async Task MarkOrsIdRequestReversedAsync_records_the_request_once_and_bumps_the_version()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001");
+
+        Assert.True(await _persistence.MarkOrsIdRequestReversedAsync(workItem.Id, workItem.Version, "req-1", ct));
+        Assert.True(await _persistence.MarkOrsIdRequestReversedAsync(workItem.Id, workItem.Version + 1, "req-1", ct));
+
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Equal(["req-1"], fetched.ReversedOrsIdRequests);
+        Assert.Equal(workItem.Version + 2, fetched.Version);
+        Assert.Equal("001", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
+    }
+
+    [Fact]
+    public async Task MarkOrsIdRequestReversedAsync_writes_nothing_when_the_version_has_moved_on()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001");
+
+        var written = await _persistence.MarkOrsIdRequestReversedAsync(workItem.Id, workItem.Version + 5, "req-1", ct);
+
+        Assert.False(written);
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Null(fetched.ReversedOrsIdRequests);
+        Assert.Equal(workItem.Version, fetched.Version);
+    }
+
+    [Fact]
     public async Task CorrectPayloadPathsAsync_writes_nothing_when_the_version_has_moved_on()
     {
         var ct = TestContext.Current.CancellationToken;

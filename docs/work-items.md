@@ -978,8 +978,14 @@ position still holding the site and ID read there (`CorrectPayloadPathsAsync`) w
 any state and without changing it. A site already on its to ID is left alone, so
 a resend is `200` with every item `unchanged`. A concurrent write is retried
 three times; only such a race can part-apply a batch, and the `409` then marks
-the items that were `updated` so the backend can reverse them. The route needs a
-user (`401` `user-required`). The other is `POST /work-items/{id}/card-payment`, which records a
+the items that were `updated` so the backend can reverse them. A request may carry
+a `requestId`, recorded in the audit entry, and a put-back sets `reversalOf` to the
+`requestId` it undoes: the audit entry is then named "ORS ID correction put back"
+with a `reversalOf` detail, and every work item the put-back finds already correct
+is marked (`ReversedOrsIdRequests`, in a version-guarded write), so a slow original
+that lands afterwards re-reads the item and applies nothing. An in-year item the
+request names through more than one site holding its ID is a `conflict`. The route
+needs a user (`401` `user-required`). The other is `POST /work-items/{id}/card-payment`, which records a
 confirmed GOV.UK Pay card payment on a charged work item. If the item is not
 yet duly made and has no payment date, its payment date becomes the UK day it
 was paid; otherwise the payment is recorded and the date left alone. A repeat

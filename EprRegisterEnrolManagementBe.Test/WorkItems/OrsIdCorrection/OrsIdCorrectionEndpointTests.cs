@@ -194,6 +194,79 @@ public sealed class OrsIdCorrectionEndpointTests(MongoIntegrationFixture fixture
     }
 
     [Fact]
+    public async Task An_original_that_lands_after_its_own_reversal_changes_nothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SeedReAccreditationAsync(factory, ct, sites: [OrsSite(1, "007", "Rotterdam")]);
+
+        // The put-back arrives first: the work item still holds the original's from ID, so the reversal finds it
+        // already correct and records the request it puts back.
+        var reversal = await PutAsync(
+            client,
+            new
+            {
+                reason = Reason,
+                source = Source,
+                requestId = "put-back-1",
+                reversalOf = "req-1",
+                workItems = new[] { Item(id, Site("1", "003", "007")) },
+            },
+            ct
+        );
+        Assert.Equal(HttpStatusCode.OK, reversal.StatusCode);
+        Assert.Contains("req-1", (await factory.Persistence.GetByIdAsync(id, ct))!.ReversedOrsIdRequests!);
+
+        var original = await PutAsync(
+            client,
+            new
+            {
+                reason = Reason,
+                source = Source,
+                requestId = "req-1",
+                workItems = new[] { Item(id, Site("1", "007", "003")) },
+            },
+            ct
+        );
+
+        Assert.Equal(HttpStatusCode.OK, original.StatusCode);
+        var outcome = Assert.Single((await original.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("workItems").EnumerateArray());
+        Assert.Equal("unchanged", outcome.GetProperty("outcome").GetString());
+        var item = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("007", OrsIdOf(item!, 0));
+        Assert.DoesNotContain(item!.AuditLog, a => a.Action == OrsIdCorrectionService.AuditAction);
+    }
+
+    [Fact]
+    public async Task A_reversal_that_changes_a_site_is_audited_as_a_put_back_of_the_request()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SeedReAccreditationAsync(factory, ct, sites: [OrsSite(1, "003", "Rotterdam")]);
+
+        var response = await PutAsync(
+            client,
+            new
+            {
+                reason = Reason,
+                source = Source,
+                requestId = "put-back-1",
+                reversalOf = "req-1",
+                workItems = new[] { Item(id, Site("1", "003", "007")) },
+            },
+            ct
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var entry = Assert.Single((await factory.Persistence.GetByIdAsync(id, ct))!.AuditLog, a => a.Action == OrsIdCorrectionService.AuditAction);
+        Assert.Equal("ORS ID correction put back", entry.ActionDisplayName);
+        Assert.Equal("req-1", entry.Details["reversalOf"]);
+        Assert.Equal("put-back-1", entry.Details["requestId"]);
+    }
+
+    [Fact]
     public async Task A_site_holding_neither_id_refuses_the_whole_batch_and_writes_nothing()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -9,6 +9,7 @@ internal static class OrsIdCorrectionValidator
 {
     public const int MaxReasonLength = 500;
     public const int MaxSourceLength = 100;
+    public const int MaxRequestIdLength = 100;
     public const int MaxWorkItems = 500;
     public const int MaxSitesPerWorkItem = 200;
 
@@ -45,6 +46,11 @@ internal static class OrsIdCorrectionValidator
         {
             return Fail("source-too-long", "source", $"The source must be {MaxSourceLength} characters or fewer.");
         }
+        var requestIds = ValidateRequestIds(request);
+        if (!requestIds.IsValid)
+        {
+            return requestIds;
+        }
         if (request.WorkItems is null || request.WorkItems.Count == 0)
         {
             return Fail("work-items-required", "workItems", "At least one work item is required.");
@@ -62,6 +68,23 @@ internal static class OrsIdCorrectionValidator
             {
                 return result;
             }
+        }
+        return Result.Valid;
+    }
+
+    private static Result ValidateRequestIds(OrsIdCorrectionRequest request)
+    {
+        if (request.RequestId is { Length: > MaxRequestIdLength } || request.ReversalOf is { Length: > MaxRequestIdLength })
+        {
+            return Fail("request-id-too-long", "requestId", $"A request id must be {MaxRequestIdLength} characters or fewer.");
+        }
+        if (request.ReversalOf is not null && string.IsNullOrWhiteSpace(request.ReversalOf))
+        {
+            return Fail("reversal-of-invalid", "reversalOf", "reversalOf must name the request it puts back.");
+        }
+        if (request.ReversalOf is not null && request.ReversalOf == request.RequestId)
+        {
+            return Fail("reversal-of-invalid", "reversalOf", "A request cannot put back itself.");
         }
         return Result.Valid;
     }

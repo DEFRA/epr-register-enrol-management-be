@@ -154,4 +154,154 @@ public sealed class OrsIdCorrectionServiceTests
             .DidNotReceiveWithAnyArgs()
             .CorrectPayloadPathsAsync(default, default, default!, default!, default!, TestContext.Current.CancellationToken);
     }
+
+    private static WorkItem InYearItem(Guid id, string orsId)
+    {
+        var item = new WorkItem
+        {
+            Id = id,
+            TypeId = "in-year-site",
+            StateId = "approved",
+            Version = 1,
+        };
+        item.ReplacePayload(new BsonDocument { ["site"] = new BsonDocument { ["siteId"] = "site-1", ["orsId"] = orsId } });
+        return item;
+    }
+
+    private void MarkReturns(Guid id, params bool[] results) =>
+        _persistence
+            .MarkOrsIdRequestReversedAsync(id, Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(results[0], results.Skip(1).ToArray());
+
+    [Fact]
+    public async Task A_reversal_records_the_request_it_puts_back_on_a_work_item_it_finds_already_correct()
+    {
+        var id = Guid.NewGuid();
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(Item(id, 4, "003"));
+        MarkReturns(id, true);
+
+        var result = await Service().CorrectAsync(Request(id) with { RequestId = "put-back-1", ReversalOf = "req-1" }, User, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Applied);
+        Assert.Equal(OrsIdCorrectionOutcomes.Unchanged, Assert.Single(result.WorkItems).Outcome);
+        await _persistence.Received(1).MarkOrsIdRequestReversedAsync(id, 4, "req-1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_request_that_is_not_a_reversal_never_records_a_reversal()
+    {
+        var id = Guid.NewGuid();
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(Item(id, 1, "003"));
+
+        await Service().CorrectAsync(Request(id), User, TestContext.Current.CancellationToken);
+
+        await _persistence
+            .DidNotReceiveWithAnyArgs()
+            .MarkOrsIdRequestReversedAsync(default, default, default!, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task A_reversal_that_loses_its_record_to_the_original_re_reads_and_puts_the_original_back()
+    {
+        var id = Guid.NewGuid();
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(Item(id, 1, "003"), Item(id, 2, "007"));
+        MarkReturns(id, false);
+        WritesReturn(id, true);
+
+        var result = await Service().CorrectAsync(Request(id) with { ReversalOf = "req-1" }, User, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Applied);
+        Assert.Equal(OrsIdCorrectionOutcomes.Updated, Assert.Single(result.WorkItems).Outcome);
+    }
+
+    [Fact]
+    public async Task A_correction_put_back_before_it_arrived_changes_nothing()
+    {
+        var id = Guid.NewGuid();
+        var item = Item(id, 5, "007");
+        item.ReversedOrsIdRequests = ["req-1"];
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(item);
+
+        var result = await Service().CorrectAsync(Request(id) with { RequestId = "req-1" }, User, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Applied);
+        Assert.Equal(OrsIdCorrectionOutcomes.Unchanged, Assert.Single(result.WorkItems).Outcome);
+        await _persistence
+            .DidNotReceiveWithAnyArgs()
+            .CorrectPayloadPathsAsync(default, default, default!, default!, default!, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task A_slow_original_whose_write_loses_to_its_reversal_re_reads_and_applies_nothing()
+    {
+        var id = Guid.NewGuid();
+        var reversed = Item(id, 2, "007");
+        reversed.ReversedOrsIdRequests = ["req-1"];
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(Item(id, 1, "007"), reversed);
+        WritesReturn(id, false);
+
+        var result = await Service().CorrectAsync(Request(id) with { RequestId = "req-1" }, User, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Applied);
+        Assert.Equal(OrsIdCorrectionOutcomes.Unchanged, Assert.Single(result.WorkItems).Outcome);
+        await _persistence
+            .Received(1)
+            .CorrectPayloadPathsAsync(id, Arg.Any<int>(), Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<WorkItemAuditEntry>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task An_in_year_item_named_by_two_sites_holding_its_id_is_a_conflict_not_an_error()
+    {
+        var id = Guid.NewGuid();
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(InYearItem(id, "007"));
+        var request = new OrsIdCorrectionRequest(
+            "Admin data correction",
+            "Re/Ex admin",
+            [new OrsIdCorrectionWorkItem(id, [new OrsIdCorrectionSite("a", "007", "003"), new OrsIdCorrectionSite("b", "007", "004")])]
+        );
+
+        var result = await Service().CorrectAsync(request, User, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Applied);
+        var outcome = Assert.Single(result.WorkItems);
+        Assert.Equal(OrsIdCorrectionOutcomes.Conflict, outcome.Outcome);
+        Assert.Contains("2 times", outcome.Detail);
+    }
+
+    [Fact]
+    public async Task An_in_year_item_takes_only_the_requested_site_that_names_its_id()
+    {
+        var id = Guid.NewGuid();
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(InYearItem(id, "007"));
+        WritesReturn(id, true);
+        var request = new OrsIdCorrectionRequest(
+            "Admin data correction",
+            "Re/Ex admin",
+            [new OrsIdCorrectionWorkItem(id, [new OrsIdCorrectionSite("a", "007", "003"), new OrsIdCorrectionSite("b", "002", "004")])]
+        );
+
+        var result = await Service().CorrectAsync(request, User, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Applied);
+        Assert.Equal(OrsIdCorrectionOutcomes.Updated, Assert.Single(result.WorkItems).Outcome);
+    }
+
+    [Fact]
+    public async Task The_audit_entry_names_the_request_and_marks_a_reversal()
+    {
+        var id = Guid.NewGuid();
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(Item(id, 1, "007"));
+        WorkItemAuditEntry? written = null;
+        _persistence
+            .CorrectPayloadPathsAsync(id, Arg.Any<int>(), Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Any<IReadOnlyDictionary<string, BsonValue>>(), Arg.Do<WorkItemAuditEntry>(e => written = e), Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        await Service().CorrectAsync(Request(id) with { RequestId = "put-back-1", ReversalOf = "req-1" }, User, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(written);
+        Assert.Equal(OrsIdCorrectionService.ReversalDisplayName, written.ActionDisplayName);
+        Assert.Equal(OrsIdCorrectionService.AuditAction, written.Action);
+        Assert.Equal("put-back-1", written.Details!["requestId"]);
+        Assert.Equal("req-1", written.Details["reversalOf"]);
+    }
 }
