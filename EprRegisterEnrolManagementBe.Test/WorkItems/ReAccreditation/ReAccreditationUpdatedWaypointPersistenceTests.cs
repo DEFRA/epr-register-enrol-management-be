@@ -245,6 +245,8 @@ public class ReAccreditationUpdatedWaypointPersistenceTests
                 ["organisationName"] = "Acme Ltd",
                 ["operatorEmail"] = "op@example.com",
                 ["applicationReference"] = "AP26EAABCDE1AB",
+                // RA-893: a payment date is taken only for a charged work item.
+                ["chargeAmountPence"] = 327600,
             },
         };
 

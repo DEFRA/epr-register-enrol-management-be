@@ -258,6 +258,38 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    // RA-893: a work item with no charge recorded takes no payment date, so it is refused as not charged (labelled
+    // wrong-work-item-type, as for a free type) rather than as an amount mismatch.
+    [Fact]
+    public async Task A_work_item_with_no_charge_recorded_takes_no_card_payment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var submitted = await client.PostAsJsonAsync(
+            "/work-items",
+            AddOverseasSiteSubmissions.Body("card-pay-no-charge", siteCount: 1),
+            ct
+        );
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var id = (await submitted.Content.ReadFromJsonAsync<JsonElement>(ct))
+            .GetProperty("workItems")[0]
+            .GetProperty("id")
+            .GetGuid();
+
+        var response = await PostCardPaymentAsync(client, $"/work-items/{id}/card-payment", CardPayment(), ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal("wrong-work-item-type", problem.GetProperty("errorCode").GetString());
+        var item = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Null(SubmissionPayload.ReadSiteChargePence(item!.Payload));
+        Assert.False(item.Payload.Contains("cardPayment"));
+        Assert.False(item.Payload.Contains("paymentDate"));
+        Assert.DoesNotContain(item.AuditLog, a => a.Action == "card-payment-recorded");
+        Assert.Equal("submitted", item.StateId);
+    }
+
     [Fact]
     public async Task A_conflicting_write_is_retried()
     {

@@ -3737,7 +3737,10 @@ public class ReAccreditationEndpointTests
         using var client = factory.CreateClient();
 
         var id = Guid.NewGuid();
-        await factory.SeedAsync(BuildAssessmentInProgress(id, TenantClientId), cancellationToken);
+        var seeded = BuildAssessmentInProgress(id, TenantClientId);
+        // RA-893: charged, so the payment date is taken and the state is what's refused.
+        seeded.Payload["chargeAmountPence"] = 327600;
+        await factory.SeedAsync(seeded, cancellationToken);
 
         var response = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/duly-make",
