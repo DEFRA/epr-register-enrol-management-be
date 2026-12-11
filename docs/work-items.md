@@ -960,7 +960,32 @@ ADR-0006). It passes a caller whose `clientId` is the operator backend's
 organisations are enabled (never prod), the mgmt-tests suite's, which stands in
 for the backend (ADR-0009). Every other caller, management-fe included, is
 `403`: a read-only caller is logged at Error as above, any other at Warning.
-The only such route is `POST /work-items/{id}/card-payment`, which records a
+There are two such routes. `PUT /work-items/ors-ids` (RA-867) corrects the ORS
+IDs work items hold, as the last step of a Reg-Accred ORS ID alignment, made
+while the backend's own transaction is still open. Each listed work item names
+its sites as `{siteId, fromOrsId, toOrsId}`: a re-accreditation item's sites are
+in `payload.overseasSites.sites`, matched by `siteId` as a string; an in-year
+site item's one site is in `payload.site`, matched by its ORS ID alone (the
+backend may since have changed the id it holds for it). A site not on a work
+item has nothing to change. Every work item is read and checked first; if any is
+missing or has a site holding neither its from nor its to ID, the answer is `409`
+`ors-id-correction-refused`, nothing is written, and `workItems` gives each one's
+outcome (`not-found`, `conflict`, or `not-applied` for the rest). `toOrsId` is any
+non-blank value up to 50 characters, so a correction can be put back. Otherwise
+each work item is written in one update guarded on its version and on each
+position still holding the site and ID read there (`CorrectPayloadPathsAsync`) with one `ors-ids-corrected` audit entry (details
+`reason`, `source`, `siteCount`, `sites.N.siteId|siteName|country|from|to`), in
+any state and without changing it. A site already on its to ID is left alone, so
+a resend is `200` with every item `unchanged`. A concurrent write is retried
+three times; only such a race can part-apply a batch, and the `409` then marks
+the items that were `updated` so the backend can reverse them. A request may carry
+a `requestId`, recorded in the audit entry, and a put-back sets `reversalOf` to the
+`requestId` it undoes: the audit entry is then named "ORS ID correction put back"
+with a `reversalOf` detail, and every work item the put-back finds already correct
+is marked (`ReversedOrsIdRequests`, in a version-guarded write), so a slow original
+that lands afterwards re-reads the item and applies nothing. An in-year item the
+request names through more than one site holding its ID is a `conflict`. The route
+needs a user (`401` `user-required`). The other is `POST /work-items/{id}/card-payment`, which records a
 confirmed GOV.UK Pay card payment on a charged work item. If the item is not
 yet duly made and has no payment date, its payment date becomes the UK day it
 was paid; otherwise the payment is recorded and the date left alone. A repeat

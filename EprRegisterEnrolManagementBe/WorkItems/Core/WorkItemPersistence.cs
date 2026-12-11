@@ -137,6 +137,43 @@ public interface IWorkItemPersistence
     );
 
     /// <summary>
+    /// RA-867: atomically set each of <paramref name="payloadPaths"/> (dotted paths under
+    /// <c>payload.</c>, such as <c>payload.overseasSites.sites.2.orsId</c>) AND append
+    /// <paramref name="auditEntry"/>, but only while the work item is still at
+    /// <paramref name="expectedVersion"/> and every one of <paramref name="expectedValues"/> still
+    /// holds its value. Returns <c>false</c>, writing nothing, when either has changed.
+    ///
+    /// <para>
+    /// The site-level form of <see cref="CorrectPayloadFieldAsync"/>. The version alone is not
+    /// enough: <see cref="SetPayloadFieldAsync"/> replaces payload fields without bumping it, so an
+    /// array index is only safe while the caller also checks what it read there (the site's id and
+    /// its old value). Bumps <see cref="WorkItem.Version"/>; leaves <see cref="WorkItem.StateId"/>
+    /// and <see cref="WorkItem.LastModifiedAt"/> untouched, as a correction is not a workflow event.
+    /// </para>
+    /// </summary>
+    Task<bool> CorrectPayloadPathsAsync(
+        Guid workItemId,
+        int expectedVersion,
+        IReadOnlyDictionary<string, BsonValue> expectedValues,
+        IReadOnlyDictionary<string, BsonValue> payloadPaths,
+        WorkItemAuditEntry auditEntry,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// RA-867: record on the work item that the ORS ID correction <paramref name="requestId"/> was put back, only
+    /// while it is still at <paramref name="expectedVersion"/>, and bump its version. Returns <c>false</c>, writing
+    /// nothing, when the version has moved. Because the bump fails any correction that read the work item earlier,
+    /// that correction re-reads it, finds the request id and does not apply. Leaves everything else untouched.
+    /// </summary>
+    Task<bool> MarkOrsIdRequestReversedAsync(
+        Guid workItemId,
+        int expectedVersion,
+        string requestId,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Every work item of <paramref name="typeId"/> (archived included) whose
     /// <c>payload.{fieldName}</c> equals <paramref name="value"/>, returned in
     /// full (notes and audit log included).
@@ -924,6 +961,93 @@ public sealed class WorkItemPersistence
         );
 
         return result.ModifiedCount > 0;
+    }
+
+    public async Task<bool> CorrectPayloadPathsAsync(
+        Guid workItemId,
+        int expectedVersion,
+        IReadOnlyDictionary<string, BsonValue> expectedValues,
+        IReadOnlyDictionary<string, BsonValue> payloadPaths,
+        WorkItemAuditEntry auditEntry,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(expectedValues);
+        ArgumentNullException.ThrowIfNull(payloadPaths);
+        ArgumentNullException.ThrowIfNull(auditEntry);
+        if (payloadPaths.Count == 0)
+        {
+            throw new ArgumentException("At least one payload path is required.", nameof(payloadPaths));
+        }
+
+        var updates = new List<UpdateDefinition<WorkItem>>();
+        foreach (var (path, value) in payloadPaths)
+        {
+            EnsurePayloadPath(path);
+            ArgumentNullException.ThrowIfNull(value);
+            updates.Add(Builders<WorkItem>.Update.Set(path, value));
+        }
+        updates.Add(Builders<WorkItem>.Update.Push(w => w.AuditLog, auditEntry));
+        updates.Add(Builders<WorkItem>.Update.Inc(w => w.Version, 1));
+
+        var filters = new List<FilterDefinition<WorkItem>>
+        {
+            Builders<WorkItem>.Filter.Eq(w => w.Id, workItemId),
+            Builders<WorkItem>.Filter.Eq(w => w.Version, expectedVersion),
+        };
+        foreach (var (path, value) in expectedValues)
+        {
+            EnsurePayloadPath(path);
+            ArgumentNullException.ThrowIfNull(value);
+            filters.Add(Builders<WorkItem>.Filter.Eq(path, value));
+        }
+
+        var result = await Collection.UpdateOneAsync(
+            Builders<WorkItem>.Filter.And(filters),
+            Builders<WorkItem>.Update.Combine(updates),
+            cancellationToken: cancellationToken
+        );
+
+        return result.ModifiedCount > 0;
+    }
+
+    public async Task<bool> MarkOrsIdRequestReversedAsync(
+        Guid workItemId,
+        int expectedVersion,
+        string requestId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
+
+        var result = await Collection.UpdateOneAsync(
+            Builders<WorkItem>.Filter.And(
+                Builders<WorkItem>.Filter.Eq(w => w.Id, workItemId),
+                Builders<WorkItem>.Filter.Eq(w => w.Version, expectedVersion)
+            ),
+            Builders<WorkItem>.Update.AddToSet(w => w.ReversedOrsIdRequests, requestId).Inc(w => w.Version, 1),
+            cancellationToken: cancellationToken
+        );
+
+        return result.ModifiedCount > 0;
+    }
+
+    // RA-867: a dotted path is allowed here, but only inside the payload, and never an
+    // update operator or positional operator ($, $[]), which would retarget the write.
+    private static void EnsurePayloadPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (
+            !path.StartsWith("payload.", StringComparison.Ordinal)
+            || path.Contains('$', StringComparison.Ordinal)
+            || path.Split('.').Any(string.IsNullOrEmpty)
+        )
+        {
+            throw new ArgumentException(
+                "A payload path must be a dotted path under 'payload.' with no operators.",
+                nameof(path)
+            );
+        }
     }
 
     public async Task<IReadOnlyList<WorkItem>> FindByPayloadFieldAsync(
