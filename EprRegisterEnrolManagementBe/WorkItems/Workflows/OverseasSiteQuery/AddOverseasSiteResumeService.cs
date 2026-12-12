@@ -27,7 +27,35 @@ internal sealed record AddOverseasSiteResumeRequest(
     Dictionary<string, string?>? Site,
     IReadOnlyList<AddOverseasSiteInterimSiteChange>? InterimSites,
     IReadOnlyList<AddOverseasSiteBesFile>? BesEvidenceFiles,
-    IReadOnlyList<string>? RemovedBesFileIds = null
+    IReadOnlyList<string>? RemovedBesFileIds = null,
+    IReadOnlyList<AddOverseasSiteAddedInterimSite>? AddedInterimSites = null,
+    IReadOnlyList<AddOverseasSiteRemovedInterimSite>? RemovedInterimSites = null
+);
+
+/// <summary>
+/// RA-856 AC02B: an interim site the operator added in the response, by the id of the <c>add</c> entry it becomes (it
+/// has no id or number until it is granted), with its full details.
+/// </summary>
+internal sealed record AddOverseasSiteAddedInterimSite(Guid? ChangeId, AddOverseasSiteInterimDetails? Details);
+
+/// <summary>
+/// RA-856 AC02B: an interim site the operator removed in the response: an existing one (<c>siteId</c> or
+/// <c>siteNumber</c>), or one the request was submitted with (the <c>changeId</c> of its <c>add</c> entry).
+/// </summary>
+internal sealed record AddOverseasSiteRemovedInterimSite(int? SiteId, string? SiteNumber, Guid? ChangeId);
+
+internal sealed record AddOverseasSiteInterimDetails(
+    string? Country,
+    string? SiteName,
+    string? AddressLine1,
+    string? AddressLine2,
+    string? TownOrCity,
+    string? StateOrRegion,
+    string? Postcode,
+    string? ContactName,
+    string? ContactEmail,
+    string? ContactPhone,
+    List<string>? OperationCodes
 );
 
 internal sealed record AddOverseasSiteResponder(string? FullName, string? Email, string? Role);
@@ -79,9 +107,12 @@ internal static class AddOverseasSiteResumeRules
         StringComparer.Ordinal
     );
 
-    /// <summary>The interim site fields: name, address and contact details, no arrangements.</summary>
+    /// <summary>
+    /// The interim site fields: name, address and contact details, no arrangements. RA-856 AC02B: and its country and
+    /// recycling operations (the codes comma-joined, sorted).
+    /// </summary>
     public static readonly IReadOnlySet<string> InterimSiteFields = new HashSet<string>(
-        s_interimSiteFields,
+        [.. s_interimSiteFields, "country", "operationCodes"],
         StringComparer.Ordinal
     );
 
@@ -107,6 +138,9 @@ internal static class AddOverseasSiteResumeValidator
     public const string UnknownInterimSiteFieldMessage =
         "interimSites[].changes contains a field that cannot be changed in a query response";
     public const string InterimSiteNotIdentifiedMessage = "each interim site change needs a siteNumber, siteId or changeId";
+    public const string AddedInterimSiteInvalidMessage =
+        "each addedInterimSites entry needs a changeId and its country, siteName, addressLine1, townOrCity, contactName, contactEmail, contactPhone and at least one operationCode";
+    public const string RemovedInterimSiteNotIdentifiedMessage = "each removedInterimSites entry needs a siteNumber, siteId or changeId";
     public const string FieldTooLongMessage = "a changed value is too long";
     public const string BesFileIncompleteMessage = "each besEvidenceFiles entry needs a fileId, filename and s3Key";
     public const string RemovedBesFileIdInvalidMessage = "each removedBesFileIds entry must be a non-blank fileId";
@@ -150,13 +184,44 @@ internal static class AddOverseasSiteResumeValidator
             return besError;
         }
 
+        var addedInterimSites = request.AddedInterimSites ?? [];
+        var removedInterimSites = request.RemovedInterimSites ?? [];
+        if (addedInterimSites.Any(a => !IsCompleteAddition(a)))
+        {
+            return AddedInterimSiteInvalidMessage;
+        }
+
+        if (
+            removedInterimSites.Any(r =>
+                r is null || (r.SiteId is null && string.IsNullOrWhiteSpace(r.SiteNumber) && r.ChangeId is null)
+            )
+        )
+        {
+            return RemovedInterimSiteNotIdentifiedMessage;
+        }
+
         var changesAnything =
             site.Count > 0
             || interimSites.Any(i => (i.Changes ?? []).Count > 0)
             || besFiles.Count > 0
-            || removed.Count > 0;
+            || removed.Count > 0
+            || addedInterimSites.Count > 0
+            || removedInterimSites.Count > 0;
         return changesAnything ? null : NothingChangedMessage;
     }
+
+    // RA-856 AC02B: an added interim site is sent whole; the same required details the operator's own add-interim journey
+    // asks for, length-capped like any other value.
+    private static bool IsCompleteAddition(AddOverseasSiteAddedInterimSite? added) =>
+        added is { ChangeId: not null, Details: { } d }
+        && new[] { d.Country, d.SiteName, d.AddressLine1, d.TownOrCity, d.ContactName, d.ContactEmail, d.ContactPhone }.All(v =>
+            !string.IsNullOrWhiteSpace(v) && v.Length <= AddOverseasSiteResumeRules.MaxValueLength
+        )
+        && new[] { d.AddressLine2, d.StateOrRegion, d.Postcode }.All(v =>
+            v is null || v.Length <= AddOverseasSiteResumeRules.MaxValueLength
+        )
+        && d.OperationCodes is { Count: > 0 } codes
+        && codes.All(c => !string.IsNullOrWhiteSpace(c) && c.Length <= AddOverseasSiteResumeRules.MaxValueLength);
 
     private static string? ValidateInterimSites(IReadOnlyList<AddOverseasSiteInterimSiteChange> interimSites)
     {
@@ -276,6 +341,19 @@ internal sealed class AddOverseasSiteResumeService(
 
     private const string BesEvidenceField = "besEvidence";
 
+    // RA-856 AC02B: what the operator's response did to the item's interim sites, on payload.site.interimSiteChanges. An
+    // entry it adds or a removal it makes carries the query round it was made in (the query's raised-at), so a later send
+    // of the same round replaces it and a later round leaves it as the regulator's. A removal keeps the change it replaced.
+    private const string ResponseRoundField = "inQueryResponse";
+
+    private const string RemovedInResponseField = "removedInQueryResponse";
+
+    private const string ReplacedChangeField = "replaced";
+
+    private const string AddedInterimSitesField = "addedInterimSites";
+
+    private const string RemovedInterimSitesField = "removedInterimSites";
+
     private const int MaxAssignAttempts = 4;
 
     private static readonly TimeSpan s_assignRetryDelay = TimeSpan.FromMilliseconds(25);
@@ -363,6 +441,11 @@ internal sealed class AddOverseasSiteResumeService(
         var separate = queryTypes.StoresResponseSeparately(workItem.TypeId);
         var working = separate ? EffectiveSite(site) : site;
         var siteChanges = ApplyChanges(working, request.Site);
+        if (!separate)
+        {
+            ApplyInterimStructure(site, request, RoundOf(queryEntry));
+        }
+
         var interimChanges = ApplyInterimSiteChanges(working, request.InterimSites, out var unmatchedInterimSites);
         // A retry after a failed transition finds the payload already updated, so
         // the diff above is empty: carry the original "from" values over from the
@@ -464,17 +547,24 @@ internal sealed class AddOverseasSiteResumeService(
 
         var separate = queryTypes.StoresResponseSeparately(workItem.TypeId);
         var working = separate ? EffectiveSite(site) : site;
+        var queryEntry = FindQueryEntry(workItem);
         var siteChanges = ApplyChanges(working, request.Site);
+        if (!separate)
+        {
+            ApplyInterimStructure(site, request, RoundOf(queryEntry));
+        }
+
         var interimChanges = ApplyInterimSiteChanges(working, request.InterimSites, out var unmatchedInterimSites);
         var newFileCount = AppendBesFiles(site, request.BesEvidenceFiles);
-        var queryEntry = FindQueryEntry(workItem);
         var priorResponse = queryEntry is null ? null : PriorResponseThisRound(workItem, queryEntry);
         var removedFileIds = RemoveBesFiles(site, request.RemovedBesFileIds, StampedBesFileIds(priorResponse));
         // RA-856: a separately stored response never changes the submitted values, so a replay adds nothing when it
         // records the same changes as the response already stamped.
         var addsNothing = separate
-            ? SameAsPrior(priorResponse, siteChanges, interimChanges)
-            : siteChanges.Count == 0 && interimChanges.All(c => c.Changes.Count == 0);
+            ? SameAsPrior(priorResponse, siteChanges, interimChanges, request)
+            : siteChanges.Count == 0
+                && interimChanges.All(c => c.Changes.Count == 0)
+                && SameInterimStructure(priorResponse, request);
         if (addsNothing && newFileCount == 0 && removedFileIds.Count == 0)
         {
             return NoOpReplay(workItem);
@@ -545,6 +635,8 @@ internal sealed class AddOverseasSiteResumeService(
                 interimChanges.Select(c => new { c.SiteId, c.SiteNumber, c.ChangeId, changes = ToWire(c.Changes) }),
                 s_json
             ),
+            [AddedInterimSitesField] = JsonSerializer.Serialize(request.AddedInterimSites ?? [], s_json),
+            [RemovedInterimSitesField] = JsonSerializer.Serialize(request.RemovedInterimSites ?? [], s_json),
             ["unmatchedInterimSites"] = string.Join(",", unmatchedInterimSites),
             ["fileReferences"] = string.Join(
                 ";",
@@ -602,13 +694,19 @@ internal sealed class AddOverseasSiteResumeService(
             // The wire key (and the audit/latest-response key) stays as the
             // operator backend sends it; the payload uses the submitted key.
             var payloadKey = PayloadKey(field);
-            var previous = ReadString(target, payloadKey) ?? (payloadKey == field ? null : ReadString(target, field));
+            var isCodes = string.Equals(field, OperationCodesField, StringComparison.Ordinal);
+            var previous = isCodes
+                ? ReadCodes(target)
+                : ReadString(target, payloadKey) ?? (payloadKey == field ? null : ReadString(target, field));
             if (string.Equals(previous, value, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            target[payloadKey] = value is null ? BsonNull.Value : new BsonString(value);
+            // RA-856 AC02B: an interim site's recycling operations are sent as one comma-joined value but held as a list.
+            target[payloadKey] = isCodes
+                ? new BsonArray((value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(c => (BsonValue)c))
+                : value is null ? BsonNull.Value : new BsonString(value);
             if (payloadKey != field)
             {
                 target.Remove(field);
@@ -619,6 +717,14 @@ internal sealed class AddOverseasSiteResumeService(
 
         return applied;
     }
+
+    private const string OperationCodesField = "operationCodes";
+
+    // An interim site's operation codes as the comma-joined, sorted value a response carries (null when it holds none).
+    private static string? ReadCodes(BsonDocument document) =>
+        document.TryGetValue(OperationCodesField, out var codes) && codes.IsBsonArray
+            ? string.Join(',', codes.AsBsonArray.Where(c => c.IsString).Select(c => c.AsString).Order(StringComparer.Ordinal))
+            : null;
 
     private static string? ReadString(BsonDocument document, string key) =>
         document.TryGetValue(key, out var existing) && existing.IsString ? existing.AsString : null;
@@ -936,6 +1042,8 @@ internal sealed class AddOverseasSiteResumeService(
             },
             ["siteChanges"] = ChangesToBson(siteChanges),
             [InterimSiteChangesField] = InterimChangesToBson(interimChanges),
+            [AddedInterimSitesField] = AddedToBson(request.AddedInterimSites),
+            [RemovedInterimSitesField] = RemovedToBson(request.RemovedInterimSites),
             ["besEvidenceFiles"] = new BsonArray(
                 (request.BesEvidenceFiles ?? [])
                 .Where(f => request.RemovedBesFileIds?.Contains(f.FileId) != true)
@@ -1002,11 +1110,157 @@ internal sealed class AddOverseasSiteResumeService(
     private static bool SameAsPrior(
         BsonDocument? prior,
         Dictionary<string, FieldChange> siteChanges,
-        List<InterimSiteChange> interimChanges
+        List<InterimSiteChange> interimChanges,
+        AddOverseasSiteResumeRequest request
     ) =>
         prior is not null
         && ChangesToBson(siteChanges).Equals(prior.GetValue("siteChanges", null))
-        && InterimChangesToBson(interimChanges).Equals(prior.GetValue(InterimSiteChangesField, null));
+        && InterimChangesToBson(interimChanges).Equals(prior.GetValue(InterimSiteChangesField, null))
+        && SameInterimStructure(prior, request);
+
+    /// <summary>RA-856 AC02B: whether the response's added and removed interim sites are those of the response stamped earlier.</summary>
+    private static bool SameInterimStructure(BsonDocument? prior, AddOverseasSiteResumeRequest request) =>
+        AddedToBson(request.AddedInterimSites).Equals(
+            prior?.GetValue(AddedInterimSitesField, null) as BsonArray ?? new BsonArray()
+        )
+        && RemovedToBson(request.RemovedInterimSites).Equals(
+            prior?.GetValue(RemovedInterimSitesField, null) as BsonArray ?? new BsonArray()
+        );
+
+    private static BsonArray AddedToBson(IReadOnlyList<AddOverseasSiteAddedInterimSite>? added) =>
+        new(
+            (added ?? []).Select(a => new BsonDocument
+            {
+                ["changeId"] = a.ChangeId?.ToString(),
+                ["details"] = DetailsToBson(a.Details),
+            })
+        );
+
+    private static BsonArray RemovedToBson(IReadOnlyList<AddOverseasSiteRemovedInterimSite>? removed) =>
+        new(
+            (removed ?? []).Select(r => new BsonDocument
+            {
+                [SiteIdField] = r.SiteId is { } siteId ? new BsonInt32(siteId) : BsonNull.Value,
+                ["siteNumber"] = Text(r.SiteNumber),
+                ["changeId"] = Text(r.ChangeId?.ToString()),
+            })
+        );
+
+    private static BsonDocument DetailsToBson(AddOverseasSiteInterimDetails? d) =>
+        new()
+        {
+            ["country"] = Text(d?.Country),
+            ["siteName"] = Text(d?.SiteName),
+            ["addressLine1"] = Text(d?.AddressLine1),
+            ["addressLine2"] = Text(d?.AddressLine2),
+            ["townOrCity"] = Text(d?.TownOrCity),
+            ["stateOrRegion"] = Text(d?.StateOrRegion),
+            ["postcode"] = Text(d?.Postcode),
+            ["contactName"] = Text(d?.ContactName),
+            ["contactEmail"] = Text(d?.ContactEmail),
+            ["contactPhone"] = Text(d?.ContactPhone),
+            ["operationCodes"] = new BsonArray((d?.OperationCodes ?? []).Select(c => (BsonValue)c)),
+        };
+
+    private static string RoundOf(WorkItemAuditEntry? queryEntry) =>
+        queryEntry?.CreatedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) ?? string.Empty;
+
+    /// <summary>
+    /// RA-856 AC02B: puts the interim sites the operator added and removed in this response on the item's
+    /// <c>interimSiteChanges</c>, as it leaves the request. The response is cumulative, so what an earlier send of this
+    /// round put there is replaced (a change a removal replaced comes back first). An addition becomes an <c>add</c>
+    /// entry; the removal of an existing interim site replaces the request's <c>change</c> to it with a <c>remove</c>; the
+    /// removal of an interim site the request adds flags its <c>add</c>. Entries and flags carry the round, so a later
+    /// round leaves them as the regulator's.
+    /// </summary>
+    private static void ApplyInterimStructure(BsonDocument site, AddOverseasSiteResumeRequest request, string round)
+    {
+        var added = request.AddedInterimSites ?? [];
+        var removed = request.RemovedInterimSites ?? [];
+        var held = site.TryGetValue(InterimSiteChangesField, out var existing) && existing.IsBsonArray
+            ? existing.AsBsonArray.OfType<BsonDocument>().ToList()
+            : [];
+        if (held.Count == 0 && added.Count == 0 && removed.Count == 0)
+        {
+            return;
+        }
+
+        var kept = new List<BsonDocument>();
+        foreach (var entry in held)
+        {
+            if (ReadString(entry, ResponseRoundField) == round)
+            {
+                if (entry.GetValue(ReplacedChangeField, BsonNull.Value) is BsonDocument replaced)
+                {
+                    kept.Add(replaced);
+                }
+
+                continue;
+            }
+
+            if (ReadString(entry, RemovedInResponseField) == round)
+            {
+                entry.Remove(RemovedInResponseField);
+            }
+
+            kept.Add(entry);
+        }
+
+        var interimSites = site.TryGetValue(InterimSitesField, out var list) && list.IsBsonArray ? list.AsBsonArray : null;
+        foreach (var removal in removed)
+        {
+            if (removal.ChangeId is { } submittedAdd)
+            {
+                var add = kept.Find(e => ReadGuid(e, "changeId") == submittedAdd && ReadString(e, "action") == "add");
+                if (add is not null)
+                {
+                    add[RemovedInResponseField] = round;
+                }
+
+                continue;
+            }
+
+            var interim = FindInterimSite(interimSites, new AddOverseasSiteInterimSiteChange(removal.SiteId, removal.SiteNumber, null));
+            if (SiteIdOf(interim) is not { } siteId)
+            {
+                continue;
+            }
+
+            var replacedChange = kept.Find(e => ReadString(e, "action") == "change" && InterimSiteIdOf(e) == siteId);
+            kept.RemoveAll(e => ReferenceEquals(e, replacedChange));
+            var entry = new BsonDocument
+            {
+                ["changeId"] = Guid.NewGuid().ToString(),
+                ["action"] = "remove",
+                ["interimSiteId"] = siteId,
+                [ResponseRoundField] = round,
+            };
+            if (replacedChange is not null)
+            {
+                entry[ReplacedChangeField] = replacedChange;
+            }
+
+            kept.Add(entry);
+        }
+
+        foreach (var addition in added)
+        {
+            kept.Add(
+                new BsonDocument
+                {
+                    ["changeId"] = addition.ChangeId?.ToString(),
+                    ["action"] = "add",
+                    [ProposedField] = DetailsToBson(addition.Details),
+                    [ResponseRoundField] = round,
+                }
+            );
+        }
+
+        site[InterimSiteChangesField] = new BsonArray(kept);
+    }
+
+    private static int? InterimSiteIdOf(BsonDocument change) =>
+        change.GetValue("interimSiteId", BsonNull.Value) is { IsNumeric: true } id ? id.ToInt32() : null;
 
     private static BsonDocument ChangesToBson(Dictionary<string, FieldChange> changes)
     {

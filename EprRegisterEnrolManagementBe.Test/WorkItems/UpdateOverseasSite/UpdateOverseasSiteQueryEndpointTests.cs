@@ -188,6 +188,63 @@ public sealed class UpdateOverseasSiteQueryEndpointTests(MongoIntegrationFixture
         Assert.Equal("Renamed site 1", item.Payload["site"]["proposed"]["siteName"].AsString);
     }
 
+    // RA-856 AC02B: an update's response is kept beside what it submitted, interim sites added and removed included.
+    [Fact]
+    public async Task Interim_sites_added_and_removed_in_the_response_are_recorded_on_the_response_only()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SubmitAsync(client, "update-query-interim-structure", registered: false);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+        var addedId = Guid.NewGuid();
+        var body = new
+        {
+            responderContactDetails = new { fullName = "Ada Operator", email = "ada@example.test", role = "Director" },
+            submittedAt = DateTime.UtcNow,
+            site = new { },
+            interimSites = Array.Empty<object>(),
+            besEvidenceFiles = Array.Empty<object>(),
+            addedInterimSites = new[]
+            {
+                new
+                {
+                    changeId = addedId,
+                    details = new
+                    {
+                        country = "Spain",
+                        siteName = "Valencia Hub",
+                        addressLine1 = "1 Calle Mayor",
+                        townOrCity = "Valencia",
+                        contactName = "Ana Lopez",
+                        contactEmail = "ana@example.test",
+                        contactPhone = "+34 600 000 000",
+                        operationCodes = new[] { "R12" },
+                    },
+                },
+            },
+            removedInterimSites = new[] { new { changeId = s_addedInterimChangeId } },
+        };
+
+        Assert.Equal(HttpStatusCode.OK, (await PostResumeAsync(client, id, body)).StatusCode);
+
+        var updated = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        var site = updated.Payload["site"].AsBsonDocument;
+        // The submitted update's own interim site changes are as sent.
+        Assert.Equal(2, site["interimSiteChanges"].AsBsonArray.Count);
+        Assert.False(site["interimSiteChanges"].AsBsonArray.Any(c => c.AsBsonDocument.Contains("inQueryResponse")));
+        var latest = updated.Payload["latestQueryResponse"].AsBsonDocument;
+        Assert.Equal(addedId.ToString(), Assert.Single(latest["addedInterimSites"].AsBsonArray)["changeId"].AsString);
+        Assert.Equal(
+            s_addedInterimChangeId.ToString(),
+            Assert.Single(latest["removedInterimSites"].AsBsonArray)["changeId"].AsString
+        );
+
+        // A repeat of the same response adds nothing.
+        Assert.Equal(HttpStatusCode.OK, (await PostResumeAsync(client, id, body)).StatusCode);
+        Assert.Single((await factory.Persistence.GetByIdAsync(id, Ct))!.AuditLog, a => a.Action == "query-responded");
+    }
+
     [Fact]
     public async Task A_new_BES_file_is_added_to_the_site_and_recorded_on_the_response()
     {
