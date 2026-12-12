@@ -623,6 +623,15 @@ shared in `WorkItems/Workflows/OverseasSiteQuery/` (RA-667: a new ORS,
 `AddOverseasSiteQuery(typeId)` and maps its own resume route with
 `MapOverseasSiteResumeFromQuery`; the type-less routes are mapped once, with
 the framework.
+RA-856: an ORS update (`update-overseas-site`, approved or registered) is
+queried the same way, opted in with `storesResponseSeparately: true`: its
+response is **not** written over the submitted values. `payload.site.proposed`
+and `interimSiteChanges` stay as sent, the changes are worked out against the
+proposed values laid over the ORS's own, and they are recorded only on
+`payload.latestQueryResponse` (new BES files are still added to
+`site.besEvidence`). The update type is `v2`, and
+`UpdateOverseasSiteQuerySnapshotMigration` (the same
+`OverseasSiteQuerySnapshotMigrationBase` as add-ORS's) brings v1 snapshots onto it.
 `AddOverseasSiteQuerySnapshotMigration` (registered after the v2 migration)
 brings v1/v2 snapshots onto v3: it makes those declarations (and `withdraw*`)
 non-invocable, adds any a snapshot lacks, and sets the version; it writes only

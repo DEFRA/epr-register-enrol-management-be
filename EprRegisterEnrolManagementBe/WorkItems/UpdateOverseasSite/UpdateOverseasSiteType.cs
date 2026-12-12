@@ -19,4 +19,13 @@ internal sealed class UpdateOverseasSiteType()
     : UnchargedOrsChangeType(Id, "Update ORS", "standard-update-overseas-site")
 {
     public const string Id = "update-overseas-site";
+
+    /// <summary>
+    /// RA-856: v2 adds the regulator query (the query, resume and continue-review transitions wired to bespoke
+    /// endpoints). The declarations are the Standard workflow's, unchanged, so the bump marks the rules and
+    /// <see cref="UpdateOverseasSiteQuerySnapshotMigration"/> brings v1 snapshots onto them.
+    /// </summary>
+    public const string QueryTemplateVersion = "v2";
+
+    public override string TemplateVersion => QueryTemplateVersion;
 }

@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
-using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using Microsoft.Extensions.DependencyInjection;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
@@ -225,15 +225,15 @@ public sealed class AddNewOverseasSiteQueryEndpointTests(MongoIntegrationFixture
         Assert.Equal("approved-pending-contact", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
     }
 
-    // RA-667 task 014: an ORS update still can't be queried; that is RA-856.
+    // RA-856: an ORS update can now be queried (UpdateOverseasSiteQueryEndpointTests); a withdrawal still can't be.
     [Fact]
-    public async Task An_ors_update_cannot_be_queried()
+    public async Task An_ors_withdrawal_cannot_be_queried()
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
         var created = await client.PostAsJsonAsync(
             "/work-items",
-            UpdateOverseasSiteSubmissions.Body("update-not-queryable", siteCount: 1),
+            WithdrawOverseasSiteSubmissions.Body("withdraw-not-queryable", siteCount: 1),
             Ct
         );
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -251,10 +251,10 @@ public sealed class AddNewOverseasSiteQueryEndpointTests(MongoIntegrationFixture
         Assert.Equal(AddOverseasSiteEndpoints.QueryProblemTitle, problem.GetProperty("title").GetString());
         var detail = problem.GetProperty("detail").GetString();
         Assert.Equal(
-            factory.Services.GetRequiredService<OverseasSiteQueryTypes>().NotQueryableMessage(id, UpdateOverseasSiteType.Id),
+            factory.Services.GetRequiredService<OverseasSiteQueryTypes>().NotQueryableMessage(id, WithdrawOverseasSiteType.Id),
             detail
         );
-        Assert.StartsWith($"Work item {id} is of type '{UpdateOverseasSiteType.Id}'", detail);
+        Assert.StartsWith($"Work item {id} is of type '{WithdrawOverseasSiteType.Id}'", detail);
         Assert.Equal("submitted", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
         Assert.Empty(factory.QueryPushes);
     }

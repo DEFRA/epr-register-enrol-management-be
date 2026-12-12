@@ -37,6 +37,9 @@ internal abstract class UnchargedOrsChangeType(string typeId, string displayName
     /// <summary>No charge, so nothing is paid and there is no payment reference.</summary>
     public IReadOnlyCollection<string> RequiredSubmissionFields => SubmissionPayload.UnchargedRequiredFields;
 
+    /// <summary>RA-856: <c>v1</c> unless a type (the ORS update) versions its rules.</summary>
+    public virtual string TemplateVersion => "v1";
+
     public WorkItemWorkflow Workflow => _workflow;
     public WorkItemState InitialState => Workflow.InitialState;
     public IReadOnlyCollection<WorkItemState> States => Workflow.States;
