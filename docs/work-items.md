@@ -49,7 +49,7 @@ are mounted by `MapWorkItemFrameworkEndpoints()`:
 | --- | --- | --- |
 | `POST` | `/work-items` | Submit a new work item. Body: `{ "typeId": "<type>", "payload": { ... } }`. The `typeId` must be registered with the framework; the server stamps the item with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /work-items/{id}`, except a split submission (below), which has no `Location` because it creates one work item per site. |
 | `GET` | `/work-items/{id}` | Fetch a single work item by id, projected with the actions the engine will currently allow. |
-| `GET` | `/work-items` | List persisted work items (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `typeId` (repeatable), `stateId` (repeatable), `search` (free-text — matched on id and submitter), `q` (RA-751 Admin UI search — case-insensitive substring of the id, `payload.accreditationId`, `payload.applicationReference`, `payload.operatorOrganisationId` or `payload.organisationName`), `assigned` (`true`/`false`, RA-751), `archived` (`true` = `payload.archivedAt` set, `false` = not set, RA-751), `accreditationNumber` (RA-755 Admin UI Linked records panel — every work item of one accreditation: `payload.accreditationId` (re-accreditation) or `payload.accreditationReference` (add, update and withdraw overseas site) equal to the value, exactly and case-sensitively after trimming; any type, combined with the other filters; no archive default, so approved and archived items are included unless `archived` is sent; backed by the partial indexes on both fields), `registrationNumber` (RA-755 — every work item of one registration: `payload.registrationNumber` (re-accreditation) or `payload.registrationReference` (add, update and withdraw overseas site) equal to the value; the registration number, not the ReEx registration id; otherwise as `accreditationNumber`), `operatorOrganisationId` (RA-755 — every work item of one organisation: `payload.operatorOrganisationId`, the ReEx organisation id every type carries, equal to the value; otherwise as `accreditationNumber`), `sort` (`organisation`, A→Z by default; `status`, workflow order by default; `due-date`, soonest first by default; `last-modified` (RA-751), most recently updated first by default, ties broken on id in the same direction, backed by the `{ lastModifiedAt: -1, _id: -1 }` index; an absent or blank token keeps the default newest-submitted order, and any other token is a `400` ValidationProblem keyed `sort`, RA-751), `dir` (`asc`/`ascending` or `desc`/`descending`, any case; reverses a sort's default direction; any other non-blank value is a `400` keyed `dir`), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
+| `GET` | `/work-items` | List persisted work items (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `typeId` (repeatable), `stateId` (repeatable), `search` (free-text — matched on id and submitter), `q` (RA-751 Admin UI search — case-insensitive substring of the id, `payload.accreditationId`, `payload.applicationReference`, `payload.operatorOrganisationId` or `payload.organisationName`), `assigned` (`true`/`false`, RA-751), `archived` (`true` = `payload.archivedAt` set, `false` = not set, RA-751), `accreditationNumber` (RA-755 Admin UI Linked records panel — every work item of one accreditation: `payload.accreditationId` (re-accreditation) or `payload.accreditationReference` (add, update and withdraw overseas site) equal to the value, exactly and case-sensitively after trimming; any type, combined with the other filters; no archive default, so approved and archived items are included unless `archived` is sent; backed by the partial indexes on both fields), `registrationNumber` (RA-755 — every work item of one registration: `payload.registrationNumber` (re-accreditation) or `payload.registrationReference` (add, update and withdraw overseas site) equal to the value; the registration number, not the ReEx registration id; otherwise as `accreditationNumber`), `operatorOrganisationId` (RA-755 — every work item of one organisation: `payload.operatorOrganisationId`, the ReEx organisation id every type carries, equal to the value; otherwise as `accreditationNumber`), `applicationReference` (RA-863 Case Management Application reference search — `payload.applicationReference` or `payload.submissionReference` contains the value, case-insensitively, regex characters matched literally, so a full `SUB-…` reference lists every per-site work item of a split submission; lenient like `organisation`: the first value is used, trimmed, blank means no filter, never a `400`; combined with the other filters; unindexed), `sort` (`organisation`, A→Z by default; `status`, workflow order by default; `due-date`, soonest first by default; `last-modified` (RA-751), most recently updated first by default, ties broken on id in the same direction, backed by the `{ lastModifiedAt: -1, _id: -1 }` index; an absent or blank token keeps the default newest-submitted order, and any other token is a `400` ValidationProblem keyed `sort`, RA-751), `dir` (`asc`/`ascending` or `desc`/`descending`, any case; reverses a sort's default direction; any other non-blank value is a `400` keyed `dir`), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
 | `POST` | `/work-items/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions. `409` if the work item is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and transitions declared `CallerInvocable: false`. The `CallerInvocable` check and the engine resolve the transition with the same `WorkItemEngineRules.ResolveTransition` lookup (ids match case-insensitively; the declaration for the item's current state wins, else the first), so the guard always checks the transition the engine would apply. |
 
 **Split submissions (RA-739).** For a type that declares
@@ -1183,6 +1183,32 @@ would reach already-seeded environments. RA-434's `additional-information-export
 fixture is the same pattern applied a second time: it needed its own new
 `seedKey` because it exercises a shape (`wasteProcessingType: "exporter"`
 with no `siteAddress`) that no existing fixture covers.
+
+### In-year change demo data and seeded references (RA-863)
+
+Each ORS module (add, new, update and withdraw overseas site) registers an
+`InYearChangeSeeder` for its own type, and each yields its share of
+`InYearChangeSeedData` (`WorkItems/InYearChanges/InYearChangeSeeder.cs`).
+That data is nine 2026 submissions from five exporters across all four
+nations. Each one is split the way `WorkItemService.SubmitPerSiteAsync` splits
+a real one: one `submitted` work item per site, sharing the request's fields,
+`submissionReference` and `submissionSize`, each with its own
+`applicationReference`. Every type and variant is covered: add (registered,
+charged), new ORS (registered and free, or approved and charged), update
+(approved or registered) and withdraw (approved). Some submissions hold one
+type and others mix types. Two re-accreditation fixtures (`acme-recycling`,
+`northern-plastics`) also carry a one-item submission reference.
+
+Seeded references never collide with generated ones because they come from
+reserved blocks (`WorkItemSeed.SubmissionReference` /
+`InYearChangeReference`). Submission references start at
+`SUB-{yyyy}-9001` and in-year change references at `IYC-ORS-{yyyy}-90001`.
+The generators count up from 1 per year, so a database reaches these blocks
+only after 9,000 submissions, or 90,000 in-year changes, in one year. No
+counter has to move. A database that already holds real submissions also
+takes the new seed items on its next boot without any reference being
+shared, so these items need no volume reset. Seeded `operatorRequestId`s
+start with `seed-`, so a real request can never replay onto one.
 
 ### End-to-end test fixtures (RA-000): reset, not insert
 

@@ -219,7 +219,8 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
                 submittedBy: "stub-portal-client",
                 assignedToId: spec.AssignedToId,
                 assignedToName: spec.AssignedToName,
-                now: now
+                now: now,
+                submissionReference: spec.SubmissionReference
             );
         }
 
@@ -1227,7 +1228,8 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
         DateTime now,
         string? assignedToId = null,
         string? assignedToName = null,
-        DateTime? slaStartedAt = null
+        DateTime? slaStartedAt = null,
+        string? submissionReference = null
     )
     {
         var submittedAt = now.AddDays(-submittedDaysAgo);
@@ -1240,6 +1242,17 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
         // queue correctly surfaces this item.
         var nation = nationResolver.Resolve(postcode);
         payload["nation"] = nation.ToString();
+
+        // RA-863: a real re-accreditation carries its one-item submission's
+        // reference (RA-739, WorkItemService.SubmitAsync). Only the fixtures
+        // that pass one get it, from the reserved seed block
+        // (WorkItemSeed.SubmissionReference), so the Application reference filter
+        // has a re-accreditation to find without touching the other fixtures.
+        if (submissionReference is not null)
+        {
+            payload["submissionReference"] = submissionReference;
+            payload["submissionSize"] = 1;
+        }
 
         // RA-196: ensure applicationReference is in the payload.
         var applicationReference = GenerateDeterministicReference(seedKey);
@@ -1410,7 +1423,8 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
         int ChargeAmountPence,
         string? GlassRecyclingProcess = null,
         string? AssignedToId = null,
-        string? AssignedToName = null
+        string? AssignedToName = null,
+        string? SubmissionReference = null
     );
 
     private static readonly SimpleFixtureSpec[] s_simpleFixtures =
@@ -1433,7 +1447,8 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
             "02345678",
             "1 Acme Way, London",
             "SW1A 1AA",
-            54600
+            54600,
+            SubmissionReference: WorkItemSeed.SubmissionReference(2027, 0)
         ),
         // Submitted and self-claimed by a standard user; first state still
         // has work to do.
@@ -1456,7 +1471,8 @@ internal sealed class ReAccreditationSeeder(INationResolver nationResolver) : IW
             "EH1 3BN",
             218400,
             AssignedToId: "stub-standard-1",
-            AssignedToName: "Stub Standard User"
+            AssignedToName: "Stub Standard User",
+            SubmissionReference: WorkItemSeed.SubmissionReference(2027, 1)
         ),
         // Mid-assessment: assigned and under active review.
         new(

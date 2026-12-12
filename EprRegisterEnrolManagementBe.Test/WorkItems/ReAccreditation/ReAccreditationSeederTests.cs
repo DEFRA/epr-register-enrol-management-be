@@ -63,6 +63,30 @@ public class ReAccreditationSeederTests
     }
 
     /// <summary>
+    /// RA-863: real re-accreditations carry a one-item submission reference;
+    /// two fixtures do too, from the reserved seed block, unique and in the
+    /// generator's format for their accreditation year.
+    /// </summary>
+    [Fact]
+    public void Build_submission_references_are_reserved_block_references_of_one_item_submissions()
+    {
+        var withReference = BuildSeeder().Build(new ReAccreditationType(), BuildTime())
+            .Where(i => i.Payload.Contains("submissionReference"))
+            .ToList();
+
+        Assert.Equal(2, withReference.Count);
+        Assert.All(withReference, item =>
+        {
+            var reference = item.Payload["submissionReference"].AsString;
+            Assert.Matches(@"\ASUB-[0-9]{4}-[0-9]{4,}\z", reference);
+            Assert.StartsWith($"SUB-{item.Payload["accreditationYear"].AsInt32}-", reference);
+            Assert.True(long.Parse(reference[9..]) >= WorkItemSeed.SeededSubmissionSequenceFloor, reference);
+            Assert.Equal(1, item.Payload["submissionSize"].AsInt32);
+        });
+        Assert.Equal(2, withReference.Select(i => i.Payload["submissionReference"].AsString).Distinct().Count());
+    }
+
+    /// <summary>
     /// RA-690: the backend derives an accreditation reference from the
     /// registration reference and rejects an invalid one, so seeded items
     /// show valid, distinct registration references, never <c>EPR-…</c>.

@@ -1,4 +1,5 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
@@ -17,8 +18,12 @@ internal sealed class WithdrawOverseasSiteModule : IWorkItemModule
 
     public IWorkItemType Type => s_type;
 
-    public void RegisterServices(IServiceCollection services, IConfiguration configuration) =>
+    public void RegisterServices(IServiceCollection services, IConfiguration configuration)
+    {
         services.AddStandardLifecycle<WithdrawOverseasSiteLifecycleStrategy>();
+        // RA-863: demo data, run only in Development with WorkItems:SeedOnStartup.
+        services.AddSingleton<IWorkItemSeeder>(new InYearChangeSeeder(WithdrawOverseasSiteType.Id));
+    }
 
     public void MapEndpoints(IEndpointRouteBuilder endpoints) { }
 }
