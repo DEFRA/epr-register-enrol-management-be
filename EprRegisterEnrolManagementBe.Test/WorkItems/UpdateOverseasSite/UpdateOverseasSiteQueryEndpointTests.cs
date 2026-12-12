@@ -232,7 +232,7 @@ public sealed class UpdateOverseasSiteQueryEndpointTests(MongoIntegrationFixture
         var site = updated.Payload["site"].AsBsonDocument;
         // The submitted update's own interim site changes are as sent.
         Assert.Equal(2, site["interimSiteChanges"].AsBsonArray.Count);
-        Assert.False(site["interimSiteChanges"].AsBsonArray.Any(c => c.AsBsonDocument.Contains("inQueryResponse")));
+        Assert.DoesNotContain(site["interimSiteChanges"].AsBsonArray, c => c.AsBsonDocument.Contains("inQueryResponse"));
         var latest = updated.Payload["latestQueryResponse"].AsBsonDocument;
         Assert.Equal(addedId.ToString(), Assert.Single(latest["addedInterimSites"].AsBsonArray)["changeId"].AsString);
         Assert.Equal(
