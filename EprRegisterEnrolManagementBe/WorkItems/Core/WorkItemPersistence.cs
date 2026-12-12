@@ -212,8 +212,7 @@ public interface IWorkItemPersistence
     /// <c>payload.submissionReference</c> is <paramref name="submissionReference"/>
     /// (one per site, see <see cref="IWorkItemType.SplitsSubmissionPerSite"/>),
     /// archived included, ordered by <c>payload.applicationReference</c>.
-    /// Backs the related change requests on the Duly make page and (RA-770)
-    /// the Related change requests tab.
+    /// Backs the Related change requests tab (RA-770).
     /// </summary>
     Task<IReadOnlyList<WorkItem>> FindBySubmissionReferenceAsync(
         string submissionReference,
@@ -1192,10 +1191,9 @@ public sealed class WorkItemPersistence
             }
         );
         // RA-495: the work items of one per-site submission, read together for
-        // the related change requests on the Duly make page. Not unique (a
-        // submission has one work item per site); partial so work items with
-        // no submission reference (every type that does not split) are left
-        // out.
+        // the Related change requests tab (RA-770). Not unique (a submission
+        // has one work item per site); partial so work items with no
+        // submission reference (every type that does not split) are left out.
         var submissionReference = new CreateIndexModel<WorkItem>(
             builder.Ascending(SubmissionReferencePath),
             new CreateIndexOptions<WorkItem>

@@ -30,7 +30,7 @@ public sealed class AddNewOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Duly_make_details_take_no_payment_date_and_list_the_submissions_other_new_orss()
+    public async Task Duly_make_details_take_no_payment_date()
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
@@ -40,10 +40,7 @@ public sealed class AddNewOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
 
         Assert.False(details.GetProperty("takesPaymentDate").GetBoolean());
         Assert.Equal(0, details.GetProperty("chargePence").GetInt32());
-        var related = details.GetProperty("relatedWorkItems").EnumerateArray().ToList();
-        Assert.Equal(ids.Order(), related.Select(r => r.GetProperty("id").GetGuid()).Order());
-        Assert.All(related, r => Assert.Equal("add-new-overseas-site", r.GetProperty("typeId").GetString()));
-        Assert.Equal(["016", "017"], related.Select(r => r.GetProperty("orsId").GetString()).Order());
+        Assert.False(details.TryGetProperty("relatedWorkItems", out _));
     }
 
     [Fact]

@@ -166,6 +166,41 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         Assert.Empty(untouched.AuditLog);
     }
 
+    // RA-893: a payment date is taken only when the work item itself carries a charge above 0.
+    [Fact]
+    public async Task A_work_item_with_no_charge_recorded_takes_no_payment_date()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new LifecycleFactory(fixture, PushAdapterReturning(OperatorBackendPushResult.Success()));
+        using var client = factory.CreateClient();
+        var refusedId = await factory.SeedAsync(
+            new ReAccreditationType(),
+            "submitted",
+            ct,
+            new BsonDocument { ["applicationReference"] = "RA-123456781" }
+        );
+        var dulyMadeId = await factory.SeedAsync(
+            new ReAccreditationType(),
+            "submitted",
+            ct,
+            new BsonDocument { ["applicationReference"] = "RA-123456782" }
+        );
+
+        var details = await client.GetFromJsonAsync<JsonElement>($"/work-items/{refusedId}/duly-make", ct);
+        var refused = await PostDulyMakeAsync(client, refusedId, s_paymentDate.ToString("yyyy-MM-dd"), ct);
+        var dulyMade = await PostDulyMakeAsync(client, dulyMadeId, paymentDate: null, ct);
+
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("chargePence").ValueKind);
+        Assert.False(details.GetProperty("takesPaymentDate").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        var problem = await refused.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.Equal("payment-date-not-taken", problem.GetProperty("errorCode").GetString());
+        Assert.Equal(HttpStatusCode.OK, dulyMade.StatusCode);
+        var persisted = await factory.Persistence.GetByIdAsync(dulyMadeId, ct);
+        Assert.Equal("duly-made", persisted!.StateId);
+        Assert.False(persisted.Payload.Contains("paymentDate"));
+    }
+
     [Fact]
     public async Task Re_accreditation_is_reachable_on_the_shared_routes()
     {
@@ -184,8 +219,6 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
 
         Assert.Equal(327600, details.GetProperty("chargePence").GetInt32());
         Assert.True(details.GetProperty("takesPaymentDate").GetBoolean());
-        // RA-495: re-accreditation is not submitted per site, so nothing is related.
-        Assert.Empty(details.GetProperty("relatedWorkItems").EnumerateArray());
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("duly-made", (await factory.Persistence.GetByIdAsync(id, ct))!.StateId);
     }
@@ -403,10 +436,8 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         using var client = factory.CreateClient();
         var id = await factory.SeedAsync(TestTypes.NoPush, "submitted", ct);
 
-        Assert.Equal(
-            HttpStatusCode.OK,
-            (await PostDulyMakeAsync(client, id, s_paymentDate.ToString("yyyy-MM-dd"), ct)).StatusCode
-        );
+        // RA-893: it records no charge, so it takes no payment date.
+        Assert.Equal(HttpStatusCode.OK, (await PostDulyMakeAsync(client, id, paymentDate: null, ct)).StatusCode);
         Assert.Equal(
             HttpStatusCode.OK,
             (await client.PostAsync($"/work-items/{id}/actions/start-assessment", null, ct)).StatusCode

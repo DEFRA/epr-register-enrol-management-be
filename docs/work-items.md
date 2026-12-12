@@ -462,8 +462,8 @@ type is configured. Every setting is code, not runtime data:
   (`WorkItems/Workflows/StandardLifecycle/RelatedWorkItemsEndpoints.cs`) serves
   an In-Year Change case's Related change requests tab: `{ totalCount, page,
   pageSize, items }`, ten to a page, the work item asked about first on page 1
-  and the rest of its submission in reference order, each item shaped as the
-  Duly make page's related list (`RelatedWorkItemResponse`). It reads the whole
+  and the rest of its submission in reference order, each item a
+  `RelatedWorkItemResponse`. It reads the whole
   submission with `IWorkItemPersistence.FindBySubmissionReferenceAsync` (one
   work item per site, so small) and pages in memory. Any `page` value answers a
   page: not a whole number or below 1 is page 1, past the end is the last page.
@@ -483,11 +483,10 @@ type is configured. Every setting is code, not runtime data:
 - **Standard-workflow lifecycle (RA-495).** Duly make, make determination and
   confirm applicant contact are shared services
   (`WorkItems/Workflows/StandardLifecycle`) behind type-less routes:
-  `GET|POST /work-items/{id}/duly-make` (the GET returns the type's charge and
-  `relatedWorkItems`: every work item with the same
-  `payload.submissionReference`, each with its reference, site name and ORS
-  id, type, state and charge, read through
-  `IWorkItemPersistence.FindBySubmissionReferenceAsync` on its own index),
+  `GET|POST /work-items/{id}/duly-make` (the GET returns the work item's own
+  charge and whether it takes a payment date; RA-893 removed the
+  `relatedWorkItems` list it used to carry, which the Related change requests
+  tab serves instead),
   `POST /work-items/{id}/decision` and `POST /work-items/{id}/confirm-contact`.
   A type opts in with an `IStandardLifecycleStrategy`
   (`services.AddStandardLifecycle<TStrategy>()` in its module), which holds
@@ -554,9 +553,11 @@ type is configured. Every setting is code, not runtime data:
   date (RA-797 AC6). `AutomaticEffectiveDate` is handed that instant.
   RA-659: whether duly making takes a payment date follows the work item's
   charge, for every Standard-lifecycle type, not a per-type flag
-  (`StandardDulyMakingRulesExtensions.TakesPaymentDate`): a charge of 0 takes
-  none, and any other charge, or none recorded, takes one. For a work item
-  with no charge (an ORS update, or any other type whose charge is 0)
+  (`StandardDulyMakingRulesExtensions.TakesPaymentDate`): RA-893: only a
+  charge above 0 on the work item itself takes one; a charge of 0, or none
+  recorded, takes none, whatever other work items from the same submission
+  are charged. For a work item with no charge (an ORS update, a work item with
+  no charge recorded, or any other type whose charge is 0)
   `GET /work-items/{id}/duly-make` returns `takesPaymentDate: false` so the
   page asks for none; `POST /work-items/{id}/duly-make` needs no `paymentDate` and refuses
   any non-blank one that is sent, well-formed or not, with
