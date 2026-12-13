@@ -281,8 +281,9 @@ internal static class InYearChangeSeedData
         return items;
     }
 
-    // RA-739: as CaseManagementSiteFrom, the ORS as the accreditation holds it.
-    private static BsonDocument OrsAsHeld(Ors ors, bool selected) =>
+    // The site fields every seeded site payload starts with, in the order the builders below
+    // extend them: the ORS's identity, address, contact and operation codes.
+    private static BsonDocument BaseSiteFields(Ors ors, bool selected) =>
         new()
         {
             ["siteId"] = ors.SiteId,
@@ -298,14 +299,21 @@ internal static class InYearChangeSeedData
             ["contactEmail"] = ors.ContactEmail,
             ["contactPhone"] = ors.ContactPhone,
             ["operationCodes"] = new BsonArray { ors.OperationCode },
-            ["code1"] = ors.Code1,
-            ["repatriatedLoads"] = "Rejected loads are returned to the UK exporter.",
-            ["conditionsOfExport"] = true,
-            ["isEu"] = ors.IsEu,
-            ["isOecd"] = ors.IsOecd,
-            ["interimSites"] = new BsonArray { InterimSite(ors) },
-            ["besEvidence"] = BesEvidence($"seed-bes-{ors.OrsId}-{ors.SiteId}"),
         };
+
+    // RA-739: as CaseManagementSiteFrom, the ORS as the accreditation holds it.
+    private static BsonDocument OrsAsHeld(Ors ors, bool selected)
+    {
+        var site = BaseSiteFields(ors, selected);
+        site["code1"] = ors.Code1;
+        site["repatriatedLoads"] = "Rejected loads are returned to the UK exporter.";
+        site["conditionsOfExport"] = true;
+        site["isEu"] = ors.IsEu;
+        site["isOecd"] = ors.IsOecd;
+        site["interimSites"] = new BsonArray { InterimSite(ors) };
+        site["besEvidence"] = BesEvidence($"seed-bes-{ors.OrsId}-{ors.SiteId}");
+        return site;
+    }
 
     // RA-681: an add's ORS is registered (not selected) until the add is granted; it is charged.
     private static Site Add(Organisation organisation, Ors ors)
@@ -331,22 +339,7 @@ internal static class InYearChangeSeedData
 
     private static BsonDocument NewOrs(Ors ors, bool selected)
     {
-        var site = new BsonDocument
-        {
-            ["siteId"] = ors.SiteId,
-            ["selected"] = selected,
-            ["orsId"] = ors.OrsId,
-            ["siteName"] = ors.SiteName,
-            ["siteAddress"] = ors.SiteAddress,
-            ["addressLine1"] = ors.AddressLine1,
-            ["townOrCity"] = ors.TownOrCity,
-            ["country"] = ors.Country,
-            ["coordinates"] = ors.Coordinates,
-            ["contactName"] = ors.ContactName,
-            ["contactEmail"] = ors.ContactEmail,
-            ["contactPhone"] = ors.ContactPhone,
-            ["operationCodes"] = new BsonArray { ors.OperationCode },
-        };
+        var site = BaseSiteFields(ors, selected);
         if (selected)
         {
             site["code1"] = ors.Code1;
@@ -418,29 +411,14 @@ internal static class InYearChangeSeedData
         proposed["country"] = ors.Country;
         proposed["coordinates"] = ors.Coordinates;
         proposed["operationCodes"] = new BsonArray { ors.OperationCode, "R13" };
-        var site = new BsonDocument
-        {
-            ["siteId"] = ors.SiteId,
-            ["selected"] = false,
-            ["orsId"] = ors.OrsId,
-            ["siteName"] = ors.SiteName,
-            ["siteAddress"] = ors.SiteAddress,
-            ["addressLine1"] = ors.AddressLine1,
-            ["townOrCity"] = ors.TownOrCity,
-            ["country"] = ors.Country,
-            ["coordinates"] = ors.Coordinates,
-            ["contactName"] = ors.ContactName,
-            ["contactEmail"] = ors.ContactEmail,
-            ["contactPhone"] = ors.ContactPhone,
-            ["operationCodes"] = new BsonArray { ors.OperationCode },
-            ["interimSites"] = new BsonArray(),
-            ["besEvidence"] = new BsonDocument { ["files"] = new BsonArray() },
-            ["chargePence"] = 0,
-            ["previous"] = previous,
-            ["proposed"] = proposed,
-            ["interimSiteChanges"] = new BsonArray(),
-            ["accreditationApplicationId"] = BsonNull.Value,
-        };
+        var site = BaseSiteFields(ors, selected: false);
+        site["interimSites"] = new BsonArray();
+        site["besEvidence"] = new BsonDocument { ["files"] = new BsonArray() };
+        site["chargePence"] = 0;
+        site["previous"] = previous;
+        site["proposed"] = proposed;
+        site["interimSiteChanges"] = new BsonArray();
+        site["accreditationApplicationId"] = BsonNull.Value;
         return new Site(UpdateTypeId, Charged: false, site);
     }
 

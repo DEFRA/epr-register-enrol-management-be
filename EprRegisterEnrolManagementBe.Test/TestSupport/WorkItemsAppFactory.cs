@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Utils.Mongo;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
@@ -23,6 +24,9 @@ internal class WorkItemsAppFactory(MongoIntegrationFixture fixture, string datab
 {
     private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName(databaseNamePrefix);
 
+    /// <summary>The caseworker every request is made as.</summary>
+    public const string CallerUserId = "alice-1";
+
     public IWorkItemPersistence Persistence => Services.GetRequiredService<IWorkItemPersistence>();
 
     /// <summary>Post an add-ORS submission and return its generated submission reference.</summary>
@@ -32,15 +36,20 @@ internal class WorkItemsAppFactory(MongoIntegrationFixture fixture, string datab
         CancellationToken cancellationToken
     )
     {
-        using var client = CreateClient();
-        var response = await client.PostAsJsonAsync(
-            "/work-items",
+        var body = await SubmitAsync(
             AddOverseasSiteSubmissions.Body(operatorRequestId, siteCount: siteCount),
             cancellationToken
         );
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
         return body.GetProperty("submissionReference").GetString()!;
+    }
+
+    /// <summary>Post <paramref name="submission"/> to <c>POST /work-items</c> and return the created response body.</summary>
+    public async Task<JsonElement> SubmitAsync(JsonObject submission, CancellationToken cancellationToken)
+    {
+        using var client = CreateClient();
+        var response = await client.PostAsJsonAsync("/work-items", submission, cancellationToken);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -53,7 +62,7 @@ internal class WorkItemsAppFactory(MongoIntegrationFixture fixture, string datab
     {
         base.ConfigureClient(client);
         client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultHeaderName, "test-client");
-        client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultUserIdHeaderName, "alice-1");
+        client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultUserIdHeaderName, CallerUserId);
         client.DefaultRequestHeaders.Add("x-cdp-user-name", "Alice Example");
     }
 
