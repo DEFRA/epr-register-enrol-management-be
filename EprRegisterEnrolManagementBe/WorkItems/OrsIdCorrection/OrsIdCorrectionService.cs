@@ -214,11 +214,20 @@ internal sealed class OrsIdCorrectionService(
         var singleSite = held.Count == 1 && held[0].Path == SingleSitePath;
         if (singleSite)
         {
-            sites = SitesNamingOrsId(held[0].Site!, sites);
-            if (sites.Count > 1)
+            var named = SitesNamingOrsId(held[0].Site!, sites);
+            if (named.Count > 1)
             {
-                return new Plan([], $"Work item {item.Id} holds one site, but the request names its ORS ID {sites.Count} times.");
+                return new Plan([], $"Work item {item.Id} holds one site, but the request names its ORS ID {named.Count} times.");
             }
+            if (named.Count == 0)
+            {
+                // As for a lone requested site holding neither ID: the item holds an ID the request does not expect.
+                return new Plan(
+                    [],
+                    $"Work item {item.Id} holds '{StringOrNull(held[0].Site!, "orsId")}', which none of the {sites.Count} requested sites names."
+                );
+            }
+            sites = named;
         }
         var changes = new List<SiteChange>();
         foreach (var site in sites)
@@ -249,7 +258,8 @@ internal sealed class OrsIdCorrectionService(
     }
 
     // Of the sites requested for a one-site item, those naming the ORS ID it holds. A lone requested site is kept
-    // whatever it names, so that an item holding some other ID is still refused as a conflict.
+    // whatever it names, so that an item holding some other ID is still refused as a conflict; several sites none of
+    // which names it are refused the same way, by the caller.
     private static IReadOnlyList<OrsIdCorrectionSite> SitesNamingOrsId(BsonDocument held, IReadOnlyList<OrsIdCorrectionSite> sites)
     {
         if (sites.Count == 1)

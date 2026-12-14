@@ -268,6 +268,30 @@ public sealed class OrsIdCorrectionServiceTests
         Assert.Contains("2 times", outcome.Detail);
     }
 
+    // RA-867 review: as for one requested site holding neither ID, several sites none of which names the item's ID
+    // are a conflict, not "unchanged" (README and docs/work-items.md say 409).
+    [Fact]
+    public async Task An_in_year_item_none_of_whose_requested_sites_names_its_id_is_a_conflict()
+    {
+        var id = Guid.NewGuid();
+        _persistence.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns(InYearItem(id, "007"));
+        var request = new OrsIdCorrectionRequest(
+            "Admin data correction",
+            "Re/Ex admin",
+            [new OrsIdCorrectionWorkItem(id, [new OrsIdCorrectionSite("a", "001", "003"), new OrsIdCorrectionSite("b", "002", "004")])]
+        );
+
+        var result = await Service().CorrectAsync(request, User, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Applied);
+        var outcome = Assert.Single(result.WorkItems);
+        Assert.Equal(OrsIdCorrectionOutcomes.Conflict, outcome.Outcome);
+        Assert.Contains("'007'", outcome.Detail);
+        await _persistence
+            .DidNotReceiveWithAnyArgs()
+            .CorrectPayloadPathsAsync(default, default, default!, default!, default!, TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     public async Task An_in_year_item_takes_only_the_requested_site_that_names_its_id()
     {
