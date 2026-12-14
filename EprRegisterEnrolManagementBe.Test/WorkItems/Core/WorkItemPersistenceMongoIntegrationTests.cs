@@ -464,7 +464,8 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         string? wasteProcessingType = null,
         string stateId = "submitted",
         int submittedMinutesAgo = 0,
-        WorkItemSlaClock? slaClock = null
+        WorkItemSlaClock? slaClock = null,
+        BsonValue? operatorOrgNumber = null
     )
     {
         var now = _time.GetUtcNow().UtcDateTime;
@@ -472,6 +473,10 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         if (operatorOrganisationId is not null)
         {
             payload["operatorOrganisationId"] = operatorOrganisationId;
+        }
+        if (operatorOrgNumber is not null)
+        {
+            payload["operatorOrgNumber"] = operatorOrgNumber;
         }
         if (material is not null)
         {
@@ -821,24 +826,106 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         Assert.Single(page.Items);
     }
 
-    [Fact]
-    public async Task QueryAsync_organisation_filter_matches_name_or_operator_org_id()
+    // RA-898: the "Organisation name or ID" box matches the name partially but
+    // an org ID exactly — the org number regulators see on cases
+    // (payload.operatorOrgNumber, stored as Int32) or the ReEx organisation id.
+    private const string AcmeOrganisationId = "6650a1b2c3d4e5f6a7b8c9d0";
+
+    private async Task SeedOrganisationSearchItemsAsync()
     {
-        var ct = TestContext.Current.CancellationToken;
-        await SeedAsync("Acme Recycling", operatorOrganisationId: "ORG-111-001");
-        await SeedAsync("Beta Metals", operatorOrganisationId: "ORG-222-002");
-
-        var byName = await _persistence.QueryAsync(new WorkItemQuery(Organisation: "acme"), ct);
-        Assert.Equal(
+        await SeedAsync(
             "Acme Recycling",
-            Assert.Single(byName.Items).Payload["organisationName"].AsString
+            operatorOrganisationId: AcmeOrganisationId,
+            operatorOrgNumber: new BsonInt32(522940)
         );
-
-        var byOrgId = await _persistence.QueryAsync(new WorkItemQuery(Organisation: "ORG-222"), ct);
-        Assert.Equal(
+        await SeedAsync(
             "Beta Metals",
-            Assert.Single(byOrgId.Items).Payload["organisationName"].AsString
+            operatorOrganisationId: "6650a1b2c3d4e5f6a7b8c9d1",
+            operatorOrgNumber: new BsonInt32(500500)
         );
+    }
+
+    private async Task<string[]> OrganisationMatchesAsync(string organisation)
+    {
+        var page = await _persistence.QueryAsync(
+            new WorkItemQuery(Organisation: organisation),
+            TestContext.Current.CancellationToken
+        );
+        return OrgOrder(page);
+    }
+
+    [Theory]
+    [InlineData("acme")]
+    [InlineData("RECYCL")]
+    public async Task QueryAsync_organisation_filter_matches_part_of_the_name(string organisation)
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync(organisation));
+    }
+
+    [Theory]
+    [InlineData("522940")]
+    [InlineData(" 522940 ")]
+    public async Task QueryAsync_organisation_filter_matches_the_org_number_exactly(string organisation)
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync(organisation));
+    }
+
+    [Theory]
+    [InlineData("5229")]
+    [InlineData("22940")]
+    [InlineData("5229400")]
+    public async Task QueryAsync_organisation_filter_does_not_match_part_of_the_org_number(string organisation)
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Empty(await OrganisationMatchesAsync(organisation));
+    }
+
+    [Theory]
+    [InlineData("long")]
+    [InlineData("double")]
+    [InlineData("string")]
+    public async Task QueryAsync_organisation_filter_matches_an_org_number_stored_as_another_type(string storedAs)
+    {
+        BsonValue orgNumber = storedAs switch
+        {
+            "long" => new BsonInt64(522940),
+            "double" => new BsonDouble(522940),
+            _ => new BsonString("522940"),
+        };
+        await SeedAsync("Acme Recycling", operatorOrgNumber: orgNumber);
+        await SeedAsync("Beta Metals", operatorOrgNumber: new BsonInt32(500500));
+
+        Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync("522940"));
+    }
+
+    [Theory]
+    [InlineData(AcmeOrganisationId)]
+    [InlineData("6650A1B2C3D4E5F6A7B8C9D0")]
+    public async Task QueryAsync_organisation_filter_matches_the_operator_organisation_id_exactly_ignoring_case(
+        string organisation
+    )
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync(organisation));
+    }
+
+    [Theory]
+    [InlineData("6650a1b2")]
+    [InlineData("c9d0")]
+    [InlineData("6650a1b2c3d4e5f6a7b8c9d.")]
+    public async Task QueryAsync_organisation_filter_does_not_match_part_of_the_operator_organisation_id(
+        string organisation
+    )
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Empty(await OrganisationMatchesAsync(organisation));
     }
 
     // RA-492: in-year change references (IYC-ORS-2026-00021) contain '-', which the reference

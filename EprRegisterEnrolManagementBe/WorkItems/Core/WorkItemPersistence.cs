@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
 using EprRegisterEnrolManagementBe.Utils.Mongo;
 using MongoDB.Bson;
@@ -675,14 +676,13 @@ public sealed class WorkItemPersistence
     }
 
     // RA-324: the Applications page merges the old separate orgName / orgId
-    // inputs into ONE "Organisation name or ID" box. It matches the needle
-    // case-insensitively as a substring of payload.organisationName OR
-    // payload.operatorOrganisationId (e.g. ORG-123-001). Registration-id is
+    // inputs into ONE "Organisation name or ID" box. Registration-id is
     // deliberately NOT matched here (dropped from the product per RA-324).
-    // Uses a regex on organisationName rather than the $text index because
-    // Mongo forbids OR-ing a $text clause with other conditions; fine at
-    // this volume since the list is always pre-filtered by typeId/state.
-    // Null when blank.
+    // RA-898: the name is matched partially, an org ID exactly — see
+    // OrganisationMatches. Uses a regex on organisationName rather than the
+    // $text index because Mongo forbids OR-ing a $text clause with other
+    // conditions; fine at this volume since the list is always pre-filtered
+    // by typeId/state. Null when blank.
     private static FilterDefinition<WorkItem>? OrganisationClause(
         FilterDefinitionBuilder<WorkItem> builder,
         string? organisation
@@ -693,11 +693,40 @@ public sealed class WorkItemPersistence
             return null;
         }
 
-        var contains = ContainsRegex(organisation);
-        return builder.Or(
-            builder.Regex("payload.organisationName", contains),
-            builder.Regex(OperatorOrganisationIdPath, contains)
-        );
+        return builder.Or(OrganisationMatches(builder, organisation));
+    }
+
+    private const string OrganisationNamePath = "payload.organisationName";
+
+    // RA-898: the org number regulators see on cases. The operator backend
+    // sends it as a number (Int32), so a $regex never matches it.
+    private const string OperatorOrgNumberPath = "payload.operatorOrgNumber";
+
+    // RA-898: what "this organisation" means to a search box, shared by the
+    // Applications page's organisation filter and the Admin UI's q. The name
+    // matches case-insensitively as a substring; the ReEx organisation id
+    // (payload.operatorOrganisationId) only as a whole, ignoring case; and,
+    // when the needle is all digits, the org number only as a whole —
+    // whether it was stored as a number (Mongo compares Int32, Int64 and
+    // Double by value) or as a string. So 522940 finds org 522940 but 5229
+    // does not.
+    private static IEnumerable<FilterDefinition<WorkItem>> OrganisationMatches(
+        FilterDefinitionBuilder<WorkItem> builder,
+        string needle
+    )
+    {
+        yield return builder.Regex(OrganisationNamePath, ContainsRegex(needle));
+        yield return builder.Regex(OperatorOrganisationIdPath, WholeValueRegex(needle));
+
+        if (needle.All(char.IsAsciiDigit))
+        {
+            var forms = new List<BsonValue> { new BsonString(needle) };
+            if (long.TryParse(needle, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            {
+                forms.Add(new BsonInt64(number));
+            }
+            yield return builder.In(OperatorOrgNumberPath, forms);
+        }
     }
 
     // RA-863: Case Management's Application reference search. The needle is
@@ -815,8 +844,14 @@ public sealed class WorkItemPersistence
     private static MongoDB.Bson.BsonRegularExpression ContainsRegex(string needle) =>
         new(System.Text.RegularExpressions.Regex.Escape(needle), "i");
 
+    // RA-898: as ContainsRegex, but anchored so only the whole value matches.
+    private static MongoDB.Bson.BsonRegularExpression WholeValueRegex(string needle) =>
+        new($"^{System.Text.RegularExpressions.Regex.Escape(needle)}$", "i");
+
     // RA-751: the Admin UI's free-text search. A case-insensitive substring
-    // of any of the identifiers a support user might paste, OR-ed together.
+    // of any of the identifiers a support user might paste, OR-ed together;
+    // RA-898: except the organisation's ids, which match only as a whole, as
+    // in the Applications page's organisation filter (OrganisationMatches).
     // Unanchored regexes cannot use an index; the same trade-off as the
     // RA-324 organisation search above, acceptable at this collection's size.
     private static FilterDefinition<WorkItem>? AdminSearchClause(
@@ -831,11 +866,12 @@ public sealed class WorkItemPersistence
 
         var contains = ContainsRegex(needle);
         return builder.Or(
-            builder.Regex("_id", contains),
-            builder.Regex(AccreditationIdPath, contains),
-            builder.Regex(ApplicationReferencePath, contains),
-            builder.Regex(OperatorOrganisationIdPath, contains),
-            builder.Regex("payload.organisationName", contains)
+            new[]
+            {
+                builder.Regex("_id", contains),
+                builder.Regex(AccreditationIdPath, contains),
+                builder.Regex(ApplicationReferencePath, contains),
+            }.Concat(OrganisationMatches(builder, needle))
         );
     }
 

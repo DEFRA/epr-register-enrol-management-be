@@ -92,13 +92,60 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
         Assert.Equal(["Target"], await NamesMatchingAsync(new WorkItemQuery(Q: "apepl5005")));
     }
 
-    [Fact]
-    public async Task Q_matches_the_organisation_id()
+    // RA-898: an organisation id (the ReEx operatorOrganisationId or the org
+    // number regulators see on cases) matches only as a whole.
+    private async Task SeedOrganisationIdsAsync()
     {
-        await SeedAsync("Target", new BsonDocument { ["operatorOrganisationId"] = "e2e-ra751-archived" });
-        await SeedAsync("Other", new BsonDocument { ["operatorOrganisationId"] = "e2e-ra691-accreditation-corrected" });
+        await SeedAsync(
+            "Target",
+            new BsonDocument
+            {
+                ["operatorOrganisationId"] = "6650a1b2c3d4e5f6a7b8c9d0",
+                ["operatorOrgNumber"] = new BsonInt32(522940),
+            }
+        );
+        await SeedAsync(
+            "Other",
+            new BsonDocument
+            {
+                ["operatorOrganisationId"] = "6650a1b2c3d4e5f6a7b8c9d1",
+                ["operatorOrgNumber"] = new BsonInt32(500500),
+            }
+        );
+    }
 
-        Assert.Equal(["Target"], await NamesMatchingAsync(new WorkItemQuery(Q: "ra751")));
+    [Theory]
+    [InlineData("6650a1b2c3d4e5f6a7b8c9d0")]
+    [InlineData("6650A1B2C3D4E5F6A7B8C9D0")]
+    public async Task Q_matches_the_whole_organisation_id_ignoring_case(string q)
+    {
+        await SeedOrganisationIdsAsync();
+
+        Assert.Equal(["Target"], await NamesMatchingAsync(new WorkItemQuery(Q: q)));
+    }
+
+    [Fact]
+    public async Task Q_does_not_match_part_of_the_organisation_id()
+    {
+        await SeedOrganisationIdsAsync();
+
+        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(Q: "6650a1b2")));
+    }
+
+    [Fact]
+    public async Task Q_matches_the_whole_org_number()
+    {
+        await SeedOrganisationIdsAsync();
+
+        Assert.Equal(["Target"], await NamesMatchingAsync(new WorkItemQuery(Q: "522940")));
+    }
+
+    [Fact]
+    public async Task Q_does_not_match_part_of_the_org_number()
+    {
+        await SeedOrganisationIdsAsync();
+
+        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(Q: "5229")));
     }
 
     [Fact]
