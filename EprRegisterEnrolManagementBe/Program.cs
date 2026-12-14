@@ -16,6 +16,7 @@ using EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx.Http;
+using EprRegisterEnrolManagementBe.WorkItems.OrsIdCorrection;
 using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
@@ -202,6 +203,8 @@ static void ConfigureWorkItems(WebApplicationBuilder builder)
     services.AddOverseasSiteQueryServices();
     // RA-769: the live accreditation read behind an In-Year Change case's Accreditation summary tab.
     services.AddAccreditationSummaryServices(builder.Configuration);
+    // RA-867: the operator backend's correction of the ORS IDs work items hold.
+    services.AddOrsIdCorrectionServices();
     services.AddSingleton<IWorkItemPersistence, WorkItemPersistence>();
     // RA-000: the e2e- fixture reset writes through the same persistence
     // instance (a single writer of the collection), via an interface the
@@ -950,5 +953,7 @@ static void ConfigureEndpoints(WebApplication app)
     app.MapAccreditationSummaryEndpoints();
     // RA-770: the Related change requests tab, a page of the work items from one submission.
     app.MapRelatedWorkItemsEndpoints();
+    // RA-867: PUT /work-items/ors-ids, the operator backend's ORS ID correction.
+    app.MapOrsIdCorrectionEndpoints();
     app.MapWorkItemModules();
 }
