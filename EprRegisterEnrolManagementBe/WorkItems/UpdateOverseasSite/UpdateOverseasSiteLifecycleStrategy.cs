@@ -38,6 +38,12 @@ internal sealed class UpdateOverseasSiteLifecycleStrategy(StandardDeterminationW
     public IStandardDeterminationSteps Determinations => determinations;
 
     /// <summary>
+    /// RA-856: as an add-ORS's, the operator journey sends the query response itself, so the move onto Updated is
+    /// not pushed back to it (it would reach the operator backend before its own save of the response).
+    /// </summary>
+    public bool PushesQueryResponseStatus => false;
+
+    /// <summary>
     /// No caseworker-entered valid-from date: neither the decision nor
     /// change-valid-from takes one (see <see cref="AutomaticEffectiveDate"/>).
     /// </summary>

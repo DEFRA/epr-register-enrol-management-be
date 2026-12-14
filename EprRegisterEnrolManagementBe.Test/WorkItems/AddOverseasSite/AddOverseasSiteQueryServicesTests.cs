@@ -962,6 +962,237 @@ public sealed class AddOverseasSiteQueryServicesTests
         Assert.Equal("Requested interim", stampedChange["changes"]["siteName"]["from"].AsString);
     }
 
+    // RA-856 AC02B: the interim sites the operator adds and removes in the response go onto the request's own interim
+    // site changes, tagged with the query round so a later send of the round replaces them.
+    private static string Round() => s_now.UtcDateTime.AddHours(-1).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static AddOverseasSiteAddedInterimSite AddedHub(Guid changeId, List<string>? codes = null) =>
+        new(
+            changeId,
+            new AddOverseasSiteInterimDetails(
+                "Spain",
+                "Valencia Hub",
+                "1 Calle Mayor",
+                null,
+                "Valencia",
+                null,
+                null,
+                "Ana Lopez",
+                "ana@example.test",
+                "+34 600 000 000",
+                codes ?? ["R12"]
+            )
+        );
+
+    private static AddOverseasSiteResumeRequest StructureResponse(
+        IReadOnlyList<AddOverseasSiteAddedInterimSite>? added = null,
+        IReadOnlyList<AddOverseasSiteRemovedInterimSite>? removed = null
+    ) =>
+        new(
+            new AddOverseasSiteResponder("Ada Operator", "ada@example.test", "Director"),
+            null,
+            new(),
+            null,
+            null,
+            null,
+            added,
+            removed
+        );
+
+    private static Harness StructureHarness(
+        WorkItem item,
+        out Func<BsonDocument?> saved,
+        out Func<BsonDocument?> stamped
+    )
+    {
+        var h = new Harness(item);
+        BsonDocument? savedSite = null;
+        BsonDocument? stampedResponse = null;
+        h.Persistence
+            .SetPayloadFieldAsync(Arg.Any<Guid>(), "site", Arg.Do<BsonValue>(v => savedSite = v.AsBsonDocument), Arg.Any<CancellationToken>())
+            .Returns(true);
+        h.Persistence
+            .SetPayloadFieldAsync(
+                Arg.Any<Guid>(),
+                AddOverseasSiteResumeService.LatestResponsePayloadField,
+                Arg.Do<BsonValue>(v => stampedResponse = v.AsBsonDocument),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+        saved = () => savedSite;
+        stamped = () => stampedResponse;
+        return h;
+    }
+
+    [Fact]
+    public async Task A_response_adding_an_interim_site_appends_an_add_entry_tagged_with_the_round()
+    {
+        var changeId = Guid.NewGuid();
+        var h = StructureHarness(QueriedItem(), out var saved, out var stamped);
+
+        var result = await ResumeAsync(h, StructureResponse(added: [AddedHub(changeId)]));
+
+        Assert.True(result.IsSuccess);
+        var entry = Assert.Single(saved()!["interimSiteChanges"].AsBsonArray).AsBsonDocument;
+        Assert.Equal("add", entry["action"].AsString);
+        Assert.Equal(changeId.ToString(), entry["changeId"].AsString);
+        Assert.Equal(Round(), entry["inQueryResponse"].AsString);
+        Assert.Equal("Valencia Hub", entry["proposed"]["siteName"].AsString);
+        Assert.Equal(["R12"], entry["proposed"]["operationCodes"].AsBsonArray.Select(c => c.AsString));
+        var recorded = Assert.Single(stamped()!["addedInterimSites"].AsBsonArray).AsBsonDocument;
+        Assert.Equal(changeId.ToString(), recorded["changeId"].AsString);
+        await h.Audit
+            .Received(1)
+            .AppendAsync(
+                h.WorkItem!.Id,
+                AddOverseasSiteResumeService.AuditAction,
+                AddOverseasSiteResumeService.AuditActionDisplayName,
+                Arg.Is<Dictionary<string, string?>>(d => d["addedInterimSites"]!.Contains(changeId.ToString())),
+                s_user,
+                CancellationToken.None
+            );
+    }
+
+    [Fact]
+    public async Task A_response_removing_an_existing_interim_site_replaces_the_requests_change_to_it_with_a_removal()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument
+            {
+                ["changeId"] = Guid.NewGuid().ToString(),
+                ["action"] = "change",
+                ["interimSiteId"] = 7,
+                ["proposed"] = new BsonDocument { ["siteName"] = "Requested interim" },
+            },
+        };
+        var h = StructureHarness(item, out var saved, out _);
+
+        var result = await ResumeAsync(h, StructureResponse(removed: [new(7, "I-001", null)]));
+
+        Assert.True(result.IsSuccess);
+        var entry = Assert.Single(saved()!["interimSiteChanges"].AsBsonArray).AsBsonDocument;
+        Assert.Equal("remove", entry["action"].AsString);
+        Assert.Equal(7, entry["interimSiteId"].AsInt32);
+        Assert.Equal(Round(), entry["inQueryResponse"].AsString);
+        Assert.Equal("Requested interim", entry["replaced"]["proposed"]["siteName"].AsString);
+    }
+
+    [Fact]
+    public async Task A_response_removing_an_interim_site_the_request_adds_flags_its_add_entry()
+    {
+        var addId = Guid.NewGuid();
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument
+            {
+                ["changeId"] = addId.ToString(),
+                ["action"] = "add",
+                ["proposed"] = new BsonDocument { ["siteName"] = "Added hub" },
+            },
+        };
+        var h = StructureHarness(item, out var saved, out _);
+
+        var result = await ResumeAsync(h, StructureResponse(removed: [new(null, null, addId)]));
+
+        Assert.True(result.IsSuccess);
+        var entry = Assert.Single(saved()!["interimSiteChanges"].AsBsonArray).AsBsonDocument;
+        Assert.Equal("add", entry["action"].AsString);
+        Assert.Equal(Round(), entry["removedInQueryResponse"].AsString);
+    }
+
+    // The response is cumulative: what an earlier send of this round put on the request is replaced by this one's.
+    [Fact]
+    public async Task A_later_send_of_the_round_replaces_what_an_earlier_one_did_and_restores_a_replaced_change()
+    {
+        var replaced = new BsonDocument
+        {
+            ["changeId"] = Guid.NewGuid().ToString(),
+            ["action"] = "change",
+            ["interimSiteId"] = 7,
+            ["proposed"] = new BsonDocument { ["siteName"] = "Requested interim" },
+        };
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument
+            {
+                ["changeId"] = Guid.NewGuid().ToString(),
+                ["action"] = "remove",
+                ["interimSiteId"] = 7,
+                ["inQueryResponse"] = Round(),
+                ["replaced"] = replaced,
+            },
+            new BsonDocument
+            {
+                ["changeId"] = Guid.NewGuid().ToString(),
+                ["action"] = "add",
+                ["proposed"] = new BsonDocument { ["siteName"] = "Earlier hub" },
+                ["inQueryResponse"] = Round(),
+            },
+        };
+        var h = StructureHarness(item, out var saved, out _);
+
+        var result = await ResumeAsync(h, StructureResponse(added: [AddedHub(Guid.NewGuid())]));
+
+        Assert.True(result.IsSuccess);
+        var entries = saved()!["interimSiteChanges"].AsBsonArray.Select(e => e.AsBsonDocument).ToList();
+        Assert.Equal(2, entries.Count);
+        Assert.Equal("change", entries[0]["action"].AsString);
+        Assert.Equal("Requested interim", entries[0]["proposed"]["siteName"].AsString);
+        Assert.Equal("Valencia Hub", entries[1]["proposed"]["siteName"].AsString);
+    }
+
+    [Fact]
+    public async Task What_an_earlier_round_did_to_the_interim_sites_is_left_as_the_regulators()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSiteChanges"] = new BsonArray
+        {
+            new BsonDocument
+            {
+                ["changeId"] = Guid.NewGuid().ToString(),
+                ["action"] = "add",
+                ["proposed"] = new BsonDocument { ["siteName"] = "Round one hub" },
+                ["inQueryResponse"] = "2020-01-01T00:00:00.0000000Z",
+            },
+        };
+        var h = StructureHarness(item, out var saved, out _);
+
+        var result = await ResumeAsync(h, StructureResponse(added: [AddedHub(Guid.NewGuid())]));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, saved()!["interimSiteChanges"].AsBsonArray.Count);
+    }
+
+    // RA-856 AC02B: an interim site's recycling operations are sent comma-joined and held as a list.
+    [Fact]
+    public async Task A_response_changing_an_interim_sites_country_and_operations_writes_them_to_the_site()
+    {
+        var item = QueriedItem();
+        item.Payload["site"]["interimSites"][0]["country"] = "Belgium";
+        item.Payload["site"]["interimSites"][0]["operationCodes"] = new BsonArray { "R12" };
+        var h = StructureHarness(item, out var saved, out var stamped);
+
+        var result = await ResumeAsync(
+            h,
+            Response(
+                site: new(),
+                interimSites: [new(7, "I-001", new() { ["country"] = "France", ["operationCodes"] = "R12,R4" })]
+            )
+        );
+
+        Assert.True(result.IsSuccess);
+        var interim = saved()!["interimSites"][0];
+        Assert.Equal("France", interim["country"].AsString);
+        Assert.Equal(["R12", "R4"], interim["operationCodes"].AsBsonArray.Select(c => c.AsString));
+        var change = stamped()!["interimSiteChanges"][0]["changes"];
+        Assert.Equal("R12", change["operationCodes"]["from"].AsString);
+        Assert.Equal("R12,R4", change["operationCodes"]["to"].AsString);
+    }
+
     // RA-667: an interim site the request removes can't be answered, so a change to it is recorded as unmatched.
     [Fact]
     public async Task A_response_for_an_interim_site_the_request_removes_is_unmatched()
