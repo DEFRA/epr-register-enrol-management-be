@@ -5,10 +5,11 @@ using NSubstitute;
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.Core;
 
 /// <summary>
-/// RA-492: the in-year change reference format. The Jira comment of 10 Nov 2026
-/// fixes <c>IYC-{code}-{year}-{5-digit sequence}</c> with one sequence per change
-/// type per year. RA-492 also decided that the year is mandatory. RA-739 moved
-/// the start: each counter starts at 00001 and wraps back to 00001 after 99999.
+/// RA-492: the in-year change reference format, <c>IYC-{code}-{year}-{sequence}</c>
+/// with one sequence per change type per year. RA-492 also decided that the year
+/// is mandatory. RA-739 moved the start to 1. RA-497 shortened the sequence to
+/// 4 digits for every change type: each counter starts at 0001 and wraps back to
+/// 0001 after 9999.
 /// </summary>
 public sealed class InYearChangeReferenceGeneratorTests
 {
@@ -32,7 +33,7 @@ public sealed class InYearChangeReferenceGeneratorTests
             TestContext.Current.CancellationToken
         );
 
-        Assert.Equal("IYC-ORS-2026-00021", reference);
+        Assert.Equal("IYC-ORS-2026-0021", reference);
     }
 
     [Fact]
@@ -59,25 +60,30 @@ public sealed class InYearChangeReferenceGeneratorTests
         await _store.Received(1).NextAsync("IYC-ORS-2027", Arg.Any<CancellationToken>());
     }
 
-    // RA-739: the store hands out 1, 2, 3, ... per key. The reference shows
-    // 00001 to 99999, then wraps back to 00001; 00000 is never shown.
+    // RA-739: the store hands out 1, 2, 3, ... per key. RA-497: the reference
+    // shows 0001 to 9999 for every change type, then wraps back to 0001; 0000
+    // is never shown.
     [Theory]
-    [InlineData(1L, "IYC-ORS-2026-00001")]
-    [InlineData(2L, "IYC-ORS-2026-00002")]
-    [InlineData(99999L, "IYC-ORS-2026-99999")]
-    [InlineData(100000L, "IYC-ORS-2026-00001")]
-    [InlineData(100001L, "IYC-ORS-2026-00002")]
-    [InlineData(199998L, "IYC-ORS-2026-99999")]
-    [InlineData(199999L, "IYC-ORS-2026-00001")]
-    public async Task GenerateAsync_starts_at_00001_and_wraps_to_00001_after_99999(
+    [InlineData("ORS", 1L, "IYC-ORS-2026-0001")]
+    [InlineData("ORS", 2L, "IYC-ORS-2026-0002")]
+    [InlineData("ORS", 9999L, "IYC-ORS-2026-9999")]
+    [InlineData("ORS", 10000L, "IYC-ORS-2026-0001")]
+    [InlineData("ORS", 10001L, "IYC-ORS-2026-0002")]
+    [InlineData("ORS", 19998L, "IYC-ORS-2026-9999")]
+    [InlineData("ORS", 19999L, "IYC-ORS-2026-0001")]
+    [InlineData("TON", 1L, "IYC-TON-2026-0001")]
+    [InlineData("TON", 9999L, "IYC-TON-2026-9999")]
+    [InlineData("TON", 10000L, "IYC-TON-2026-0001")]
+    public async Task GenerateAsync_shows_a_4_digit_sequence_from_0001_wrapping_to_0001_after_9999(
+        string changeTypeCode,
         long sequence,
         string expected
     )
     {
-        _store.NextAsync("IYC-ORS-2026", Arg.Any<CancellationToken>()).Returns(sequence);
+        _store.NextAsync($"IYC-{changeTypeCode}-2026", Arg.Any<CancellationToken>()).Returns(sequence);
 
         var reference = await _generator.GenerateAsync(
-            "ORS",
+            changeTypeCode,
             new BsonDocument { ["accreditationYear"] = 2026 },
             TestContext.Current.CancellationToken
         );

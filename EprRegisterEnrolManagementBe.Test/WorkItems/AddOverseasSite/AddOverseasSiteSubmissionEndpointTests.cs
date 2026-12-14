@@ -46,7 +46,7 @@ public sealed class AddOverseasSiteSubmissionEndpointTests(MongoIntegrationFixtu
             workItems.Select(w => w.GetProperty("siteId").GetString())
         );
         Assert.Equal(
-            ["IYC-ORS-2026-00001", "IYC-ORS-2026-00002", "IYC-ORS-2026-00003"],
+            ["IYC-ORS-2026-0001", "IYC-ORS-2026-0002", "IYC-ORS-2026-0003"],
             workItems.Select(w => w.GetProperty("applicationReference").GetString())
         );
 
@@ -207,7 +207,7 @@ public sealed class AddOverseasSiteSubmissionEndpointTests(MongoIntegrationFixtu
         Assert.Equal("SUB-2026-0002", second.GetProperty("submissionReference").GetString());
         Assert.Equal("SUB-2027-0001", nextYear.GetProperty("submissionReference").GetString());
         Assert.Equal(
-            ["IYC-ORS-2026-00002", "IYC-ORS-2026-00003"],
+            ["IYC-ORS-2026-0002", "IYC-ORS-2026-0003"],
             second
                 .GetProperty("workItems")
                 .EnumerateArray()

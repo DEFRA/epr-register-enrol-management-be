@@ -7,7 +7,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Core;
 /// <summary>
 /// Produces the <c>applicationReference</c> for in-year change work items
 /// (RA-492). The format is <c>IYC-{changeTypeCode}-{yyyy}-{sequence}</c>, for
-/// example <c>IYC-ORS-2026-00021</c>, so regulators can tell an in-year change
+/// example <c>IYC-ORS-2026-0021</c>, so regulators can tell an in-year change
 /// apart from an application (<c>AP…</c>, see
 /// <see cref="ApplicationReferenceGenerator"/>).
 /// <list type="bullet">
@@ -18,23 +18,26 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Core;
 ///   is mandatory. <see cref="IInYearChangeReferenceGenerator.Validate"/> checks
 ///   it, and <see cref="WorkItemService"/> rejects a submission without a usable
 ///   year before any number is allocated.</item>
-///   <item><c>{sequence}</c>: 5 digits, from a counter in
+///   <item><c>{sequence}</c>: 4 digits for every change type, from a counter in
 ///   <see cref="IReferenceSequenceStore"/> keyed <c>IYC-{code}-{yyyy}</c>, so
 ///   there is one sequence per change type per year. The first reference for a
-///   key is <c>00001</c>. The stored counter only grows, and the reference
-///   cycles through <c>00001</c> to <see cref="MaxSequence"/>, so <c>99999</c>
-///   is followed by <c>00001</c>. <c>00000</c> is never shown.</item>
+///   key is <c>0001</c>. The stored counter only grows, and the reference
+///   cycles through <c>0001</c> to <see cref="MaxSequence"/>, so <c>9999</c>
+///   is followed by <c>0001</c>. <c>0000</c> is never shown.</item>
 /// </list>
 /// The format, the mandatory year and the wrap are RA-492 decisions. RA-739
-/// moved the start (and the wrap target) from <c>00000</c> to <c>00001</c>.
+/// moved the start (and the wrap target) to 1. RA-497 shortened the sequence
+/// from 5 digits to 4 for new references. References already stored with 5
+/// digits (for example <c>IYC-ORS-2026-00021</c>) are left as they are; they
+/// never collide with a 4-digit one, so a counter carries on from where it is.
 /// <para>
 /// The wrap acts as a cap. A counter's key fixes both the change type and the
 /// year, so after a wrap every earlier number already exists with the same
 /// type and year. The <c>applicationReference</c> unique index makes each
 /// retry take the next number, and every one collides, so once a type passes
-/// 99,999 changes in a year each later submission of it fails with 503
+/// 9,999 changes in a year each later submission of it fails with 503
 /// (<see cref="WorkItemActionFailureCode.ApplicationReferenceExhausted"/>)
-/// until the year changes. RA-492 accepts this as unrealistic.
+/// until the year changes. RA-492 accepted this as unrealistic, and RA-497 kept it at 4 digits.
 /// </para>
 /// <para>
 /// Unlike the deterministic AP format, every call allocates a fresh number.
@@ -86,11 +89,11 @@ public sealed class InYearChangeReferenceGenerator(IReferenceSequenceStore seque
     public const string Prefix = "IYC";
 
     /// <summary>
-    /// The highest number the 5-digit sequence segment shows. The store hands
-    /// out 1, 2, 3, ...; the segment shows <c>00001</c> to this value and then
-    /// wraps back to <c>00001</c>.
+    /// The highest number the 4-digit sequence segment shows (RA-497). The
+    /// store hands out 1, 2, 3, ...; the segment shows <c>0001</c> to this value
+    /// and then wraps back to <c>0001</c>.
     /// </summary>
-    public const long MaxSequence = 99_999;
+    public const long MaxSequence = 9_999;
 
     public string? Validate(BsonDocument payload) =>
         AccreditationYear.TryRead(payload, out _)
@@ -141,7 +144,7 @@ public sealed class InYearChangeReferenceGenerator(IReferenceSequenceStore seque
 
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{sequenceKey}-{(sequence - 1) % MaxSequence + 1:D5}"
+            $"{sequenceKey}-{(sequence - 1) % MaxSequence + 1:D4}"
         );
     }
 }

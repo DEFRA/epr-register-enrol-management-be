@@ -59,7 +59,7 @@ splits the payload's `sites[]` into one work item per site. Each work item's
 payload is the shared request fields (organisation, `material`, `nation`,
 `accreditationYear` and so on, which the list's filters read as for
 re-accreditation) plus a single `site`, its own
-`applicationReference` (`IYC-ORS-{yyyy}-{seq:D5}`), the shared
+`applicationReference` (`IYC-ORS-{yyyy}-{seq:D4}`), the shared
 `submissionReference` (`SUB-{yyyy}-{seq:D4}`, one counter per year in
 `referenceSequences` keyed `SUB-{yyyy}`, starting at `0001` and growing past
 `9999`), `submissionSize` and `paymentReference`. The response is `201` with
@@ -181,7 +181,7 @@ and `WorkItemReferenceGenerator` picks one from the type's
 
 | `InYearChangeCode` | Format | Example | Generator |
 | --- | --- | --- | --- |
-| Non-null (an in-year change type) | `IYC-{code}-{yyyy}-{seq:D5}` | `IYC-ORS-2026-00021` | `InYearChangeReferenceGenerator` |
+| Non-null (an in-year change type) | `IYC-{code}-{yyyy}-{seq:D4}` | `IYC-ORS-2026-0021` | `InYearChangeReferenceGenerator` |
 | `null` (the default; every other type) | `AP` + year + agency + organisation + postcode + material (RA-318, RA-503, RA-526) | `AP26EA5005001ABPL` | `ApplicationReferenceGenerator` |
 
 - **The type declares its code.** `IWorkItemType.InYearChangeCode` is a
@@ -218,11 +218,19 @@ and `WorkItemReferenceGenerator` picks one from the type's
     The AP format reads the year through the same `AccreditationYear` reader,
     but keeps its fallback to the current year.
   - **The sequence wraps after `99999`.** The stored counter only grows.
+    (RA-497 made it 4 digits, wrapping after `9999`; see below.)
 - **Changed on RA-739:** each counter starts at **`00001`**, not `00000`, and
   wraps after `99999` back to `00001`, so `00000` is never shown. The store
   hands out 1, 2, 3, ... and the reference shows `(n - 1) mod 99999 + 1`. No
   production data used the old start, so nothing was migrated. A counter
   created before the change simply skips one number.
+- **Changed on RA-497:** new references use a **4-digit** sequence for every
+  change type (`ORS`, `TON`, ...): `0001` to `9999`, then back to `0001`; the
+  reference shows `(n - 1) mod 9999 + 1`. References already stored with 5
+  digits (`IYC-ORS-2026-00021`) are not migrated. They never equal a 4-digit
+  one, so counters carry on from where they are with no collision. Nothing in
+  this service parses the sequence, and the reference filter is a substring
+  match, so both lengths are found.
 - **The wrap acts as a cap (accepted, not fixed).**
   - A counter is keyed `IYC-{code}-{yyyy}`, so every number in one counter has
     the same code and the same year (for `ORS`, adds and updates; see RA-682
@@ -230,7 +238,7 @@ and `WorkItemReferenceGenerator` picks one from the type's
   - After a wrap, the reference for the next number already exists with that
     same code and year. The `applicationReference` unique index makes each
     retry take the next number, and every one collides.
-  - So once one code passes 99,999 changes in a year, every later
+  - So once one code passes 9,999 changes in a year, every later
     submission with that code fails with `503` (`ApplicationReferenceExhausted`,
     labelled transient) until the year changes. For `ORS`, adds and updates
     count together.
@@ -1202,9 +1210,11 @@ type and others mix types. Two re-accreditation fixtures (`acme-recycling`,
 Seeded references never collide with generated ones because they come from
 reserved blocks (`WorkItemSeed.SubmissionReference` /
 `InYearChangeReference`). Submission references start at
-`SUB-{yyyy}-9001` and in-year change references at `IYC-ORS-{yyyy}-90001`.
-The generators count up from 1 per year, so a database reaches these blocks
-only after 9,000 submissions, or 90,000 in-year changes, in one year. No
+`SUB-{yyyy}-9001` and in-year change references at `IYC-ORS-{yyyy}-9001`
+(`90001` before RA-497 made the sequence 4 digits; seed items already stored
+keep theirs, because seeding only inserts missing ids). The generators count up
+from 1 per year, so a database reaches these blocks only after 9,000
+submissions, or 9,000 in-year changes of one code, in one year. No
 counter has to move. A database that already holds real submissions also
 takes the new seed items on its next boot without any reference being
 shared, so these items need no volume reset. Seeded `operatorRequestId`s
