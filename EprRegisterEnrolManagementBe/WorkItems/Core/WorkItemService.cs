@@ -281,13 +281,11 @@ public sealed class WorkItemService : IWorkItemService
         // required fields and bands), before anything is allocated or written.
         if (type.ValidateSubmissionPayload(payload) is { } typeError)
         {
-            return typeError.ErrorCode is { } errorCode
-                ? WorkItemActionResult.Failure(
-                    WorkItemActionFailureCode.InvalidSubmissionPayload,
-                    typeError.Message,
-                    errorCode
-                )
-                : WorkItemActionResult.Failure(WorkItemActionFailureCode.InvalidSubmissionPayload, typeError.Message);
+            return WorkItemActionResult.Failure(
+                WorkItemActionFailureCode.InvalidSubmissionPayload,
+                typeError.Message,
+                typeError.ErrorCode
+            );
         }
 
         // RA-492: reject a payload the reference format cannot use (an in-year

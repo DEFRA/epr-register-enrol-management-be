@@ -26,6 +26,9 @@ public sealed class TonnageBandUpgradeTypeTests
         Assert.Equal("TON", type.InYearChangeCode);
         Assert.False(type.SplitsSubmissionPerSite);
         Assert.Contains(SubmissionPayload.PaymentReferenceField, type.RequiredSubmissionFields);
+        Assert.Contains("nation", type.RequiredSubmissionFields);
+        Assert.Contains("accreditationApplicationId", type.RequiredSubmissionFields);
+        Assert.Contains("accreditationReference", type.RequiredSubmissionFields);
         Assert.Equal("v1", type.TemplateVersion);
         Assert.Equal("submitted", type.InitialState.Id);
     }
@@ -61,7 +64,17 @@ public sealed class TonnageBandUpgradeTypeTests
     }
 
     public static TheoryData<string> RequiredFields =>
-        new() { "operatorRequestId", "operatorOrganisationId", "organisationName", "material", "paymentReference" };
+        new()
+        {
+            "operatorRequestId",
+            "operatorOrganisationId",
+            "organisationName",
+            "material",
+            "paymentReference",
+            "nation",
+            "accreditationApplicationId",
+            "accreditationReference",
+        };
 
     [Theory]
     [MemberData(nameof(RequiredFields))]
@@ -181,6 +194,9 @@ public sealed class TonnageBandUpgradeTypeTests
             ["accreditationYear"] = 2026,
             ["chargePence"] = 173_800,
             ["paymentReference"] = "PR/PK/REP/500500",
+            ["nation"] = "England",
+            ["accreditationApplicationId"] = "app-1",
+            ["accreditationReference"] = "A26EX5005000001PL",
             ["tonnageBand"] = new BsonDocument { ["fromBand"] = fromBand, ["toBand"] = toBand },
         };
 }

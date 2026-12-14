@@ -30,14 +30,11 @@ internal sealed class TonnageBandUpgradeSeeder : IWorkItemSeeder
     private const int AccreditationYear = InYearChangeSeedData.AccreditationYear;
     private const int AdminFeePence = 10_000;
 
-    // The operator backend's tonnage fees (AccreditationChargeCalculator), in pence, by band.
-    private static readonly Dictionary<string, int> s_feePence = new(StringComparer.Ordinal)
-    {
-        ["UpTo500"] = 54_600,
-        ["UpTo5000"] = 218_400,
-        ["UpTo10000"] = 327_600,
-        ["Over10000"] = 396_500,
-    };
+    // The operator backend's tonnage fees (AccreditationChargeCalculator), in pence, in the order of
+    // TonnageBandUpgradeType.Bands (lowest first), so each fee is keyed by the type's own band name.
+    private static readonly Dictionary<string, int> s_feePence = TonnageBandUpgradeType
+        .Bands.Zip(new[] { 54_600, 218_400, 327_600, 396_500 })
+        .ToDictionary(band => band.First, band => band.Second, StringComparer.Ordinal);
 
     private sealed record Request(
         string Name,
@@ -117,7 +114,11 @@ internal sealed class TonnageBandUpgradeSeeder : IWorkItemSeeder
             ["source"] = "seeder",
             ["submissionReference"] = submissionReference,
             ["submissionSize"] = 1,
-            ["applicationReference"] = WorkItemSeed.InYearChangeReference("TON", AccreditationYear, ordinal),
+            ["applicationReference"] = WorkItemSeed.InYearChangeReference(
+                TonnageBandUpgradeType.Code,
+                AccreditationYear,
+                ordinal
+            ),
         };
         return new InYearChangeSeedItem(
             $"ton-{submissionReference}",

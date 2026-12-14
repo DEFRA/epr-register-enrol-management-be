@@ -112,6 +112,9 @@ public sealed class TonnageBandUpgradeSubmissionEndpointTests(MongoIntegrationFi
         {
             { "no paymentReference", null },
             { "no operatorOrganisationId", null },
+            { "no nation", null },
+            { "no accreditationApplicationId", null },
+            { "no accreditationReference", null },
             { "no accreditationYear", null },
             { "no chargePence", null },
             { "no tonnageBand", TonnageBandUpgradeType.InvalidTonnageBandErrorCode },
@@ -131,6 +134,9 @@ public sealed class TonnageBandUpgradeSubmissionEndpointTests(MongoIntegrationFi
         {
             case "no paymentReference": payload.Remove("paymentReference"); break;
             case "no operatorOrganisationId": payload.Remove("operatorOrganisationId"); break;
+            case "no nation": payload.Remove("nation"); break;
+            case "no accreditationApplicationId": payload.Remove("accreditationApplicationId"); break;
+            case "no accreditationReference": payload.Remove("accreditationReference"); break;
             case "no accreditationYear": payload.Remove("accreditationYear"); break;
             case "no chargePence": payload.Remove("chargePence"); break;
             case "no tonnageBand": payload.Remove("tonnageBand"); break;

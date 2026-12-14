@@ -23,7 +23,7 @@ Defined in `EprRegisterEnrolManagementBe/WorkItems/Core/`:
 | `WorkItemState` | Identifier + display name for a state. `IsTerminal` marks completion states (e.g. approved/rejected). |
 | `WorkItemTask` | Identifier + display name for a unit of work to be completed in a state. |
 | `WorkItemTransition` | A named action (`approve`, `reject`, `withdraw`) that moves a work item from one state to another. `CallerInvocable` (default `true`) decides whether the generic action endpoint may select it by id, or whether it is reachable only through a module's own service resolving it server-side. |
-| `IWorkItemType` | The case type configuration (RA-739): `TypeId`, display label (`DisplayName`), `Category`, `InYearChangeCode`, `SplitsSubmissionPerSite` and `Workflow`, plus the `InitialState`, `States` and `Transitions` the engine reads (taken from the workflow). Pure & side-effect free. See [Case type configuration](#case-type-configuration-ra-739). |
+| `IWorkItemType` | The case type configuration (RA-739): `TypeId`, display label (`DisplayName`), `Category`, `InYearChangeCode`, `SplitsSubmissionPerSite`, `Workflow` and, for a type not split per site, the submission check `ValidateSubmissionPayload`, plus the `InitialState`, `States` and `Transitions` the engine reads (taken from the workflow). Pure & side-effect free. See [Case type configuration](#case-type-configuration-ra-739). |
 | `WorkItemWorkflow` | A reusable state machine (RA-739): `Id`, `InitialState`, `States` and `Transitions`. `WorkItemRegistry` rejects, at startup, a type whose `InitialState`, `States` or `Transitions` differ from its `Workflow`'s. Shared definitions live in `WorkItems/Workflows/` (`StandardWorkflow`). |
 | `WorkItemCategories` | The category values a type can declare (RA-739): `in-year-change`. |
 | `IWorkItemModule` | A module's entry point. Exposes the `Type` and contributes `RegisterServices(services)` and `MapEndpoints(endpoints)`. |
@@ -352,8 +352,9 @@ type is configured. Every setting is code, not runtime data:
 | In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) | `"ORS"` (shared) | `"TON"` (its own series) |
 | Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` | `false`: one work item per request |
 | `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn | the default: a new ORS on a registration is registered | the default (unused: no sites) |
-| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) | the default, checked by its own `ValidateSubmissionPayload` (see [Tonnage band upgrade](#tonnage-band-upgrade-ra-497-ra-499-ra-838)) |
+| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) | the charged fields plus `nation`, `accreditationApplicationId` and `accreditationReference`, checked by its own `ValidateSubmissionPayload` (see [Tonnage band upgrade](#tonnage-band-upgrade-ra-497-ra-499-ra-838)) |
 | Required fields for one site | `RequiredSiteSubmissionFields(site)` (RA-667) | `RequiredSubmissionFields` | the default | the default | the default | the default | `ChargedRequiredFields` when the site is `selected` (a "New approved ORS", charged £328.00), otherwise the uncharged fields | the default (unused) |
+| Submission payload check (non-split submit path only) | `ValidateSubmissionPayload(payload)` (RA-497) | `null` (no check) | the default | not called (split: `SubmissionPayload.Validate` checks it) | not called (split) | not called (split) | not called (split) | its own: the required fields, `accreditationYear`, `chargePence` and `tonnageBand` |
 | Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` | the same rules under `standard-upgrade-tonnage-band` |
 | Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` | `v1` | `v1` |
 
@@ -643,9 +644,9 @@ per site, so the payload has no `sites[]` and one request is one work item.
 | `accreditationYear` | yes | A 4-digit whole number; the year of both references. |
 | `chargePence` | yes | Top level (there is no site): a whole number, 0 or more. Band fee difference plus the admin fee. Duly making takes a payment date when it is above 0, and `POST /work-items/{id}/card-payment` accepts a payment of exactly this amount. |
 | `tonnageBand` | yes | `{ "fromBand", "toBand" }`, each a PlannedTonnageBand name: `UpTo500`, `UpTo5000`, `UpTo10000`, `Over10000`. `toBand` must be higher than `fromBand`. |
-| `nation` | no (send it) | Routing and the list's nation filter, as the ORS types. |
-| `accreditationReference` | no (send it) | The accreditation number: the case header and the `accreditationNumber` filter. |
-| `accreditationApplicationId` | no (send it) | The Accreditation summary tab reads it from the top level, as there is no site. Without it the tab is `404`. |
+| `nation` | yes | Non-blank string. Routing and the list's nation filter, as the ORS types. |
+| `accreditationReference` | yes | Non-blank string. The accreditation number: the case header and the `accreditationNumber` filter. |
+| `accreditationApplicationId` | yes | Non-blank string. The Accreditation summary tab reads it from the top level, as there is no site. |
 | `registrationId`, `registrationReference`, `wasteProcessingType`, `operatorOrgNumber`, `submittedBy` | no (send them) | As `BuildChangeRequestPayload` sends them for ORS: the card, header, filters and audit read them. |
 
 A payload that fails these checks is `400` ProblemDetails (title `Invalid
@@ -656,6 +657,8 @@ missing or malformed standard field has no `errorCode`, as for the ORS types.
 The check is the type's own `IWorkItemType.ValidateSubmissionPayload`, which
 `WorkItemService.SubmitAsync` runs after the replay check: the framework's
 `SubmissionPayload.Validate` needs `sites[]`, so it runs only for split types.
+The hook applies to the non-split submit path only: a split type that overrides
+it is never checked by it.
 A type that declares no check (re-accreditation) is unchanged.
 
 **Response.** `201 Created` with `Location: /work-items/{id}` and the work
@@ -778,6 +781,10 @@ already holds that status; the later `continue-review` move is pushed as usual.
   the type is resolved from the item and the service refuses other types.
 - Treat `IWorkItemType` as data: no I/O, no DI dependencies. Behaviour
   belongs in service objects registered via `RegisterServices`.
+  The exception is a pure validation hook over the payload it is given
+  (`RequiredSiteSubmissionFields(site)`, `ValidateSubmissionPayload(payload)`):
+  no I/O, no state, no services, so it stays on the type with the rest of
+  its configuration.
 - Form submissions (state transitions, type-specific payload edits)
   **must** flow through service objects. The framework's `IWorkItemService`
   covers transitions, assignment and notes; module-scoped services should

@@ -19,7 +19,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
 /// <para>
 /// The framework's submit path checks no payload for a type that is not split
 /// per site, so this type checks its own (<see cref="ValidateSubmissionPayload"/>):
-/// the charged in-year change fields, a 4-digit <c>accreditationYear</c>, a
+/// its <see cref="RequiredSubmissionFields"/>, a 4-digit <c>accreditationYear</c>, a
 /// whole <c>chargePence</c> of 0 or more, and <c>tonnageBand</c> naming two
 /// PlannedTonnageBand values (as the operator backend's enum) with
 /// <c>toBand</c> higher than <c>fromBand</c>.
@@ -29,6 +29,9 @@ internal sealed class TonnageBandUpgradeType : IWorkItemType
 {
     /// <summary>The type id; management-fe's <c>tonnage-band-upgrade</c> filter maps to it.</summary>
     public const string Id = "upgrade-tonnage-band";
+
+    /// <summary>The in-year change code: its references are <c>IYC-TON-{yyyy}-{sequence}</c>.</summary>
+    public const string Code = "TON";
 
     /// <summary>The payload object holding the bands.</summary>
     public const string TonnageBandField = "tonnageBand";
@@ -63,7 +66,23 @@ internal sealed class TonnageBandUpgradeType : IWorkItemType
 
     public string? Category => WorkItemCategories.InYearChange;
 
-    public string? InYearChangeCode => "TON";
+    public string? InYearChangeCode => Code;
+
+    /// <summary>
+    /// The charged fields, plus the ones a request with no site cannot do
+    /// without: <c>nation</c> (routing), <c>accreditationApplicationId</c>
+    /// (the Accreditation summary tab) and <c>accreditationReference</c> (the
+    /// case header).
+    /// </summary>
+    private static readonly IReadOnlyCollection<string> s_requiredSubmissionFields =
+    [
+        .. SubmissionPayload.ChargedRequiredFields,
+        "nation",
+        "accreditationApplicationId",
+        "accreditationReference",
+    ];
+
+    public IReadOnlyCollection<string> RequiredSubmissionFields => s_requiredSubmissionFields;
 
     public WorkItemWorkflow Workflow => s_workflow;
     public WorkItemState InitialState => Workflow.InitialState;
@@ -82,7 +101,7 @@ internal sealed class TonnageBandUpgradeType : IWorkItemType
     {
         ArgumentNullException.ThrowIfNull(payload);
 
-        if (SubmissionPayload.ValidateRequestFields(payload, SubmissionPayload.ChargedRequiredFields) is { } error)
+        if (SubmissionPayload.ValidateRequestFields(payload, RequiredSubmissionFields) is { } error)
         {
             return new SubmissionPayloadError(error);
         }
