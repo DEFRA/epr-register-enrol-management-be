@@ -214,18 +214,10 @@ internal sealed class OrsIdCorrectionService(
         var singleSite = held.Count == 1 && held[0].Path == SingleSitePath;
         if (singleSite)
         {
-            var named = SitesNamingOrsId(held[0].Site!, sites);
-            if (named.Count > 1)
+            var (named, conflict) = SitesForOneSiteItem(item, held[0].Site!, sites);
+            if (conflict is not null)
             {
-                return new Plan([], $"Work item {item.Id} holds one site, but the request names its ORS ID {named.Count} times.");
-            }
-            if (named.Count == 0)
-            {
-                // As for a lone requested site holding neither ID: the item holds an ID the request does not expect.
-                return new Plan(
-                    [],
-                    $"Work item {item.Id} holds '{StringOrNull(held[0].Site!, "orsId")}', which none of the {sites.Count} requested sites names."
-                );
+                return new Plan([], conflict);
             }
             sites = named;
         }
@@ -255,6 +247,23 @@ internal sealed class OrsIdCorrectionService(
             changes.Add(ChangeFor(match.Path, match.Site, site, singleSite));
         }
         return new Plan(changes, null);
+    }
+
+    // The requested sites that apply to a one-site item, or why the request cannot be applied to it: the item's ID is
+    // named by more than one site, or (as for a lone site holding neither ID) by none.
+    private static (IReadOnlyList<OrsIdCorrectionSite> Sites, string? Conflict) SitesForOneSiteItem(
+        WorkItem item,
+        BsonDocument held,
+        IReadOnlyList<OrsIdCorrectionSite> sites
+    )
+    {
+        var named = SitesNamingOrsId(held, sites);
+        return named.Count switch
+        {
+            0 => ([], $"Work item {item.Id} holds '{StringOrNull(held, "orsId")}', which none of the {sites.Count} requested sites names."),
+            1 => (named, null),
+            _ => ([], $"Work item {item.Id} holds one site, but the request names its ORS ID {named.Count} times."),
+        };
     }
 
     // Of the sites requested for a one-site item, those naming the ORS ID it holds. A lone requested site is kept
