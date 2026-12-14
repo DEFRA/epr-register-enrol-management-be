@@ -49,7 +49,7 @@ are mounted by `MapWorkItemFrameworkEndpoints()`:
 | --- | --- | --- |
 | `POST` | `/work-items` | Submit a new work item. Body: `{ "typeId": "<type>", "payload": { ... } }`. The `typeId` must be registered with the framework; the server stamps the item with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /work-items/{id}`, except a split submission (below), which has no `Location` because it creates one work item per site. |
 | `GET` | `/work-items/{id}` | Fetch a single work item by id, projected with the actions the engine will currently allow. |
-| `GET` | `/work-items` | List persisted work items (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `typeId` (repeatable), `stateId` (repeatable), `search` (free-text — matched on id and submitter), `q` (RA-751 Admin UI search — case-insensitive substring of the id, `payload.accreditationId`, `payload.applicationReference`, `payload.operatorOrganisationId` or `payload.organisationName`), `assigned` (`true`/`false`, RA-751), `archived` (`true` = `payload.archivedAt` set, `false` = not set, RA-751), `accreditationNumber` (RA-755 Admin UI Linked records panel — every work item of one accreditation: `payload.accreditationId` (re-accreditation) or `payload.accreditationReference` (add, update and withdraw overseas site) equal to the value, exactly and case-sensitively after trimming; any type, combined with the other filters; no archive default, so approved and archived items are included unless `archived` is sent; backed by the partial indexes on both fields), `registrationNumber` (RA-755 — every work item of one registration: `payload.registrationNumber` (re-accreditation) or `payload.registrationReference` (add, update and withdraw overseas site) equal to the value; the registration number, not the ReEx registration id; otherwise as `accreditationNumber`), `operatorOrganisationId` (RA-755 — every work item of one organisation: `payload.operatorOrganisationId`, the ReEx organisation id every type carries, equal to the value; otherwise as `accreditationNumber`), `applicationReference` (RA-863 Case Management Application reference search — `payload.applicationReference` or `payload.submissionReference` contains the value, case-insensitively, regex characters matched literally, so a full `SUB-…` reference lists every per-site work item of a split submission; lenient like `organisation`: the first value is used, trimmed, blank means no filter, never a `400`; combined with the other filters; unindexed), `sort` (`organisation`, A→Z by default; `status`, workflow order by default; `due-date`, soonest first by default; `last-modified` (RA-751), most recently updated first by default, ties broken on id in the same direction, backed by the `{ lastModifiedAt: -1, _id: -1 }` index; an absent or blank token keeps the default newest-submitted order, and any other token is a `400` ValidationProblem keyed `sort`, RA-751), `dir` (`asc`/`ascending` or `desc`/`descending`, any case; reverses a sort's default direction; any other non-blank value is a `400` keyed `dir`), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
+| `GET` | `/work-items` | List persisted work items (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `typeId` (repeatable), `stateId` (repeatable), `search` (free-text — matched on id and submitter), `q` (RA-751 Admin UI search — case-insensitive substring of the id, `payload.accreditationId`, `payload.applicationReference` or `payload.organisationName`; RA-898: the organisation ids only as a whole value, as in `organisation`), `organisation` (RA-324 Case Management "Organisation name or ID" search, RA-898 — `payload.organisationName` contains the value, case-insensitively; `payload.operatorOrganisationId` equals the whole value, case-insensitively; and, when the value is all digits, `payload.operatorOrgNumber` equals it, whether stored as a number or a string, so `522940` finds org 522940 but `5229` does not; regex characters matched literally; the first value is used, trimmed, blank means no filter, never a `400`; unindexed), `assigned` (`true`/`false`, RA-751), `archived` (`true` = `payload.archivedAt` set, `false` = not set, RA-751), `accreditationNumber` (RA-755 Admin UI Linked records panel — every work item of one accreditation: `payload.accreditationId` (re-accreditation) or `payload.accreditationReference` (add, update and withdraw overseas site) equal to the value, exactly and case-sensitively after trimming; any type, combined with the other filters; no archive default, so approved and archived items are included unless `archived` is sent; backed by the partial indexes on both fields), `registrationNumber` (RA-755 — every work item of one registration: `payload.registrationNumber` (re-accreditation) or `payload.registrationReference` (add, update and withdraw overseas site) equal to the value; the registration number, not the ReEx registration id; otherwise as `accreditationNumber`), `operatorOrganisationId` (RA-755 — every work item of one organisation: `payload.operatorOrganisationId`, the ReEx organisation id every type carries, equal to the value; otherwise as `accreditationNumber`), `applicationReference` (RA-863 Case Management Application reference search — `payload.applicationReference` or `payload.submissionReference` contains the value, case-insensitively, regex characters matched literally, so a full `SUB-…` reference lists every per-site work item of a split submission; lenient like `organisation`: the first value is used, trimmed, blank means no filter, never a `400`; combined with the other filters; unindexed), `sort` (`organisation`, A→Z by default; `status`, workflow order by default; `due-date`, soonest first by default; `last-modified` (RA-751), most recently updated first by default, ties broken on id in the same direction, backed by the `{ lastModifiedAt: -1, _id: -1 }` index; an absent or blank token keeps the default newest-submitted order, and any other token is a `400` ValidationProblem keyed `sort`, RA-751), `dir` (`asc`/`ascending` or `desc`/`descending`, any case; reverses a sort's default direction; any other non-blank value is a `400` keyed `dir`), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
 | `POST` | `/work-items/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions. `409` if the work item is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and transitions declared `CallerInvocable: false`. The `CallerInvocable` check and the engine resolve the transition with the same `WorkItemEngineRules.ResolveTransition` lookup (ids match case-insensitively; the declaration for the item's current state wins, else the first), so the guard always checks the transition the engine would apply. |
 
 **Split submissions (RA-739).** For a type that declares
@@ -695,6 +695,15 @@ shared in `WorkItems/Workflows/OverseasSiteQuery/` (RA-667: a new ORS,
 `AddOverseasSiteQuery(typeId)` and maps its own resume route with
 `MapOverseasSiteResumeFromQuery`; the type-less routes are mapped once, with
 the framework.
+RA-856: an ORS update (`update-overseas-site`, approved or registered) is
+queried the same way, opted in with `storesResponseSeparately: true`: its
+response is **not** written over the submitted values. `payload.site.proposed`
+and `interimSiteChanges` stay as sent, the changes are worked out against the
+proposed values laid over the ORS's own, and they are recorded only on
+`payload.latestQueryResponse` (new BES files are still added to
+`site.besEvidence`). The update type is `v2`, and
+`UpdateOverseasSiteQuerySnapshotMigration` (the same
+`OverseasSiteQuerySnapshotMigrationBase` as add-ORS's) brings v1 snapshots onto it.
 `AddOverseasSiteQuerySnapshotMigration` (registered after the v2 migration)
 brings v1/v2 snapshots onto v3: it makes those declarations (and `withdraw*`)
 non-invocable, adds any a snapshot lacks, and sets the version; it writes only
@@ -705,7 +714,8 @@ server-side (never named by the caller) as for re-accreditation, by
 | Route | Caller | What it does |
 |---|---|---|
 | `POST /work-items/{id}/query` | regulator (management-fe) | Body `{ reason }` only (required, at most 200 words; `sections` is refused with `400`). Self-assigns the querier, stamps `payload.currentQuery`, applies `query-during-*` from `submitted`/`duly-made`/`assessment-in-progress`/`assessment-started`/`awaiting-decision` to `queried`, and records an `application-queried` audit entry (`actionId`, `reason`). `409` when already `queried` or decided; `400` for another type. |
-| `POST /work-items/add-overseas-site/{id}/resume-from-query` | operator backend | Body `{ responderContactDetails:{fullName,email,role}, submittedAt, site:{changed ORS values}, interimSites:[{siteId,siteNumber,changes}], besEvidenceFiles:[{fileId,filename,contentType,s3Key,s3Bucket,besEvidenceValidFromDate,besEvidenceExpiryDate}] }`. See below. |
+| `POST /work-items/add-overseas-site/{id}/resume-from-query` | operator backend | Body `{ responderContactDetails:{fullName,email,role}, submittedAt, site:{changed ORS values}, interimSites:[{siteId,siteNumber,changes}], besEvidenceFiles:[{fileId,filename,contentType,s3Key,s3Bucket,besEvidenceValidFromDate,besEvidenceExpiryDate}], addedInterimSites:[{changeId,details:{country,siteName,addressLine1,addressLine2,townOrCity,stateOrRegion,postcode,contactName,contactEmail,contactPhone,operationCodes}}], removedInterimSites:[{siteId or siteNumber or changeId}] }` (RA-856 AC02B: the last two are the operator's cumulative interim-site additions and removals for the round, both optional; an addition needs its `changeId`, full details and at least one operation code, a removal needs one identifier, else `400`). See below. |
+| `POST /work-items/update-overseas-site/{id}/resume-from-query` | operator backend | RA-856: the same body and rules as the add-overseas-site route, for an ORS update (approved or registered). The response is recorded only on `payload.latestQueryResponse`, not written over the submitted values (see above). |
 | `POST /work-items/{id}/continue-review` | regulator | Moves an `updated` item back to where it was queried from (resolved from its `resume-during-*` audit entry). Idempotent (`X-Idempotent-Replay`); `409` from any other state. |
 
 **Query push (MBE-3).** `AddOverseasSiteQueryPushHook` pushes the note to the
@@ -1037,7 +1047,32 @@ ADR-0006). It passes a caller whose `clientId` is the operator backend's
 organisations are enabled (never prod), the mgmt-tests suite's, which stands in
 for the backend (ADR-0009). Every other caller, management-fe included, is
 `403`: a read-only caller is logged at Error as above, any other at Warning.
-The only such route is `POST /work-items/{id}/card-payment`, which records a
+There are two such routes. `PUT /work-items/ors-ids` (RA-867) corrects the ORS
+IDs work items hold, as the last step of a Reg-Accred ORS ID alignment, made
+while the backend's own transaction is still open. Each listed work item names
+its sites as `{siteId, fromOrsId, toOrsId}`: a re-accreditation item's sites are
+in `payload.overseasSites.sites`, matched by `siteId` as a string; an in-year
+site item's one site is in `payload.site`, matched by its ORS ID alone (the
+backend may since have changed the id it holds for it). A site not on a work
+item has nothing to change. Every work item is read and checked first; if any is
+missing or has a site holding neither its from nor its to ID, the answer is `409`
+`ors-id-correction-refused`, nothing is written, and `workItems` gives each one's
+outcome (`not-found`, `conflict`, or `not-applied` for the rest). `toOrsId` is any
+non-blank value up to 50 characters, so a correction can be put back. Otherwise
+each work item is written in one update guarded on its version and on each
+position still holding the site and ID read there (`CorrectPayloadPathsAsync`) with one `ors-ids-corrected` audit entry (details
+`reason`, `source`, `siteCount`, `sites.N.siteId|siteName|country|from|to`), in
+any state and without changing it. A site already on its to ID is left alone, so
+a resend is `200` with every item `unchanged`. A concurrent write is retried
+three times; only such a race can part-apply a batch, and the `409` then marks
+the items that were `updated` so the backend can reverse them. A request may carry
+a `requestId`, recorded in the audit entry, and a put-back sets `reversalOf` to the
+`requestId` it undoes: the audit entry is then named "ORS ID correction put back"
+with a `reversalOf` detail, and every work item the put-back finds already correct
+is marked (`ReversedOrsIdRequests`, in a version-guarded write), so a slow original
+that lands afterwards re-reads the item and applies nothing. An in-year item the
+request names through more than one site holding its ID is a `conflict`. The route
+needs a user (`401` `user-required`). The other is `POST /work-items/{id}/card-payment`, which records a
 confirmed GOV.UK Pay card payment on a charged work item. If the item is not
 yet duly made and has no payment date, its payment date becomes the UK day it
 was paid; otherwise the payment is recorded and the date left alone. A repeat

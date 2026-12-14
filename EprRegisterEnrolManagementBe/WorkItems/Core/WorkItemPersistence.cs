@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
 using EprRegisterEnrolManagementBe.Utils.Mongo;
 using MongoDB.Bson;
@@ -133,6 +134,43 @@ public interface IWorkItemPersistence
         BsonValue expectedValue,
         BsonValue newValue,
         WorkItemAuditEntry auditEntry,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// RA-867: atomically set each of <paramref name="payloadPaths"/> (dotted paths under
+    /// <c>payload.</c>, such as <c>payload.overseasSites.sites.2.orsId</c>) AND append
+    /// <paramref name="auditEntry"/>, but only while the work item is still at
+    /// <paramref name="expectedVersion"/> and every one of <paramref name="expectedValues"/> still
+    /// holds its value. Returns <c>false</c>, writing nothing, when either has changed.
+    ///
+    /// <para>
+    /// The site-level form of <see cref="CorrectPayloadFieldAsync"/>. The version alone is not
+    /// enough: <see cref="SetPayloadFieldAsync"/> replaces payload fields without bumping it, so an
+    /// array index is only safe while the caller also checks what it read there (the site's id and
+    /// its old value). Bumps <see cref="WorkItem.Version"/>; leaves <see cref="WorkItem.StateId"/>
+    /// and <see cref="WorkItem.LastModifiedAt"/> untouched, as a correction is not a workflow event.
+    /// </para>
+    /// </summary>
+    Task<bool> CorrectPayloadPathsAsync(
+        Guid workItemId,
+        int expectedVersion,
+        IReadOnlyDictionary<string, BsonValue> expectedValues,
+        IReadOnlyDictionary<string, BsonValue> payloadPaths,
+        WorkItemAuditEntry auditEntry,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// RA-867: record on the work item that the ORS ID correction <paramref name="requestId"/> was put back, only
+    /// while it is still at <paramref name="expectedVersion"/>, and bump its version. Returns <c>false</c>, writing
+    /// nothing, when the version has moved. Because the bump fails any correction that read the work item earlier,
+    /// that correction re-reads it, finds the request id and does not apply. Leaves everything else untouched.
+    /// </summary>
+    Task<bool> MarkOrsIdRequestReversedAsync(
+        Guid workItemId,
+        int expectedVersion,
+        string requestId,
         CancellationToken cancellationToken = default
     );
 
@@ -384,6 +422,12 @@ public sealed class WorkItemPersistence
     internal const string RegistrationNumberPath = "payload.registrationNumber";
     internal const string RegistrationReferencePath = "payload.registrationReference";
     internal const string OperatorOrganisationIdPath = "payload." + SubmissionPayload.OperatorOrganisationIdField;
+
+    private const string OrganisationNamePath = "payload.organisationName";
+
+    // RA-898: the org number regulators see on cases. The operator backend
+    // sends it as a number (Int32), so a $regex never matches it.
+    private const string OperatorOrgNumberPath = "payload.operatorOrgNumber";
 
     /// <summary>
     /// RA-770: the work items of one submission. The <c>$type</c> condition
@@ -675,14 +719,13 @@ public sealed class WorkItemPersistence
     }
 
     // RA-324: the Applications page merges the old separate orgName / orgId
-    // inputs into ONE "Organisation name or ID" box. It matches the needle
-    // case-insensitively as a substring of payload.organisationName OR
-    // payload.operatorOrganisationId (e.g. ORG-123-001). Registration-id is
+    // inputs into ONE "Organisation name or ID" box. Registration-id is
     // deliberately NOT matched here (dropped from the product per RA-324).
-    // Uses a regex on organisationName rather than the $text index because
-    // Mongo forbids OR-ing a $text clause with other conditions; fine at
-    // this volume since the list is always pre-filtered by typeId/state.
-    // Null when blank.
+    // RA-898: the name is matched partially, an org ID exactly — see
+    // OrganisationMatchClauses. Uses a regex on organisationName rather than the
+    // $text index because Mongo forbids OR-ing a $text clause with other
+    // conditions; fine at this volume since the list is always pre-filtered
+    // by typeId/state. Null when blank.
     private static FilterDefinition<WorkItem>? OrganisationClause(
         FilterDefinitionBuilder<WorkItem> builder,
         string? organisation
@@ -693,11 +736,34 @@ public sealed class WorkItemPersistence
             return null;
         }
 
-        var contains = ContainsRegex(organisation);
-        return builder.Or(
-            builder.Regex("payload.organisationName", contains),
-            builder.Regex(OperatorOrganisationIdPath, contains)
-        );
+        return builder.Or(OrganisationMatchClauses(builder, organisation));
+    }
+
+    // RA-898: what "this organisation" means to a search box, shared by the
+    // Applications page's organisation filter and the Admin UI's q. The name
+    // matches case-insensitively as a substring; the ReEx organisation id
+    // (payload.operatorOrganisationId) only as a whole, ignoring case; and,
+    // when the needle is all digits, the org number only as a whole —
+    // whether it was stored as a number (Mongo compares Int32, Int64 and
+    // Double by value) or as a string. So 522940 finds org 522940 but 5229
+    // does not.
+    private static IEnumerable<FilterDefinition<WorkItem>> OrganisationMatchClauses(
+        FilterDefinitionBuilder<WorkItem> builder,
+        string needle
+    )
+    {
+        yield return builder.Regex(OrganisationNamePath, ContainsRegex(needle));
+        yield return builder.Regex(OperatorOrganisationIdPath, WholeValueRegex(needle));
+
+        if (needle.All(char.IsAsciiDigit))
+        {
+            var forms = new List<BsonValue> { new BsonString(needle) };
+            if (long.TryParse(needle, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            {
+                forms.Add(new BsonInt64(number));
+            }
+            yield return builder.In(OperatorOrgNumberPath, forms);
+        }
     }
 
     // RA-863: Case Management's Application reference search. The needle is
@@ -815,8 +881,14 @@ public sealed class WorkItemPersistence
     private static MongoDB.Bson.BsonRegularExpression ContainsRegex(string needle) =>
         new(System.Text.RegularExpressions.Regex.Escape(needle), "i");
 
+    // RA-898: as ContainsRegex, but anchored so only the whole value matches.
+    private static MongoDB.Bson.BsonRegularExpression WholeValueRegex(string needle) =>
+        new($"^{System.Text.RegularExpressions.Regex.Escape(needle)}$", "i");
+
     // RA-751: the Admin UI's free-text search. A case-insensitive substring
-    // of any of the identifiers a support user might paste, OR-ed together.
+    // of any of the identifiers a support user might paste, OR-ed together;
+    // RA-898: except the organisation's ids, which match only as a whole, as
+    // in the Applications page's organisation filter (OrganisationMatchClauses).
     // Unanchored regexes cannot use an index; the same trade-off as the
     // RA-324 organisation search above, acceptable at this collection's size.
     private static FilterDefinition<WorkItem>? AdminSearchClause(
@@ -831,11 +903,12 @@ public sealed class WorkItemPersistence
 
         var contains = ContainsRegex(needle);
         return builder.Or(
-            builder.Regex("_id", contains),
-            builder.Regex(AccreditationIdPath, contains),
-            builder.Regex(ApplicationReferencePath, contains),
-            builder.Regex(OperatorOrganisationIdPath, contains),
-            builder.Regex("payload.organisationName", contains)
+            new[]
+            {
+                builder.Regex("_id", contains),
+                builder.Regex(AccreditationIdPath, contains),
+                builder.Regex(ApplicationReferencePath, contains),
+            }.Concat(OrganisationMatchClauses(builder, needle))
         );
     }
 
@@ -961,6 +1034,93 @@ public sealed class WorkItemPersistence
         );
 
         return result.ModifiedCount > 0;
+    }
+
+    public async Task<bool> CorrectPayloadPathsAsync(
+        Guid workItemId,
+        int expectedVersion,
+        IReadOnlyDictionary<string, BsonValue> expectedValues,
+        IReadOnlyDictionary<string, BsonValue> payloadPaths,
+        WorkItemAuditEntry auditEntry,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(expectedValues);
+        ArgumentNullException.ThrowIfNull(payloadPaths);
+        ArgumentNullException.ThrowIfNull(auditEntry);
+        if (payloadPaths.Count == 0)
+        {
+            throw new ArgumentException("At least one payload path is required.", nameof(payloadPaths));
+        }
+
+        var updates = new List<UpdateDefinition<WorkItem>>();
+        foreach (var (path, value) in payloadPaths)
+        {
+            EnsurePayloadPath(path);
+            ArgumentNullException.ThrowIfNull(value);
+            updates.Add(Builders<WorkItem>.Update.Set(path, value));
+        }
+        updates.Add(Builders<WorkItem>.Update.Push(w => w.AuditLog, auditEntry));
+        updates.Add(Builders<WorkItem>.Update.Inc(w => w.Version, 1));
+
+        var filters = new List<FilterDefinition<WorkItem>>
+        {
+            Builders<WorkItem>.Filter.Eq(w => w.Id, workItemId),
+            Builders<WorkItem>.Filter.Eq(w => w.Version, expectedVersion),
+        };
+        foreach (var (path, value) in expectedValues)
+        {
+            EnsurePayloadPath(path);
+            ArgumentNullException.ThrowIfNull(value);
+            filters.Add(Builders<WorkItem>.Filter.Eq(path, value));
+        }
+
+        var result = await Collection.UpdateOneAsync(
+            Builders<WorkItem>.Filter.And(filters),
+            Builders<WorkItem>.Update.Combine(updates),
+            cancellationToken: cancellationToken
+        );
+
+        return result.ModifiedCount > 0;
+    }
+
+    public async Task<bool> MarkOrsIdRequestReversedAsync(
+        Guid workItemId,
+        int expectedVersion,
+        string requestId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
+
+        var result = await Collection.UpdateOneAsync(
+            Builders<WorkItem>.Filter.And(
+                Builders<WorkItem>.Filter.Eq(w => w.Id, workItemId),
+                Builders<WorkItem>.Filter.Eq(w => w.Version, expectedVersion)
+            ),
+            Builders<WorkItem>.Update.AddToSet(w => w.ReversedOrsIdRequests, requestId).Inc(w => w.Version, 1),
+            cancellationToken: cancellationToken
+        );
+
+        return result.ModifiedCount > 0;
+    }
+
+    // RA-867: a dotted path is allowed here, but only inside the payload, and never an
+    // update operator or positional operator ($, $[]), which would retarget the write.
+    private static void EnsurePayloadPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (
+            !path.StartsWith("payload.", StringComparison.Ordinal)
+            || path.Contains('$', StringComparison.Ordinal)
+            || path.Split('.').Any(string.IsNullOrEmpty)
+        )
+        {
+            throw new ArgumentException(
+                "A payload path must be a dotted path under 'payload.' with no operators.",
+                nameof(path)
+            );
+        }
     }
 
     public async Task<IReadOnlyList<WorkItem>> FindByPayloadFieldAsync(
@@ -1091,7 +1251,7 @@ public sealed class WorkItemPersistence
         );
         // Search by org name: text index supports word-level case-insensitive $text queries.
         // Only one text index is allowed per collection; scope it to organisationName.
-        var orgNameText = new CreateIndexModel<WorkItem>(builder.Text("payload.organisationName"));
+        var orgNameText = new CreateIndexModel<WorkItem>(builder.Text(OrganisationNamePath));
         // Search by org ID / applicationReference: ascending index lets anchored prefix
         // regex queries avoid a full collection scan.
         //

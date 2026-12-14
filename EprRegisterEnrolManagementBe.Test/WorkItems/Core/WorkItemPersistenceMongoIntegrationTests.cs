@@ -464,7 +464,8 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         string? wasteProcessingType = null,
         string stateId = "submitted",
         int submittedMinutesAgo = 0,
-        WorkItemSlaClock? slaClock = null
+        WorkItemSlaClock? slaClock = null,
+        BsonValue? operatorOrgNumber = null
     )
     {
         var now = _time.GetUtcNow().UtcDateTime;
@@ -472,6 +473,10 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         if (operatorOrganisationId is not null)
         {
             payload["operatorOrganisationId"] = operatorOrganisationId;
+        }
+        if (operatorOrgNumber is not null)
+        {
+            payload["operatorOrgNumber"] = operatorOrgNumber;
         }
         if (material is not null)
         {
@@ -821,24 +826,132 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         Assert.Single(page.Items);
     }
 
-    [Fact]
-    public async Task QueryAsync_organisation_filter_matches_name_or_operator_org_id()
+    // RA-898: the "Organisation name or ID" box matches the name partially but
+    // an org ID exactly — the org number regulators see on cases
+    // (payload.operatorOrgNumber, stored as Int32) or the ReEx organisation id.
+    private const string AcmeOrganisationId = "6650a1b2c3d4e5f6a7b8c9d0";
+
+    private async Task SeedOrganisationSearchItemsAsync()
     {
-        var ct = TestContext.Current.CancellationToken;
-        await SeedAsync("Acme Recycling", operatorOrganisationId: "ORG-111-001");
-        await SeedAsync("Beta Metals", operatorOrganisationId: "ORG-222-002");
-
-        var byName = await _persistence.QueryAsync(new WorkItemQuery(Organisation: "acme"), ct);
-        Assert.Equal(
+        await SeedAsync(
             "Acme Recycling",
-            Assert.Single(byName.Items).Payload["organisationName"].AsString
+            operatorOrganisationId: AcmeOrganisationId,
+            operatorOrgNumber: new BsonInt32(522940)
         );
-
-        var byOrgId = await _persistence.QueryAsync(new WorkItemQuery(Organisation: "ORG-222"), ct);
-        Assert.Equal(
+        await SeedAsync(
             "Beta Metals",
-            Assert.Single(byOrgId.Items).Payload["organisationName"].AsString
+            operatorOrganisationId: "6650a1b2c3d4e5f6a7b8c9d1",
+            operatorOrgNumber: new BsonInt32(500500)
         );
+    }
+
+    private async Task<string[]> OrganisationMatchesAsync(string organisation)
+    {
+        var page = await _persistence.QueryAsync(
+            new WorkItemQuery(Organisation: organisation),
+            TestContext.Current.CancellationToken
+        );
+        return OrgOrder(page);
+    }
+
+    [Theory]
+    [InlineData("acme")]
+    [InlineData("RECYCL")]
+    public async Task QueryAsync_organisation_filter_matches_part_of_the_name(string organisation)
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync(organisation));
+    }
+
+    [Theory]
+    [InlineData("522940")]
+    [InlineData(" 522940 ")]
+    public async Task QueryAsync_organisation_filter_matches_the_org_number_exactly(string organisation)
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync(organisation));
+    }
+
+    [Theory]
+    [InlineData("5229")]
+    [InlineData("22940")]
+    [InlineData("5229400")]
+    public async Task QueryAsync_organisation_filter_does_not_match_part_of_the_org_number(string organisation)
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Empty(await OrganisationMatchesAsync(organisation));
+    }
+
+    public enum OrgNumberStorage
+    {
+        Int64,
+        Double,
+        String,
+    }
+
+    [Theory]
+    [InlineData(OrgNumberStorage.Int64)]
+    [InlineData(OrgNumberStorage.Double)]
+    [InlineData(OrgNumberStorage.String)]
+    public async Task QueryAsync_organisation_filter_matches_an_org_number_stored_as_another_type(
+        OrgNumberStorage storedAs
+    )
+    {
+        BsonValue orgNumber = storedAs switch
+        {
+            OrgNumberStorage.Int64 => new BsonInt64(522940),
+            OrgNumberStorage.Double => new BsonDouble(522940),
+            OrgNumberStorage.String => new BsonString("522940"),
+            _ => throw new ArgumentOutOfRangeException(nameof(storedAs), storedAs, null),
+        };
+        await SeedAsync("Acme Recycling", operatorOrgNumber: orgNumber);
+        await SeedAsync("Beta Metals", operatorOrgNumber: new BsonInt32(500500));
+
+        Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync("522940"));
+    }
+
+    // RA-898 AC1: 522940 returns every application of that org, however
+    // each one stored its org number.
+    [Fact]
+    public async Task QueryAsync_organisation_filter_returns_every_application_of_the_org_number()
+    {
+        await SeedAsync("Acme Recycling Int32", operatorOrgNumber: new BsonInt32(522940), submittedMinutesAgo: 2);
+        await SeedAsync("Acme Recycling Int64", operatorOrgNumber: new BsonInt64(522940), submittedMinutesAgo: 1);
+        await SeedAsync("Acme Recycling Double", operatorOrgNumber: new BsonDouble(522940));
+        await SeedAsync("Beta Metals", operatorOrgNumber: new BsonInt32(500500), submittedMinutesAgo: 3);
+
+        Assert.Equal(
+            ["Acme Recycling Double", "Acme Recycling Int64", "Acme Recycling Int32"],
+            await OrganisationMatchesAsync("522940")
+        );
+    }
+
+    [Theory]
+    [InlineData(AcmeOrganisationId)]
+    [InlineData("6650A1B2C3D4E5F6A7B8C9D0")]
+    public async Task QueryAsync_organisation_filter_matches_the_operator_organisation_id_exactly_ignoring_case(
+        string organisation
+    )
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync(organisation));
+    }
+
+    [Theory]
+    [InlineData("6650a1b2")]
+    [InlineData("c9d0")]
+    [InlineData("6650a1b2c3d4e5f6a7b8c9d.")]
+    public async Task QueryAsync_organisation_filter_does_not_match_part_of_the_operator_organisation_id(
+        string organisation
+    )
+    {
+        await SeedOrganisationSearchItemsAsync();
+
+        Assert.Empty(await OrganisationMatchesAsync(organisation));
     }
 
     // RA-492: in-year change references (IYC-ORS-2026-00021) contain '-', which the reference
@@ -1404,6 +1517,182 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
                 "a",
                 "b",
                 new WorkItemAuditEntry { Action = "x", ActionDisplayName = "x" },
+                TestContext.Current.CancellationToken
+            )
+        );
+    }
+
+    // ----------------- CorrectPayloadPathsAsync (RA-867 ORS ID correction) -----------------
+
+    private async Task<WorkItem> CreateWithSitesAsync(CancellationToken ct, params string[] orsIds)
+    {
+        var workItem = await CreateWithAccreditationIdAsync("A27ER5005270322PL", ct: ct);
+        var sites = new BsonArray(orsIds.Select((orsId, i) => new BsonDocument { ["siteId"] = i + 1, ["orsId"] = orsId }));
+        var payload = workItem.Payload.DeepClone().AsBsonDocument;
+        payload["overseasSites"] = new BsonDocument { ["sites"] = sites };
+        workItem.ReplacePayload(payload);
+        await _persistence.ReplaceAsync(workItem, ct);
+        return (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+    }
+
+    private static WorkItemAuditEntry OrsIdsCorrectedEntry() =>
+        new()
+        {
+            Action = "ors-ids-corrected",
+            ActionDisplayName = "ORS IDs corrected",
+            CreatedAt = s_seedNow.UtcDateTime,
+        };
+
+    [Fact]
+    public async Task CorrectPayloadPathsAsync_sets_every_path_appends_the_entry_and_bumps_the_version()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001", "002");
+        var entry = OrsIdsCorrectedEntry();
+
+        var written = await _persistence.CorrectPayloadPathsAsync(
+            workItem.Id,
+            workItem.Version,
+            new Dictionary<string, BsonValue>
+            {
+                ["payload.overseasSites.sites.0.orsId"] = "001",
+                ["payload.overseasSites.sites.1.orsId"] = "002",
+            },
+            new Dictionary<string, BsonValue>
+            {
+                ["payload.overseasSites.sites.0.orsId"] = "002",
+                ["payload.overseasSites.sites.1.orsId"] = "001",
+            },
+            entry,
+            ct
+        );
+
+        Assert.True(written);
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Equal("002", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
+        Assert.Equal("001", fetched.Payload["overseasSites"]["sites"][1]["orsId"].AsString);
+        Assert.Equal(entry.Id, fetched.AuditLog[^1].Id);
+        Assert.Equal(workItem.Version + 1, fetched.Version);
+        Assert.Equal("approved", fetched.StateId);
+        Assert.Equal(workItem.LastModifiedAt, fetched.LastModifiedAt);
+    }
+
+    [Fact]
+    public async Task MarkOrsIdRequestReversedAsync_records_the_request_once_and_bumps_the_version()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001");
+
+        Assert.True(await _persistence.MarkOrsIdRequestReversedAsync(workItem.Id, workItem.Version, "req-1", ct));
+        Assert.True(await _persistence.MarkOrsIdRequestReversedAsync(workItem.Id, workItem.Version + 1, "req-1", ct));
+
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Equal(["req-1"], fetched.ReversedOrsIdRequests);
+        Assert.Equal(workItem.Version + 2, fetched.Version);
+        Assert.Equal("001", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
+    }
+
+    [Fact]
+    public async Task MarkOrsIdRequestReversedAsync_writes_nothing_when_the_version_has_moved_on()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001");
+
+        var written = await _persistence.MarkOrsIdRequestReversedAsync(workItem.Id, workItem.Version + 5, "req-1", ct);
+
+        Assert.False(written);
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Null(fetched.ReversedOrsIdRequests);
+        Assert.Equal(workItem.Version, fetched.Version);
+    }
+
+    [Fact]
+    public async Task CorrectPayloadPathsAsync_writes_nothing_when_the_version_has_moved_on()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001");
+
+        var written = await _persistence.CorrectPayloadPathsAsync(
+            workItem.Id,
+            workItem.Version - 1,
+            new Dictionary<string, BsonValue>(),
+            new Dictionary<string, BsonValue> { ["payload.overseasSites.sites.0.orsId"] = "009" },
+            OrsIdsCorrectedEntry(),
+            ct
+        );
+
+        Assert.False(written);
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Equal("001", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
+        Assert.DoesNotContain(fetched.AuditLog, a => a.Action == "ors-ids-corrected");
+        Assert.Equal(workItem.Version, fetched.Version);
+    }
+
+    // RA-867 review: some writers replace payload fields without bumping the version, so the version alone cannot
+    // show that an array position still holds the site the caller read.
+    [Fact]
+    public async Task CorrectPayloadPathsAsync_writes_nothing_when_an_expected_value_has_changed_at_the_same_version()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workItem = await CreateWithSitesAsync(ct, "001", "002");
+        await _persistence.SetPayloadFieldAsync(
+            workItem.Id,
+            "overseasSites",
+            new BsonDocument
+            {
+                ["sites"] = new BsonArray { new BsonDocument { ["siteId"] = 2, ["orsId"] = "002" } },
+            },
+            ct
+        );
+
+        var written = await _persistence.CorrectPayloadPathsAsync(
+            workItem.Id,
+            workItem.Version,
+            new Dictionary<string, BsonValue>
+            {
+                ["payload.overseasSites.sites.0.siteId"] = 1,
+                ["payload.overseasSites.sites.0.orsId"] = "001",
+            },
+            new Dictionary<string, BsonValue> { ["payload.overseasSites.sites.0.orsId"] = "009" },
+            OrsIdsCorrectedEntry(),
+            ct
+        );
+
+        Assert.False(written);
+        var fetched = (await _persistence.GetByIdAsync(workItem.Id, ct))!;
+        Assert.Equal("002", fetched.Payload["overseasSites"]["sites"][0]["orsId"].AsString);
+    }
+
+    [Theory]
+    [InlineData("stateId")]
+    [InlineData("payloadx.a")]
+    [InlineData("payload.overseasSites.sites.$[].orsId")]
+    [InlineData("payload..orsId")]
+    [InlineData("payload.")]
+    public async Task CorrectPayloadPathsAsync_rejects_paths_that_escape_the_payload(string path)
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _persistence.CorrectPayloadPathsAsync(
+                Guid.NewGuid(),
+                1,
+                new Dictionary<string, BsonValue>(),
+                new Dictionary<string, BsonValue> { [path] = "001" },
+                OrsIdsCorrectedEntry(),
+                TestContext.Current.CancellationToken
+            )
+        );
+    }
+
+    [Fact]
+    public async Task CorrectPayloadPathsAsync_requires_at_least_one_path()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _persistence.CorrectPayloadPathsAsync(
+                Guid.NewGuid(),
+                1,
+                new Dictionary<string, BsonValue>(),
+                new Dictionary<string, BsonValue>(),
+                OrsIdsCorrectedEntry(),
                 TestContext.Current.CancellationToken
             )
         );

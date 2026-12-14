@@ -28,10 +28,16 @@ internal static class OverseasSiteQueryServiceCollectionExtensions
     /// <see cref="IWorkItemModule.RegisterServices"/> after
     /// <c>AddStandardLifecycle</c>, and maps the type's own resume route with
     /// <see cref="AddOverseasSiteEndpoints.MapOverseasSiteResumeFromQuery"/>.
+    /// RA-856: <paramref name="storesResponseSeparately"/> keeps the operator's response beside the submitted
+    /// values instead of writing it over them.
     /// </summary>
-    public static IServiceCollection AddOverseasSiteQuery(this IServiceCollection services, string typeId)
+    public static IServiceCollection AddOverseasSiteQuery(
+        this IServiceCollection services,
+        string typeId,
+        bool storesResponseSeparately = false
+    )
     {
-        services.AddSingleton(new OverseasSiteQueryType(typeId));
+        services.AddSingleton(new OverseasSiteQueryType(typeId, storesResponseSeparately));
         // After the status push hook AddStandardLifecycle registers: a query
         // is excluded from that push, and this hook pushes it with its note.
         // One hook serves every opted-in type, so the first opt-in places it.
