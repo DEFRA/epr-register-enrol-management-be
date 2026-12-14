@@ -1,4 +1,5 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 
@@ -30,6 +31,8 @@ internal sealed class AddNewOverseasSiteModule : IWorkItemModule
     public void RegisterServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddStandardLifecycle<AddNewOverseasSiteLifecycleStrategy>();
+        // RA-863: demo data, run only in Development with WorkItems:SeedOnStartup.
+        services.AddSingleton<IWorkItemSeeder>(new InYearChangeSeeder(AddNewOverseasSiteType.Id));
         services.AddOverseasSiteQuery(AddNewOverseasSiteType.Id);
     }
 
