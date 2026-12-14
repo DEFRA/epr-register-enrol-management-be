@@ -1,13 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
-using EprRegisterEnrolManagementBe.Utils.Mongo;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 
@@ -235,7 +231,7 @@ public sealed class WorkItemCategoryFilterEndpointTests(MongoIntegrationFixture 
         await factory.AssignToCallerAsync(reAccreditation, cancellationToken);
 
         var mine = await factory.ListAsync(
-            $"/work-items?category=in-year-change&assigneeId={AppFactory.CallerUserId}",
+            $"/work-items?category=in-year-change&assigneeId={WorkItemsAppFactory.CallerUserId}",
             cancellationToken
         );
         var unassigned = await factory.ListAsync(
@@ -245,7 +241,7 @@ public sealed class WorkItemCategoryFilterEndpointTests(MongoIntegrationFixture 
 
         var assigned = Assert.Single(mine.Items);
         Assert.Equal(ids[0], assigned.Id);
-        Assert.Equal(AppFactory.CallerUserId, assigned.AssignedToId);
+        Assert.Equal(WorkItemsAppFactory.CallerUserId, assigned.AssignedToId);
         Assert.Equal(ids[1], Assert.Single(unassigned.Items).Id);
     }
 
@@ -292,10 +288,8 @@ public sealed class WorkItemCategoryFilterEndpointTests(MongoIntegrationFixture 
         body.Items.Select(i => i.TypeId).Order(StringComparer.Ordinal).ToArray();
 
     private sealed class AppFactory(MongoIntegrationFixture fixture, params IWorkItemType[] extraTypes)
-        : WebApplicationFactory<Program>
+        : WorkItemsAppFactory(fixture, "category")
     {
-        private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName("category");
-
         public async Task SeedAsync(CancellationToken cancellationToken, params string[] typeIds)
         {
             foreach (var typeId in typeIds)
@@ -316,12 +310,9 @@ public sealed class WorkItemCategoryFilterEndpointTests(MongoIntegrationFixture 
                 StateId = stateId,
                 SubmittedBy = "test-client",
             };
-            await Services.GetRequiredService<IWorkItemPersistence>().CreateAsync(item, cancellationToken);
+            await Persistence.CreateAsync(item, cancellationToken);
             return item.Id;
         }
-
-        /// <summary>The caseworker every request is made as.</summary>
-        public const string CallerUserId = "alice-1";
 
         /// <summary>Seed one re-accreditation work item carrying <paramref name="payload"/>.</summary>
         public async Task<Guid> SeedReAccreditationAsync(
@@ -336,7 +327,7 @@ public sealed class WorkItemCategoryFilterEndpointTests(MongoIntegrationFixture 
                 SubmittedBy = "test-client",
                 Payload = payload,
             };
-            await Services.GetRequiredService<IWorkItemPersistence>().CreateAsync(item, cancellationToken);
+            await Persistence.CreateAsync(item, cancellationToken);
             return item.Id;
         }
 
@@ -346,10 +337,7 @@ public sealed class WorkItemCategoryFilterEndpointTests(MongoIntegrationFixture 
             CancellationToken cancellationToken
         )
         {
-            using var client = CreateClient();
-            var response = await client.PostAsJsonAsync("/work-items", submission, cancellationToken);
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
+            var body = await SubmitAsync(submission, cancellationToken);
             return body
                 .GetProperty("workItems")
                 .EnumerateArray()
@@ -357,7 +345,7 @@ public sealed class WorkItemCategoryFilterEndpointTests(MongoIntegrationFixture 
                 .ToArray();
         }
 
-        /// <summary>Assign <paramref name="id"/> to <see cref="CallerUserId"/>.</summary>
+        /// <summary>Assign <paramref name="id"/> to <see cref="WorkItemsAppFactory.CallerUserId"/>.</summary>
         public async Task AssignToCallerAsync(Guid id, CancellationToken cancellationToken)
         {
             using var client = CreateClient();
@@ -380,43 +368,14 @@ public sealed class WorkItemCategoryFilterEndpointTests(MongoIntegrationFixture 
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseSetting("WorkItems:SeedOnStartup", "false");
+            base.ConfigureWebHost(builder);
             builder.ConfigureServices(services =>
             {
-                services.UseEphemeralMongoPersistence(fixture, _databaseName);
                 foreach (var type in extraTypes)
                 {
                     services.AddSingleton(type);
                 }
             });
-        }
-
-        protected override void ConfigureClient(HttpClient client)
-        {
-            base.ConfigureClient(client);
-            client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultHeaderName, "test-client");
-            // Submitting and assigning need a caseworker identity.
-            client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultUserIdHeaderName, CallerUserId);
-            client.DefaultRequestHeaders.Add("x-cdp-user-name", "Alice Example");
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                try
-                {
-                    Services
-                        .GetRequiredService<IMongoDbClientFactory>()
-                        .GetClient()
-                        .DropDatabase(_databaseName);
-                }
-                catch
-                {
-                    // Best-effort; the ephemeral mongod dies with the fixture.
-                }
-            }
-            base.Dispose(disposing);
         }
     }
 }

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -27,6 +28,57 @@ public static class WorkItemSeed
     /// break idempotency on existing databases.
     /// </summary>
     private static readonly Guid s_namespaceId = new("c3f3e9c6-2a8e-4f2a-9e6d-7e7f9a1b2c33");
+
+    /// <summary>
+    /// RA-863: the first sequence number of the block seeded submission
+    /// references use (<c>SUB-{yyyy}-9001</c> onwards). The generator
+    /// (<see cref="SubmissionReferenceGenerator"/>) counts up from 1 per year,
+    /// so it reaches this block only after 9,000 real submissions in one
+    /// accreditation year on one local database. Seeding the block rather
+    /// than the low numbers means no counter has to move, and a database
+    /// that already holds real submissions takes the seed items on its next
+    /// boot without any reference being shared.
+    /// </summary>
+    public const long SeededSubmissionSequenceFloor = 9001;
+
+    /// <summary>
+    /// RA-863: as <see cref="SeededSubmissionSequenceFloor"/>, for seeded in-year
+    /// change references (<c>IYC-{code}-{yyyy}-90001</c> onwards). The
+    /// generator (<see cref="InYearChangeReferenceGenerator"/>) reaches it only
+    /// after 90,000 in-year change work items of one code in one year.
+    /// </summary>
+    public const long SeededInYearChangeSequenceFloor = 90_001;
+
+    /// <summary>
+    /// The seeded submission reference <paramref name="ordinal"/> places
+    /// past <see cref="SeededSubmissionSequenceFloor"/> (ordinal 0 is
+    /// <c>SUB-{yyyy}-9001</c>), in the generator's own format.
+    /// </summary>
+    public static string SubmissionReference(int accreditationYear, int ordinal)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{SubmissionReferenceGenerator.Prefix}-{accreditationYear:D4}-{SeededSubmissionSequenceFloor + ordinal:D4}"
+        );
+    }
+
+    /// <summary>
+    /// The seeded in-year change reference <paramref name="ordinal"/> places
+    /// past <see cref="SeededInYearChangeSequenceFloor"/>, in the generator's
+    /// own format (<c>IYC-{code}-{yyyy}-{nnnnn}</c>).
+    /// </summary>
+    public static string InYearChangeReference(string changeTypeCode, int accreditationYear, int ordinal)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(changeTypeCode);
+        ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
+        var sequence = SeededInYearChangeSequenceFloor + ordinal;
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(sequence, InYearChangeReferenceGenerator.MaxSequence, nameof(ordinal));
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{InYearChangeReferenceGenerator.Prefix}-{changeTypeCode}-{accreditationYear:D4}-{sequence:D5}"
+        );
+    }
 
     /// <summary>
     /// Build a stable <see cref="Guid"/> from <paramref name="typeId"/>
