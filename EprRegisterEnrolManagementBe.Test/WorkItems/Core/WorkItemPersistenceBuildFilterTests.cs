@@ -400,19 +400,36 @@ public class WorkItemPersistenceBuildFilterTests
     // ──────────────────────────── Organisation (name or ID) ─────────────────────────────
 
     [Fact]
-    public void OrganisationRendersAsCaseInsensitiveOrAcrossNameAndOperatorOrgId()
+    public void OrganisationRendersAsPartialNameOrWholeOperatorOrgId()
     {
         var doc = Render(new WorkItemQuery(Organisation: "  Acme  "));
 
         var or = doc["$or"].AsBsonArray;
+        // Not all digits, so no org number branch.
         Assert.Equal(2, or.Count);
         var nameRegex = or[0]["payload.organisationName"].AsBsonRegularExpression;
         var idRegex = or[1]["payload.operatorOrganisationId"].AsBsonRegularExpression;
-        // Trimmed, case-insensitive substring (not anchored) on both fields.
+        // Trimmed and case-insensitive: a substring of the name (not
+        // anchored), but the whole operator org id (RA-898).
         Assert.Equal("Acme", nameRegex.Pattern);
         Assert.Equal("i", nameRegex.Options);
-        Assert.Equal("Acme", idRegex.Pattern);
+        Assert.Equal("^Acme$", idRegex.Pattern);
         Assert.Equal("i", idRegex.Options);
+    }
+
+    [Fact]
+    public void DigitsOnlyOrganisationAlsoMatchesTheWholeOrgNumberAsANumberOrString()
+    {
+        var doc = Render(new WorkItemQuery(Organisation: " 522940 "));
+
+        var or = doc["$or"].AsBsonArray;
+        Assert.Equal(3, or.Count);
+        // RA-898: operatorOrgNumber is stored as a number; Mongo's numeric
+        // equality matches it whether Int32, Int64 or Double.
+        Assert.Equal(
+            new BsonArray { new BsonString("522940"), new BsonInt64(522940) },
+            or[2]["payload.operatorOrgNumber"]["$in"].AsBsonArray
+        );
     }
 
     [Fact]

@@ -73,8 +73,11 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Core;
 /// RA-751: free-text needle for the Admin UI's work item search. Matched
 /// case-insensitively as a substring of the work item id,
 /// <c>payload.accreditationId</c>, <c>payload.applicationReference</c> (the
-/// application reference, e.g. <c>AP…</c>), <c>payload.operatorOrganisationId</c> and
-/// <c>payload.organisationName</c>. Separate from <paramref name="Search"/>,
+/// application reference, e.g. <c>AP…</c>) and <c>payload.organisationName</c>;
+/// RA-898: <c>payload.operatorOrganisationId</c> only as a whole value
+/// (case-insensitive) and, when the needle is all digits,
+/// <c>payload.operatorOrgNumber</c> only as a whole value, as in
+/// <paramref name="Organisation"/>. Separate from <paramref name="Search"/>,
 /// which management-fe's Applications page uses with its own narrower match.
 /// Whitespace-only values are ignored.
 /// </param>
@@ -245,8 +248,12 @@ public sealed record WorkItemQuery(
 
     /// <summary>
     /// Trimmed combined "organisation name or ID" needle (RA-324), or
-    /// <c>null</c> if blank/whitespace. Matched against
-    /// <c>payload.organisationName</c> and <c>payload.operatorOrganisationId</c>.
+    /// <c>null</c> if blank/whitespace. RA-898: matches
+    /// <c>payload.organisationName</c> case-insensitively as a substring,
+    /// <c>payload.operatorOrganisationId</c> only as a whole value
+    /// (case-insensitive) and, when the needle is all digits,
+    /// <c>payload.operatorOrgNumber</c> only as a whole value (so 522940
+    /// finds org 522940 but 5229 does not).
     /// </summary>
     public string? NormalisedOrganisation =>
         string.IsNullOrWhiteSpace(Organisation) ? null : Organisation.Trim();
