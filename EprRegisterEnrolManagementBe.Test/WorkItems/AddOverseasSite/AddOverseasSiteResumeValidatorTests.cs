@@ -12,8 +12,99 @@ public sealed class AddOverseasSiteResumeValidatorTests
         Dictionary<string, string?>? site = null,
         IReadOnlyList<AddOverseasSiteInterimSiteChange>? interimSites = null,
         IReadOnlyList<AddOverseasSiteBesFile>? besFiles = null,
-        IReadOnlyList<string>? removedBesFileIds = null
-    ) => new(responder ?? s_responder, DateTime.UtcNow, site, interimSites, besFiles, removedBesFileIds);
+        IReadOnlyList<string>? removedBesFileIds = null,
+        IReadOnlyList<AddOverseasSiteAddedInterimSite>? addedInterimSites = null,
+        IReadOnlyList<AddOverseasSiteRemovedInterimSite>? removedInterimSites = null
+    ) =>
+        new(
+            responder ?? s_responder,
+            DateTime.UtcNow,
+            site,
+            interimSites,
+            besFiles,
+            removedBesFileIds,
+            addedInterimSites,
+            removedInterimSites
+        );
+
+    private static AddOverseasSiteAddedInterimSite Added(
+        Guid? changeId = null,
+        string? siteName = "Valencia Interim",
+        List<string>? operationCodes = null
+    ) =>
+        new(
+            changeId ?? Guid.NewGuid(),
+            new AddOverseasSiteInterimDetails(
+                "Spain",
+                siteName,
+                "1 Calle Mayor",
+                null,
+                "Valencia",
+                null,
+                null,
+                "Ana Lopez",
+                "ana@example.test",
+                "+34 600 000 000",
+                operationCodes ?? ["R12"]
+            )
+        );
+
+    // RA-856 AC02B: an interim site's country and recycling operations can be changed in a response.
+    [Fact]
+    public void A_changed_interim_country_and_operations_are_valid() =>
+        Assert.Null(
+            AddOverseasSiteResumeValidator.Validate(
+                Request(
+                    interimSites:
+                    [
+                        new(7, "I-001", new() { ["country"] = "France", ["operationCodes"] = "R12,R4" }),
+                    ]
+                )
+            )
+        );
+
+    [Fact]
+    public void An_ORSs_own_country_and_operations_stay_locked() =>
+        Assert.Equal(
+            AddOverseasSiteResumeValidator.UnknownSiteFieldMessage,
+            AddOverseasSiteResumeValidator.Validate(Request(site: new() { ["country"] = "France" }))
+        );
+
+    [Fact]
+    public void An_added_interim_site_alone_is_valid() =>
+        Assert.Null(AddOverseasSiteResumeValidator.Validate(Request(addedInterimSites: [Added()])));
+
+    [Fact]
+    public void A_removed_interim_site_alone_is_valid_named_by_id_number_or_change_id()
+    {
+        Assert.Null(AddOverseasSiteResumeValidator.Validate(Request(removedInterimSites: [new(7, null, null)])));
+        Assert.Null(AddOverseasSiteResumeValidator.Validate(Request(removedInterimSites: [new(null, "I-001", null)])));
+        Assert.Null(AddOverseasSiteResumeValidator.Validate(Request(removedInterimSites: [new(null, null, Guid.NewGuid())])));
+    }
+
+    [Fact]
+    public void A_removed_interim_site_must_be_identified() =>
+        Assert.Equal(
+            AddOverseasSiteResumeValidator.RemovedInterimSiteNotIdentifiedMessage,
+            AddOverseasSiteResumeValidator.Validate(Request(removedInterimSites: [new(null, " ", null)]))
+        );
+
+    [Fact]
+    public void An_added_interim_site_needs_every_required_detail_and_a_recycling_operation()
+    {
+        Assert.Equal(
+            AddOverseasSiteResumeValidator.AddedInterimSiteInvalidMessage,
+            AddOverseasSiteResumeValidator.Validate(Request(addedInterimSites: [Added(siteName: " ")]))
+        );
+        Assert.Equal(
+            AddOverseasSiteResumeValidator.AddedInterimSiteInvalidMessage,
+            AddOverseasSiteResumeValidator.Validate(Request(addedInterimSites: [Added(operationCodes: [])]))
+        );
+        Assert.Equal(
+            AddOverseasSiteResumeValidator.AddedInterimSiteInvalidMessage,
+            AddOverseasSiteResumeValidator.Validate(Request(addedInterimSites: [new(null, new AddOverseasSiteInterimDetails(null, null, null, null, null, null, null, null, null, null, null))]))
+        );
+    }
 
     private static AddOverseasSiteBesFile BesFile(string? fileId = "f-1", string? s3Key = "bes/f-1.pdf") =>
         new(fileId, "evidence.pdf", "application/pdf", s3Key, "bucket", "2026-01-01", "2027-01-01");
@@ -101,9 +192,8 @@ public sealed class AddOverseasSiteResumeValidatorTests
             AddOverseasSiteResumeValidator.Validate(Request(site: new() { [field] = "x" }))
         );
 
+    // RA-856 AC02B: an interim site's country and operations are no longer locked; its rejected loads never apply.
     [Theory]
-    [InlineData("country")]
-    [InlineData("operationCodes")]
     [InlineData("rejectedLoadsArrangements")]
     public void A_locked_interim_site_field_is_refused(string field) =>
         Assert.Equal(
