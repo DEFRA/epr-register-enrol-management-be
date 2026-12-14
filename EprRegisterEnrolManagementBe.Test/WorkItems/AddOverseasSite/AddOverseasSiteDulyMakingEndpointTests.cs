@@ -160,51 +160,19 @@ public sealed class AddOverseasSiteDulyMakingEndpointTests(MongoIntegrationFixtu
     }
 
     [Fact]
-    public async Task Duly_make_details_list_every_work_item_from_the_same_submission_with_their_current_status()
+    public async Task Duly_make_details_do_not_list_the_other_work_items_from_the_same_submission()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, "related-1", siteCount: 3, ct);
-        await factory.SubmitAsync(client, "related-other-submission", siteCount: 2, ct);
-        var dulyMade = await PostDulyMakeAsync(client, ids[1], PaymentDate.ToString("yyyy-MM-dd"), ct);
-        Assert.Equal(HttpStatusCode.OK, dulyMade.StatusCode);
 
         var details = await client.GetFromJsonAsync<JsonElement>($"/work-items/{ids[0]}/duly-make", ct);
 
-        var related = details.GetProperty("relatedWorkItems").EnumerateArray().ToList();
-        // User decision 2026-11-18: the item asked about is listed too, in reference order.
-        Assert.Equal(
-            [
-                (ids[0], "IYC-ORS-2026-00001", "Overseas site 1", "ORS-001", "submitted"),
-                (ids[1], "IYC-ORS-2026-00002", "Overseas site 2", "ORS-002", "duly-made"),
-                (ids[2], "IYC-ORS-2026-00003", "Overseas site 3", "ORS-003", "submitted"),
-            ],
-            related.Select(r =>
-                (
-                    r.GetProperty("id").GetGuid(),
-                    r.GetProperty("applicationReference").GetString(),
-                    r.GetProperty("siteName").GetString(),
-                    r.GetProperty("orsId").GetString(),
-                    r.GetProperty("stateId").GetString()
-                )
-            )
-        );
-        Assert.All(related, r => Assert.Equal("add-overseas-site", r.GetProperty("typeId").GetString()));
-        Assert.All(related, r => Assert.Equal(SiteChargePence, r.GetProperty("chargePence").GetInt32()));
-    }
-
-    [Fact]
-    public async Task Duly_make_details_list_only_the_work_item_itself_for_a_single_site_submission()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await using var factory = new OverseasSiteAppFactory(fixture);
-        using var client = factory.CreateClient();
-        var ids = await factory.SubmitAsync(client, "related-single", siteCount: 1, ct);
-
-        var details = await client.GetFromJsonAsync<JsonElement>($"/work-items/{ids[0]}/duly-make", ct);
-
-        var related = Assert.Single(details.GetProperty("relatedWorkItems").EnumerateArray());
-        Assert.Equal(ids[0], related.GetProperty("id").GetGuid());
+        // RA-893: the Duly make page no longer shows the submission's other requests (the Related change
+        // requests tab does), and its charge and payment date are this work item's own.
+        Assert.False(details.TryGetProperty("relatedWorkItems", out _));
+        Assert.Equal(SiteChargePence, details.GetProperty("chargePence").GetInt32());
+        Assert.True(details.GetProperty("takesPaymentDate").GetBoolean());
     }
 }

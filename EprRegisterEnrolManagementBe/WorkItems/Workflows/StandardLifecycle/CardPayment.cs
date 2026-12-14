@@ -183,7 +183,8 @@ internal sealed class CardPaymentService(
                 );
 
         // Paid in full means this work item's own charge: once a card payment is recorded, duly making asks for no
-        // payment date, so a payment of any other amount (or one whose charge can't be read) is refused.
+        // payment date, so a payment of any other amount is refused. RA-893: a work item with no charge recorded
+        // takes no payment date, so it was refused as not charged above.
         var charge = strategy.ReadChargePence(workItem);
         return charge == details.AmountPence
             ? null

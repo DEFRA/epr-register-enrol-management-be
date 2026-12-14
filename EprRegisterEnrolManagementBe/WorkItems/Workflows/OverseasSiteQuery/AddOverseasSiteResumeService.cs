@@ -33,7 +33,8 @@ internal sealed record AddOverseasSiteResumeRequest(
 internal sealed record AddOverseasSiteResponder(string? FullName, string? Email, string? Role);
 
 /// <summary>
-/// One interim site's changed values, matched on <c>siteNumber</c> (or, failing that, <c>siteId</c>). RA-667: an
+/// One interim site's changed values, matched on <c>siteId</c> when both sides have one, otherwise on
+/// <c>siteNumber</c> (RA-872; see <see cref="AddOverseasSiteResumeService"/>). RA-667: an
 /// interim site the request adds has neither until it is granted, so it is matched on <c>changeId</c>, the id of its
 /// <c>add</c> entry in <c>site.interimSiteChanges</c>, and its changes go onto that entry's <c>proposed</c> details.
 /// An existing interim site the request changes is answered as the request leaves it, so its changes go onto the
@@ -671,27 +672,26 @@ internal sealed class AddOverseasSiteResumeService(
         var merged = fresh.ToList();
         foreach (var entry in (prior ?? new BsonArray()).OfType<BsonDocument>())
         {
-            var siteNumber = entry.GetValue("siteNumber", BsonNull.Value) is { IsString: true } n ? n.AsString : null;
-            var siteId = entry.GetValue(SiteIdField, BsonNull.Value) is { IsInt32: true } i ? i.AsInt32 : (int?)null;
-            var changeId = ReadGuid(entry, "changeId");
-            var existing = merged.FindIndex(c => c.SiteNumber == siteNumber && c.SiteId == siteId && c.ChangeId == changeId);
-            var changes = MergeChanges(
-                entry.GetValue("changes", null) as BsonDocument,
-                existing >= 0 ? merged[existing].Changes : []
-            );
-            var combined = new InterimSiteChange(siteId, siteNumber, changes, changeId);
+            var earlier = new InterimSiteChange(SiteIdOf(entry), SiteNumberOf(entry), [], ReadGuid(entry, "changeId"));
+            var existing = merged.FindIndex(c => SameAnswer(c, earlier));
+            var priorChanges = entry.GetValue("changes", null) as BsonDocument;
+            // A later answer to the same site keeps its own identity and each field's original "from".
             if (existing >= 0)
             {
-                merged[existing] = combined;
+                merged[existing] = merged[existing] with { Changes = MergeChanges(priorChanges, merged[existing].Changes) };
             }
             else
             {
-                merged.Add(combined);
+                merged.Add(earlier with { Changes = MergeChanges(priorChanges, []) });
             }
         }
 
         return merged;
     }
+
+    private static bool SameAnswer(InterimSiteChange a, InterimSiteChange b) =>
+        a.ChangeId == b.ChangeId
+        && (a.ChangeId is not null || SameInterimSite(a.SiteId, a.SiteNumber, b.SiteId, b.SiteNumber));
 
     /// <summary>The <c>fileId</c>s on the response stamped earlier this query round: the only files a replay may remove.</summary>
     private static HashSet<string> StampedBesFileIds(BsonDocument? stampedResponse)
@@ -800,9 +800,8 @@ internal sealed class AddOverseasSiteResumeService(
 
         foreach (var change in requested ?? [])
         {
-            var target = change.ChangeId is { } changeId
-                ? AddedInterimSite(site, changeId)
-                : RequestedInterimSite(site, interimSites?.OfType<BsonDocument>().FirstOrDefault(i => Matches(i, change)));
+            var interim = change.ChangeId is null ? FindInterimSite(interimSites, change) : null;
+            var target = change.ChangeId is { } changeId ? AddedInterimSite(site, changeId) : RequestedInterimSite(site, interim);
             if (target is null)
             {
                 unmatched.Add(
@@ -814,8 +813,14 @@ internal sealed class AddOverseasSiteResumeService(
                 continue;
             }
 
+            // RA-872: recorded under this item's own id and number, which a response can name differently.
             applied.Add(
-                new InterimSiteChange(change.SiteId, change.SiteNumber, ApplyChanges(target, change.Changes), change.ChangeId)
+                new InterimSiteChange(
+                    SiteIdOf(interim) ?? change.SiteId,
+                    SiteNumberOf(interim) ?? change.SiteNumber,
+                    ApplyChanges(target, change.Changes),
+                    change.ChangeId
+                )
             );
         }
 
@@ -864,24 +869,31 @@ internal sealed class AddOverseasSiteResumeService(
             _ => null,
         };
 
-    // Matched on the interim site number, which the operator journey and
-    // caseworkers see; the numeric id is the fallback for a payload without one.
-    private static bool Matches(BsonDocument interim, AddOverseasSiteInterimSiteChange change)
+    // The whole list is searched by id before any number is tried, so a legacy site with no id and the same number,
+    // listed first, cannot take a change meant for the site that holds the id.
+    private static BsonDocument? FindInterimSite(BsonArray? interimSites, AddOverseasSiteInterimSiteChange change)
     {
-        if (
-            !string.IsNullOrWhiteSpace(change.SiteNumber)
-            && interim.TryGetValue("siteNumber", out var number)
-            && number.IsString
-        )
-        {
-            return string.Equals(number.AsString, change.SiteNumber, StringComparison.OrdinalIgnoreCase);
-        }
-
-        return change.SiteId is { } id
-            && interim.TryGetValue(SiteIdField, out var siteId)
-            && siteId.IsNumeric
-            && siteId.ToInt64() == id;
+        var sites = interimSites?.OfType<BsonDocument>().ToList() ?? [];
+        return (change.SiteId is { } id ? sites.Find(i => SiteIdOf(i) == id) : null) ?? sites.Find(i => Matches(i, change));
     }
+
+    private static bool Matches(BsonDocument interim, AddOverseasSiteInterimSiteChange change) =>
+        SameInterimSite(change.SiteId, change.SiteNumber, SiteIdOf(interim), SiteNumberOf(interim));
+
+    // One interim site: the same id when both have one, otherwise the same number (in any case). RA-872: the id never
+    // changes, but the domain model migration can renumber a site (SN-0101 becomes 001), so a response can name it by
+    // a number this item has never held.
+    private static bool SameInterimSite(int? siteId, string? siteNumber, int? otherSiteId, string? otherSiteNumber) =>
+        siteId is { } id && otherSiteId is { } otherId
+            ? id == otherId
+            : !string.IsNullOrWhiteSpace(siteNumber)
+                && string.Equals(siteNumber, otherSiteNumber, StringComparison.OrdinalIgnoreCase);
+
+    private static int? SiteIdOf(BsonDocument? interim) =>
+        interim?.GetValue(SiteIdField, BsonNull.Value) is { IsNumeric: true } id ? id.ToInt32() : null;
+
+    private static string? SiteNumberOf(BsonDocument? interim) =>
+        interim?.GetValue("siteNumber", BsonNull.Value) is { IsString: true } number ? number.AsString : null;
 
     private async Task<WorkItemActionResult?> StampAsync(
         Guid workItemId,
