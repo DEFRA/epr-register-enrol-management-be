@@ -93,16 +93,31 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
     }
 
     // RA-898: an organisation id (the ReEx operatorOrganisationId or the org
-    // number regulators see on cases) matches only as a whole.
+    // number regulators see on cases) matches only as a whole, but the
+    // application reference still matches partially. An application's AP…
+    // reference embeds the zero-padded org number (ApplicationReferenceGenerator),
+    // so part of an org number can still find it through the reference; an
+    // in-year change's IYC-… reference does not embed it.
     private async Task SeedOrganisationIdsAsync()
     {
         await SeedAsync(
-            "Target",
+            "Application",
             new BsonDocument
             {
                 ["operatorOrganisationId"] = "6650a1b2c3d4e5f6a7b8c9d0",
                 ["operatorOrgNumber"] = new BsonInt32(522940),
+                ["applicationReference"] = "AP27EA5229401AAPL",
             }
+        );
+        await SeedAsync(
+            "In-year change",
+            new BsonDocument
+            {
+                ["operatorOrganisationId"] = "6650a1b2c3d4e5f6a7b8c9d0",
+                ["operatorOrgNumber"] = new BsonInt32(522940),
+                ["applicationReference"] = "IYC-ORS-2027-00021",
+            },
+            typeId: "add-overseas-site"
         );
         await SeedAsync(
             "Other",
@@ -110,6 +125,7 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
             {
                 ["operatorOrganisationId"] = "6650a1b2c3d4e5f6a7b8c9d1",
                 ["operatorOrgNumber"] = new BsonInt32(500500),
+                ["applicationReference"] = "AP27EA5005002BBGL",
             }
         );
     }
@@ -121,7 +137,7 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
     {
         await SeedOrganisationIdsAsync();
 
-        Assert.Equal(["Target"], await NamesMatchingAsync(new WorkItemQuery(Q: q)));
+        Assert.Equal(["Application", "In-year change"], await NamesMatchingAsync(new WorkItemQuery(Q: q)));
     }
 
     [Fact]
@@ -137,15 +153,17 @@ public sealed class WorkItemAdminSearchMongoIntegrationTests : IAsyncDisposable
     {
         await SeedOrganisationIdsAsync();
 
-        Assert.Equal(["Target"], await NamesMatchingAsync(new WorkItemQuery(Q: "522940")));
+        Assert.Equal(["Application", "In-year change"], await NamesMatchingAsync(new WorkItemQuery(Q: "522940")));
     }
 
     [Fact]
-    public async Task Q_does_not_match_part_of_the_org_number()
+    public async Task Q_matches_part_of_the_org_number_only_through_an_application_reference_that_embeds_it()
     {
         await SeedOrganisationIdsAsync();
 
-        Assert.Empty(await NamesMatchingAsync(new WorkItemQuery(Q: "5229")));
+        // "In-year change" has org number 522940 but an IYC-… reference, so it
+        // shows operatorOrgNumber itself is not matched partially.
+        Assert.Equal(["Application"], await NamesMatchingAsync(new WorkItemQuery(Q: "5229")));
     }
 
     [Fact]

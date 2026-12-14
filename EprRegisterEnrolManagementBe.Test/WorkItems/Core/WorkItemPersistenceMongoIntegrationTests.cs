@@ -885,22 +885,48 @@ public sealed class WorkItemPersistenceMongoIntegrationTests : IAsyncDisposable,
         Assert.Empty(await OrganisationMatchesAsync(organisation));
     }
 
+    public enum OrgNumberStorage
+    {
+        Int64,
+        Double,
+        String,
+    }
+
     [Theory]
-    [InlineData("long")]
-    [InlineData("double")]
-    [InlineData("string")]
-    public async Task QueryAsync_organisation_filter_matches_an_org_number_stored_as_another_type(string storedAs)
+    [InlineData(OrgNumberStorage.Int64)]
+    [InlineData(OrgNumberStorage.Double)]
+    [InlineData(OrgNumberStorage.String)]
+    public async Task QueryAsync_organisation_filter_matches_an_org_number_stored_as_another_type(
+        OrgNumberStorage storedAs
+    )
     {
         BsonValue orgNumber = storedAs switch
         {
-            "long" => new BsonInt64(522940),
-            "double" => new BsonDouble(522940),
-            _ => new BsonString("522940"),
+            OrgNumberStorage.Int64 => new BsonInt64(522940),
+            OrgNumberStorage.Double => new BsonDouble(522940),
+            OrgNumberStorage.String => new BsonString("522940"),
+            _ => throw new ArgumentOutOfRangeException(nameof(storedAs), storedAs, null),
         };
         await SeedAsync("Acme Recycling", operatorOrgNumber: orgNumber);
         await SeedAsync("Beta Metals", operatorOrgNumber: new BsonInt32(500500));
 
         Assert.Equal(["Acme Recycling"], await OrganisationMatchesAsync("522940"));
+    }
+
+    // RA-898 AC1: 522940 returns every application of that org, however
+    // each one stored its org number.
+    [Fact]
+    public async Task QueryAsync_organisation_filter_returns_every_application_of_the_org_number()
+    {
+        await SeedAsync("Acme Recycling Int32", operatorOrgNumber: new BsonInt32(522940), submittedMinutesAgo: 2);
+        await SeedAsync("Acme Recycling Int64", operatorOrgNumber: new BsonInt64(522940), submittedMinutesAgo: 1);
+        await SeedAsync("Acme Recycling Double", operatorOrgNumber: new BsonDouble(522940));
+        await SeedAsync("Beta Metals", operatorOrgNumber: new BsonInt32(500500), submittedMinutesAgo: 3);
+
+        Assert.Equal(
+            ["Acme Recycling Double", "Acme Recycling Int64", "Acme Recycling Int32"],
+            await OrganisationMatchesAsync("522940")
+        );
     }
 
     [Theory]
