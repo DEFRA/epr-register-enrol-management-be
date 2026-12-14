@@ -17,6 +17,7 @@ using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx.Http;
 using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
@@ -246,6 +247,7 @@ static void ConfigureWorkItems(WebApplicationBuilder builder)
     services.AddWorkItemModule<UpdateOverseasSiteModule>(builder.Configuration);
     services.AddWorkItemModule<AddNewOverseasSiteModule>(builder.Configuration);
     services.AddWorkItemModule<WithdrawOverseasSiteModule>(builder.Configuration);
+    services.AddWorkItemModule<TonnageBandUpgradeModule>(builder.Configuration);
     services.AddHostedService<SlaBreachBackgroundService>();
     services.AddHostedService<ArchiveBackgroundService>();
 

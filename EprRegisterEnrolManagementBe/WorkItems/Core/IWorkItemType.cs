@@ -97,6 +97,18 @@ public interface IWorkItemType : IWorkItemTemplate
         RequiredSubmissionFields;
 
     /// <summary>
+    /// RA-497: why a submission of this type that is not split per site
+    /// (<see cref="SplitsSubmissionPerSite"/> false) cannot be accepted, or
+    /// <c>null</c> when it can. <see cref="WorkItemService.SubmitAsync"/> runs
+    /// it after the replay check and before any reference is allocated, and
+    /// refuses a failing payload with a 400. Defaults to <c>null</c>: a type
+    /// that declares nothing (re-accreditation) is not checked, as before. A
+    /// split type's payload is checked by <see cref="SubmissionPayload.Validate"/>
+    /// instead.
+    /// </summary>
+    SubmissionPayloadError? ValidateSubmissionPayload(MongoDB.Bson.BsonDocument payload) => null;
+
+    /// <summary>
     /// Stable identifier for the current shape of this type's templates and
     /// Bump this whenever a change to <see cref="States"/> or
     /// <see cref="Transitions"/> would render historical work items

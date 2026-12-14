@@ -200,6 +200,10 @@ and `WorkItemReferenceGenerator` picks one from the type's
   (RA-681). That only fills a missing flag. From RA-683 an update may also be of a
   registered ORS (`selected` false, no accreditation application id, uncharged);
   only a withdrawal stays approved-only.
+- **Tonnage band upgrade (RA-497).** The `upgrade-tonnage-band` type
+  (`WorkItems/TonnageBandUpgrade/`) sets `"TON"`, a series of its own:
+  `IYC-TON-{yyyy}-{seq:D4}`. It is not split per site, so each request is one
+  work item (see [Tonnage band upgrade](#tonnage-band-upgrade-ra-497-ra-499-ra-838)).
 - **Decided on RA-682 (26 Nov 2026): the ORS update shares the `ORS` code.**
   Adds and updates are both ORS changes and take numbers from one
   `IYC-ORS-{yyyy}` counter. The reference identifies the ORS change; whether it
@@ -341,17 +345,17 @@ That is still a module-only change.
 The work item type definition (`IWorkItemType`) is the single place a case
 type is configured. Every setting is code, not runtime data:
 
-| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New ORS (`add-new-overseas-site`, RA-659; approved, RA-667) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` | `"New registered ORS"` |
-| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` |
-| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) | `"ORS"` (shared) |
-| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` |
-| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn | the default: a new ORS on a registration is registered |
-| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) |
-| Required fields for one site | `RequiredSiteSubmissionFields(site)` (RA-667) | `RequiredSubmissionFields` | the default | the default | the default | the default | `ChargedRequiredFields` when the site is `selected` (a "New approved ORS", charged £328.00), otherwise the uncharged fields |
-| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` |
-| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` | `v1` |
+| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New ORS (`add-new-overseas-site`, RA-659; approved, RA-667) | Tonnage band upgrade (`upgrade-tonnage-band`, RA-497) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` | `"New registered ORS"` | `"Upgrade tonnage"` |
+| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` |
+| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) | `"ORS"` (shared) | `"TON"` (its own series) |
+| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` | `false`: one work item per request |
+| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn | the default: a new ORS on a registration is registered | the default (unused: no sites) |
+| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) | the default, checked by its own `ValidateSubmissionPayload` (see [Tonnage band upgrade](#tonnage-band-upgrade-ra-497-ra-499-ra-838)) |
+| Required fields for one site | `RequiredSiteSubmissionFields(site)` (RA-667) | `RequiredSubmissionFields` | the default | the default | the default | the default | `ChargedRequiredFields` when the site is `selected` (a "New approved ORS", charged £328.00), otherwise the uncharged fields | the default (unused) |
+| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` | the same rules under `standard-upgrade-tonnage-band` |
+| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` | `v1` | `v1` |
 
 - **Required submission fields** leave out `paymentReference` only for a type
   that is never charged. Its submission may leave `paymentReference` out, and its work
@@ -617,6 +621,63 @@ type is configured. Every setting is code, not runtime data:
   version to `v2`, writes only `TemplateSnapshot` and `TemplateVersion`, and
   skips an item with no caller-invocable `withdraw*` declaration. Management-fe
   registers its add-ORS detail template for both versions.
+
+### Tonnage band upgrade (RA-497, RA-499, RA-838)
+
+`WorkItems/TonnageBandUpgrade/`: an operator's request to move an Approved
+accreditation to a higher tonnage band during the year. Type id
+`upgrade-tonnage-band` (management-fe's `tonnage-band-upgrade` filter maps to
+it), display name "Upgrade tonnage", category `in-year-change`, code `TON`
+(`IYC-TON-{yyyy}-{seq:D4}`, a series of its own), template `v1`, workflow
+`standard-upgrade-tonnage-band` (`StandardWorkflow.WithdrawNotCallerInvocable`).
+
+**Submission contract.** The operator backend posts one request as
+`POST /work-items` with `typeId: "upgrade-tonnage-band"`. The type is not split
+per site, so the payload has no `sites[]` and one request is one work item.
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `operatorRequestId` | yes | Replay key: a re-send is an idempotent replay (`X-Idempotent-Replay: true`, the same work item, no number used). The (`operatorRequestId`, `site.siteId`) unique index holds it with `site.siteId` null. |
+| `operatorOrganisationId`, `organisationName`, `material` | yes | Non-blank strings, as the ORS types. |
+| `paymentReference` | yes | The operator's bank payment reference; kept on the work item (it is charged). |
+| `accreditationYear` | yes | A 4-digit whole number; the year of both references. |
+| `chargePence` | yes | Top level (there is no site): a whole number, 0 or more. Band fee difference plus the admin fee. Duly making takes a payment date when it is above 0, and `POST /work-items/{id}/card-payment` accepts a payment of exactly this amount. |
+| `tonnageBand` | yes | `{ "fromBand", "toBand" }`, each a PlannedTonnageBand name: `UpTo500`, `UpTo5000`, `UpTo10000`, `Over10000`. `toBand` must be higher than `fromBand`. |
+| `nation` | no (send it) | Routing and the list's nation filter, as the ORS types. |
+| `accreditationReference` | no (send it) | The accreditation number: the case header and the `accreditationNumber` filter. |
+| `accreditationApplicationId` | no (send it) | The Accreditation summary tab reads it from the top level, as there is no site. Without it the tab is `404`. |
+| `registrationId`, `registrationReference`, `wasteProcessingType`, `operatorOrgNumber`, `submittedBy` | no (send them) | As `BuildChangeRequestPayload` sends them for ORS: the card, header, filters and audit read them. |
+
+A payload that fails these checks is `400` ProblemDetails (title `Invalid
+request`, `detail` naming the field, for example `payload.tonnageBand.toBand
+must be higher than fromBand.`) before anything is allocated or written. A
+`tonnageBand` problem also carries `errorCode: invalid-tonnage-band`; a
+missing or malformed standard field has no `errorCode`, as for the ORS types.
+The check is the type's own `IWorkItemType.ValidateSubmissionPayload`, which
+`WorkItemService.SubmitAsync` runs after the replay check: the framework's
+`SubmissionPayload.Validate` needs `sites[]`, so it runs only for split types.
+A type that declares no check (re-accreditation) is unchanged.
+
+**Response.** `201 Created` with `Location: /work-items/{id}` and the work
+item (`WorkItemResponse`), not the split `{ submissionReference, workItems }`
+shape: read `id`, `payload.submissionReference` (`SUB-{yyyy}-{seq:D4}`) and
+`payload.applicationReference` (`IYC-TON-{yyyy}-{seq:D4}`). The stored
+payload is the request as sent plus `submissionReference`, `submissionSize: 1`,
+`applicationReference` and `paymentReference`.
+
+**Lifecycle** (`TonnageBandUpgradeLifecycleStrategy`): the Standard lifecycle
+through the shared routes, pushing to the change-request status route. The
+charge is the top-level `chargePence`, so duly making asks for a payment date
+(or takes a recorded card payment's) as add-ORS does, and the SLA is the usual
+12 weeks. As the ORS update, the caseworker enters no valid-from date
+(`TakesEffectiveDate` false, `change-valid-from` is `400 wrong-work-item-type`):
+the confirm-contact push to Approved carries `effectiveDate`, the UK date of
+the approval's determination, and a push to Rejected carries none. The operator
+backend applies the band when it receives the Approved push (Granted). It
+cannot be queried (`POST /work-items/{id}/query` is `400`: it is not an
+`OverseasSiteQueryTypes` type). `GET /work-items/{id}/related-work-items` lists
+the item itself, with `siteName`, `orsId` and `selected` null and its own
+`chargePence`.
 
 ### Add-ORS query and response (RA-698)
 
@@ -1219,6 +1280,13 @@ counter has to move. A database that already holds real submissions also
 takes the new seed items on its next boot without any reference being
 shared, so these items need no volume reset. Seeded `operatorRequestId`s
 start with `seed-`, so a real request can never replay onto one.
+
+The tonnage band upgrade module (RA-497) registers its own
+`TonnageBandUpgradeSeeder`: three 2026 requests (England, Wales, Scotland;
+reprocessors and an exporter), each one `submitted` work item with no site, as
+`WorkItemService.SubmitAsync` stores one. Its submission references start
+`SubmissionOrdinalOffset` (100) places into the seed block (`SUB-{yyyy}-9101`),
+clear of the ORS seed's, and its references start at `IYC-TON-{yyyy}-9001`.
 
 ### End-to-end test fixtures (RA-000): reset, not insert
 
