@@ -49,7 +49,7 @@ internal abstract class OverseasSiteQuerySnapshotMigrationBase(string typeId, st
     protected override bool NeedsMigration(WorkItem workItem) =>
         workItem.TemplateSnapshot is { } snapshot
         && (
-            !string.Equals(snapshot.TemplateVersion, targetVersion, StringComparison.Ordinal)
+            IsBefore(snapshot.TemplateVersion, targetVersion)
             || snapshot.Transitions.Any(IsCallerInvocableBespokeOrWithdraw)
             || s_queryTransitions.Any(t => !HasTransition(snapshot, t))
         );
@@ -63,13 +63,32 @@ internal abstract class OverseasSiteQuerySnapshotMigrationBase(string typeId, st
             .ToList();
         transitions.AddRange(s_queryTransitions.Where(t => !HasTransition(snapshot, t)));
 
+        // RA-884: a snapshot already past the target (a later version has
+        // added rules since) keeps its own version.
+        var version = IsBefore(snapshot.TemplateVersion, targetVersion) ? targetVersion : snapshot.TemplateVersion;
         workItem.TemplateSnapshot = new WorkItemTemplateSnapshot
         {
-            TemplateVersion = targetVersion,
+            TemplateVersion = version,
             States = snapshot.States,
             Transitions = transitions,
         };
-        workItem.TemplateVersion = targetVersion;
+        workItem.TemplateVersion = version;
+    }
+
+    /// <summary>
+    /// RA-884: whether <paramref name="version"/> ("v&lt;n&gt;") is older than
+    /// <paramref name="target"/>. A later version must not be taken back to
+    /// the target: the type has since moved on (RA-884 added rules at the next
+    /// version). An unreadable version is treated as older, as before.
+    /// </summary>
+    internal static bool IsBefore(string? version, string target) =>
+        !(TryReadVersion(version, out var current) && TryReadVersion(target, out var wanted) && current >= wanted);
+
+    private static bool TryReadVersion(string? version, out int number)
+    {
+        number = 0;
+        return version is { Length: > 1 } && (version[0] == 'v' || version[0] == 'V')
+            && int.TryParse(version.AsSpan(1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number);
     }
 
     private static bool HasTransition(WorkItemTemplateSnapshot snapshot, WorkItemTransition expected) =>

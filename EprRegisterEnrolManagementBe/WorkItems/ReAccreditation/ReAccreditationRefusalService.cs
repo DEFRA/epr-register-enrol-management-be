@@ -57,14 +57,18 @@ internal sealed class ReAccreditationRefusalService(
             ),
             workItem => ValidateStepOneTarget(workItemId, workItem),
             (workItem, now) =>
+            {
+                var details = new Dictionary<string, string?> { ["outcome"] = ReAccreditationType.RejectedStateId };
+                StandardQueriedOrigin.FlagQueryOpen(workItem, details);
                 StandardLifecycleAudit.Append(
                     workItem,
                     "determination-made",
                     "Determination made: Refused",
                     user,
                     now.UtcDateTime,
-                    new() { ["outcome"] = ReAccreditationType.RejectedStateId }
-                ),
+                    details
+                );
+            },
             _timeProvider.GetUtcNow(),
             cancellationToken
         );

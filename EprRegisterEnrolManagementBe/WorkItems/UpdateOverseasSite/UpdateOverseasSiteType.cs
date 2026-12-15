@@ -27,5 +27,9 @@ internal sealed class UpdateOverseasSiteType()
     /// </summary>
     public const string QueryTemplateVersion = "v2";
 
-    public override string TemplateVersion => QueryTemplateVersion;
+    /// <summary>
+    /// RA-884: v3 declares the duly make whilst queried and the query close for a determination;
+    /// <see cref="UpdateOverseasSiteQueryDeterminationSnapshotMigration"/> brings older snapshots onto it.
+    /// </summary>
+    public override string TemplateVersion => "v3";
 }

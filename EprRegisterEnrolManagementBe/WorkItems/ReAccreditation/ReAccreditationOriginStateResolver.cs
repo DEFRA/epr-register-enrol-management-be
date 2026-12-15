@@ -25,9 +25,10 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// <see cref="WorkItemResponse.OriginStateId"/> as a pure read projection and
 /// gates nothing.
 ///
-/// Scope is deliberately narrow. <c>queried</c> is left alone: an application
-/// still awaiting a response from the operator has not been resubmitted, so
-/// there is nothing to route onwards yet.
+/// RA-884: <c>queried</c> is answered too. A determination (or a duly make)
+/// may now be made whilst a query is open, so the frontend needs the stage
+/// the query was raised from (<see cref="StandardQueriedOrigin"/>): Duly make
+/// before duly making, Make determination after. Every other state abstains.
 /// </summary>
 internal sealed class ReAccreditationOriginStateResolver : IWorkItemOriginStateResolver
 {
@@ -38,16 +39,23 @@ internal sealed class ReAccreditationOriginStateResolver : IWorkItemOriginStateR
         ArgumentNullException.ThrowIfNull(workItem);
         ArgumentNullException.ThrowIfNull(template);
 
-        // Abstain for every state other than the waypoint — including
-        // 'queried' — so the engine falls back to the item's own state and
-        // this resolver stays invisible outside the one case it exists for.
+        // Abstain for every state other than the waypoint and (RA-884)
+        // 'queried', so the engine falls back to the item's own state and
+        // this resolver stays invisible outside the cases it exists for.
         // The type half of this check is now redundant with the engine's own
         // TypeId scoping, but is kept as defence in depth: this method is
         // public and exercised directly by unit tests.
-        if (
-            !string.Equals(workItem.TypeId, ReAccreditationType.Id, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(workItem.StateId, StandardUpdatedOrigin.StateId, StringComparison.OrdinalIgnoreCase)
-        )
+        if (!string.Equals(workItem.TypeId, ReAccreditationType.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (string.Equals(workItem.StateId, StandardQueryActions.QueriedStateId, StringComparison.OrdinalIgnoreCase))
+        {
+            return StandardQueriedOrigin.ResolveOriginStateId(workItem);
+        }
+
+        if (!string.Equals(workItem.StateId, StandardUpdatedOrigin.StateId, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }

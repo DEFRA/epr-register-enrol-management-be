@@ -51,11 +51,42 @@ internal class StandardDecisionPush(
     /// (<see cref="WorkItemEngineRules.ResolveTemplate"/>); it supplies the
     /// pushed state's label.
     /// </summary>
-    public async Task<Delivery> PushAsync(
+    public Task<Delivery> PushAsync(
         WorkItem workItem,
         IWorkItemTemplate? template,
         IOperatorJourneyPush? target,
         StandardConfirmContactStep step,
+        PushDetails details,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken
+    )
+    {
+        var (_, fromStateId, toStateId, actionId) = step;
+        return PushAsync(
+            workItem,
+            template,
+            target,
+            new PushedMove(fromStateId, toStateId, actionId),
+            details,
+            user,
+            cancellationToken
+        );
+    }
+
+    /// <summary>The move a push reports: where from, where to, and by which action.</summary>
+    public readonly record struct PushedMove(string FromStateId, string ToStateId, string ActionId);
+
+    /// <summary>
+    /// As the confirm-contact push, for any <paramref name="move"/>. RA-884: the
+    /// close of an open query by a determination is pushed this way, before
+    /// the close is written, so the operator journey has closed its query
+    /// before the outcome is ever pushed at confirm contact.
+    /// </summary>
+    public async Task<Delivery> PushAsync(
+        WorkItem workItem,
+        IWorkItemTemplate? template,
+        IOperatorJourneyPush? target,
+        PushedMove move,
         PushDetails details,
         ClaimsPrincipal user,
         CancellationToken cancellationToken
@@ -67,7 +98,7 @@ internal class StandardDecisionPush(
         }
 
         var correlationId = Guid.NewGuid();
-        var (_, fromStateId, toStateId, actionId) = step;
+        var (fromStateId, toStateId, actionId) = move;
         var change = new OperatorJourneyStatusChange(
             workItem.Id,
             correlationId,

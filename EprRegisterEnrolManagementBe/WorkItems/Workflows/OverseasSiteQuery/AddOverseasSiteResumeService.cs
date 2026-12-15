@@ -417,7 +417,10 @@ internal sealed class AddOverseasSiteResumeService(
         // to once the resume has landed.
         var queryEntry = FindQueryEntry(workItem);
 
-        var resumeActionId = StandardQueryActions.ResolveResumeActionId(queryEntry?.Details.GetValueOrDefault("actionId"));
+        // RA-884: read as the query now stands (duly made whilst queried: resume-during-duly-made).
+        var resumeActionId = StandardQueryActions.ResolveResumeActionId(
+            StandardQueriedOrigin.EffectiveQueryActionId(workItem, queryEntry)
+        );
         if (queryEntry is null || resumeActionId is null)
         {
             return WorkItemActionResult.Failure(

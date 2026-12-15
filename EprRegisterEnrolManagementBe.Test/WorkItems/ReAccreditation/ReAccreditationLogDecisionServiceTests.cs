@@ -292,6 +292,46 @@ public class ReAccreditationLogDecisionServiceTests
             .RecordRefusedDeterminationAsync(default, default!, ct);
     }
 
+    /// <summary>
+    /// RA-884: a hop can lose a version race to an out-of-band audit append
+    /// (the post-commit status push of the Continue review hop records its
+    /// outcome on the item). The engine re-reads on each apply, so a conflicted
+    /// hop is retried rather than failing the whole decision.
+    /// </summary>
+    [Fact]
+    public async Task A_hop_that_loses_a_version_race_is_retried()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = new Harness(stateId: "assessment-in-progress");
+        var attempts = 0;
+        harness
+            .Engine.ApplyActionAsync(
+                Arg.Any<Guid>(),
+                "submit-for-decision",
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(_ =>
+                ++attempts == 1
+                    ? WorkItemActionResult.Failure(WorkItemActionFailureCode.ConcurrencyConflict, "raced")
+                    : WorkItemActionResult.Success(harness.WorkItem)
+            );
+
+        var result = await harness.Service.LogDecisionAsync(
+            harness.WorkItem.Id,
+            Outcome(false),
+            s_validFrom,
+            harness.User,
+            ct
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, attempts);
+        await harness
+            .RefusalService.ReceivedWithAnyArgs(1)
+            .RecordRefusedDeterminationAsync(default, default!, ct);
+    }
+
     // --------------------------- idempotency and conflict ---------------------------
 
     /// <summary>

@@ -4745,6 +4745,86 @@ public class ReAccreditationEndpointTests
     }
 
     /// <summary>
+    /// RA-884 AC01/AC06/AC08/AC09: an application queried during assessment is
+    /// determined whilst the query is open. The query is closed (the operator
+    /// journey is told first, as AwaitingDecision), the history records the
+    /// close and that the query was open, no email is sent for any of it (in
+    /// particular no QueryResponse), and the operator's later response is refused.
+    /// </summary>
+    [Fact]
+    public async Task Decision_whilst_queried_closes_the_query_sends_no_email_and_refuses_a_later_response()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
+        pushAdapter
+            .PushQueryRaisedAsync(default, default, default!, default!, default)
+            .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
+        var notifyClient = Substitute.For<INotifyClient>();
+        notifyClient
+            .SendEmailAsync(default!, default!, default!, default!, default, default)
+            .ReturnsForAnyArgs(NotifySendResult.Success("msg-id"));
+        await using var factory = new ReAccreditationFactory(
+            _fixture,
+            pushAdapter: pushAdapter,
+            notifyClient: notifyClient
+        );
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        var seeded = BuildAssessmentInProgress(id, TenantClientId);
+        seeded.Payload["operatorEmail"] = "operator@example.com";
+        seeded.Payload["applicationReference"] = "RA-123456789";
+        await factory.SeedAsync(seeded, cancellationToken);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsJsonAsync($"/work-items/re-accreditation/{id}/query", QueryBody(), cancellationToken))
+                .StatusCode
+        );
+        var queried = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
+        Assert.Equal("assessment-in-progress", queried.GetProperty("originStateId").GetString());
+        notifyClient.ClearReceivedCalls();
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var persisted = await factory.Persistence.GetByIdAsync(id, cancellationToken);
+        Assert.Equal("approved-pending-contact", persisted!.StateId);
+        var applied = persisted
+            .AuditLog.Where(e => e.Action == "action-applied")
+            .Select(e => e.Details.GetValueOrDefault("actionId"))
+            .ToList();
+        Assert.Equal(
+            ["query-during-assessment", "close-query-for-determination", "make-determination-approved"],
+            applied
+        );
+        var determination = Assert.Single(persisted.AuditLog, a => a.Action == "determination-made");
+        Assert.Equal("true", determination.Details["queryOpen"]);
+        var close = (OperatorJourneyStatusChange)
+            Assert.Single(
+                pushAdapter.ReceivedCalls(),
+                c => c.GetMethodInfo().Name == nameof(IOperatorBackendPushAdapter.PushStatusChangedAsync)
+            ).GetArguments()[2]!;
+        Assert.Equal("awaiting-decision", close.ToStateId);
+        Assert.Equal("close-query-for-determination", close.ActionId);
+        await notifyClient
+            .DidNotReceiveWithAnyArgs()
+            .SendEmailAsync(default!, default!, default!, default!, default, default);
+
+        var reply = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/resume-from-query",
+            ResumeBody(),
+            cancellationToken
+        );
+        Assert.Equal(HttpStatusCode.Conflict, reply.StatusCode);
+        await notifyClient
+            .DidNotReceiveWithAnyArgs()
+            .SendEmailAsync(default!, default!, default!, default!, default, default);
+    }
+
+    /// <summary>
     /// RA-527: step 1 never talks to the operator journey, so an approval
     /// still lands while it is down.
     /// </summary>

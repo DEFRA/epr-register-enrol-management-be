@@ -119,6 +119,37 @@ public class ReAccreditationResumeServiceTests
             harness.WorkItem.Id, expectedResumeActionId, harness.User, ct);
     }
 
+    /// <summary>
+    /// RA-884 AC10: a query raised before duly making, on an application duly
+    /// made whilst it was open, is answered as one raised after duly making:
+    /// the response lands in assessment, decision-ready.
+    /// </summary>
+    [Fact]
+    public async Task ResumeFromQueryAsync_answers_a_query_duly_made_whilst_open_as_one_raised_after_duly_making()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = new Harness("query-during-duly-making");
+        harness.WorkItem.AuditLog.Add(new WorkItemAuditEntry
+        {
+            Action = "action-applied",
+            ActionDisplayName = "Action applied",
+            CreatedAt = s_now.UtcDateTime.AddMinutes(-10),
+            Details = new Dictionary<string, string?>
+            {
+                ["actionId"] = "duly-make-during-query",
+                ["fromStateId"] = "queried",
+                ["toStateId"] = "queried",
+            },
+        });
+
+        var result = await harness.Service.ResumeFromQueryAsync(
+            harness.WorkItem.Id, s_request, harness.User, ct);
+
+        Assert.True(result.IsSuccess);
+        await harness.Engine.Received(1).ApplyActionAsync(
+            harness.WorkItem.Id, "resume-during-duly-made", harness.User, ct);
+    }
+
     [Fact]
     public async Task ResumeFromQueryAsync_records_the_resume_detail_on_the_audit_log()
     {
@@ -571,6 +602,9 @@ public class ReAccreditationResumeServiceTests
     [InlineData("submitted")]
     [InlineData("duly-made")]
     [InlineData("awaiting-decision")]
+    // RA-884 AC06: a determination made whilst queried closed the query, so the response is refused.
+    [InlineData("approved-pending-contact")]
+    [InlineData("rejected-pending-contact")]
     public async Task ResumeFromQueryAsync_fails_with_invalid_transition_when_not_queried_or_updated(string stateId)
     {
         var ct = TestContext.Current.CancellationToken;

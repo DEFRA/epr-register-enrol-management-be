@@ -188,6 +188,10 @@ internal sealed class ReAccreditationModule : IWorkItemModule
         // from assessment-started, so it is the one that sets the final
         // version. Writes only the stored rules and template version.
         services.AddSingleton<IWorkItemMigration, ReAccreditationQueryNotCallerInvocableSnapshotMigration>();
+        // RA-884: declares the duly make whilst queried and the query close
+        // for a determination (→ v20). The last snapshot migration, so it sets
+        // the final version. Writes only the stored rules and template version.
+        services.AddSingleton<IWorkItemMigration, ReAccreditationQueryDeterminationSnapshotMigration>();
         // RA-794: corrects overseas sites whose frozen isNewSite is a
         // provably-defaulted true. Unlike every migration above it does
         // nothing until deliberately enabled AND a spot-check is recorded AND
@@ -329,7 +333,9 @@ internal sealed class ReAccreditationModule : IWorkItemModule
                 sp.GetRequiredService<IWorkItemService>(),
                 sp.GetRequiredService<IWorkItemRegistry>(),
                 StandardLifecycleStrategies.Of(Strategy(sp)),
-                Logger<StandardLogDecisionService>(sp)
+                sp.GetRequiredService<StandardDecisionPush>(),
+                Logger<StandardLogDecisionService>(sp),
+                sp.GetRequiredService<TimeProvider>()
             )
         );
         // RA-854: correcting the valid-from date before confirm contact.

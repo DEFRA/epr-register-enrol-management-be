@@ -176,7 +176,9 @@ internal sealed class StandardDulyMakingService(
                 // sends the DulyMade operator email (AC07) and pushes the new status to
                 // the operator backend (AC09). It happens strictly after the save, so a
                 // hook that writes its own audit entry cannot collide with our write.
-                await InvokeActionAppliedHooksAsync(persisted, ActionId, FromStateId, user);
+                // RA-884: a duly make whilst queried fires its own action id (from 'queried'), so
+                // the DulyMade email still goes and the push reports the item still queried.
+                await InvokeActionAppliedHooksAsync(persisted, outcome.AppliedActionId, outcome.AppliedFromStateId, user);
                 return WorkItemActionResult.Success(persisted);
             }
 
@@ -210,7 +212,9 @@ internal sealed class StandardDulyMakingService(
         WorkItemActionResult? Failure,
         WorkItem? DulyMade,
         bool DischargedWaypoint,
-        WorkItemConcurrencyException? Conflict
+        WorkItemConcurrencyException? Conflict,
+        string AppliedActionId = ActionId,
+        string AppliedFromStateId = FromStateId
     );
 
     private async Task<Attempt> AttemptAsync(
@@ -228,12 +232,21 @@ internal sealed class StandardDulyMakingService(
         }
 
         if (
-            ApplyDulyMake(workItem, loaded.Strategy!, paymentDate, user, starting.NeedsWaypointDischarge) is
-            { } applyFailure
+            ApplyDulyMake(
+                workItem,
+                loaded.Strategy!,
+                paymentDate,
+                user,
+                starting.NeedsWaypointDischarge,
+                starting.WhilstQueried
+            ) is { } applyFailure
         )
         {
             return new Attempt(applyFailure, null, false, null);
         }
+
+        var appliedActionId = starting.WhilstQueried ? StandardWorkflow.DulyMakeWhilstQueriedActionId : ActionId;
+        var appliedFromStateId = starting.WhilstQueried ? StandardQueryActions.QueriedStateId : FromStateId;
 
         try
         {
@@ -244,7 +257,7 @@ internal sealed class StandardDulyMakingService(
             return new Attempt(null, null, false, ex);
         }
 
-        return new Attempt(null, workItem, starting.NeedsWaypointDischarge, null);
+        return new Attempt(null, workItem, starting.NeedsWaypointDischarge, null, appliedActionId, appliedFromStateId);
     }
 
     private WorkItemActionResult Abandoned(Guid workItemId, WorkItemConcurrencyException? conflict)
@@ -397,7 +410,11 @@ internal sealed class StandardDulyMakingService(
     /// Whether duly making may start from where the item is, and whether the
     /// <c>updated</c> waypoint must be discharged first.
     /// </summary>
-    private readonly record struct StartingPoint(WorkItemActionResult? Failure, bool NeedsWaypointDischarge);
+    private readonly record struct StartingPoint(
+        WorkItemActionResult? Failure,
+        bool NeedsWaypointDischarge,
+        bool WhilstQueried = false
+    );
 
     private StartingPoint CheckStartingPoint(WorkItem workItem, IWorkItemTemplate template)
     {
@@ -428,6 +445,14 @@ internal sealed class StandardDulyMakingService(
         // whose snapshot lacks the continue-review edge yields null and is
         // refused here rather than being carried across an edge its
         // template does not declare.
+        //  3. RA-884: 'queried' — but ONLY when the query was raised before
+        //     the item was duly made (its query origin is 'submitted'). The
+        //     query stays open: duly-make-during-query is a self-loop.
+        if (string.Equals(workItem.StateId, StandardQueryActions.QueriedStateId, StringComparison.OrdinalIgnoreCase))
+        {
+            return CheckWhilstQueried(workItem, template);
+        }
+
         var needsWaypointDischarge = false;
         if (!string.Equals(workItem.StateId, FromStateId, StringComparison.OrdinalIgnoreCase))
         {
@@ -450,6 +475,49 @@ internal sealed class StandardDulyMakingService(
             needsWaypointDischarge = true;
         }
 
+        return CheckDeclared(workItem, template, ActionId, needsWaypointDischarge, whilstQueried: false);
+    }
+
+    /// <summary>
+    /// RA-884: duly making a queried item. Refused unless its query was raised
+    /// before it was duly made and not since duly made
+    /// (<see cref="StandardQueriedOrigin"/>), and unless its own template
+    /// declares <c>duly-make-during-query</c>.
+    /// </summary>
+    private StartingPoint CheckWhilstQueried(WorkItem workItem, IWorkItemTemplate template)
+    {
+        var originStateId = StandardQueriedOrigin.ResolveOriginStateId(workItem);
+        if (!string.Equals(originStateId, FromStateId, StringComparison.OrdinalIgnoreCase))
+        {
+            return new StartingPoint(
+                WorkItemActionResult.Failure(
+                    WorkItemActionFailureCode.InvalidTransition,
+                    $"Work item {workItem.Id} is 'queried' but was queried from '{originStateId ?? "(unknown)"}', "
+                        + "not before it was duly made, so it cannot be duly made."
+                ),
+                false
+            );
+        }
+
+        return CheckDeclared(
+            workItem,
+            template,
+            StandardWorkflow.DulyMakeWhilstQueriedActionId,
+            needsWaypointDischarge: false,
+            whilstQueried: true
+        );
+    }
+
+    private StartingPoint CheckDeclared(
+        WorkItem workItem,
+        IWorkItemTemplate template,
+        string actionId,
+        bool needsWaypointDischarge,
+        bool whilstQueried
+    )
+    {
+        var workItemId = workItem.Id;
+
         // The duly-make transition must be declared by the item's OWN
         // template, not merely by the live type. Template versioning is the
         // framework's hard rule: an in-flight v10 item is evaluated under
@@ -459,7 +527,7 @@ internal sealed class StandardDulyMakingService(
         // "migration has not caught up yet", never a permanent dead end.
         if (
             !template.Transitions.Any(t =>
-                string.Equals(t.ActionId, ActionId, StringComparison.OrdinalIgnoreCase)
+                string.Equals(t.ActionId, actionId, StringComparison.OrdinalIgnoreCase)
             )
         )
         {
@@ -469,21 +537,21 @@ internal sealed class StandardDulyMakingService(
                     + "Its snapshot migration has not yet patched it.",
                 workItem.Id,
                 template.TemplateVersion,
-                ActionId
+                actionId
             );
             return new StartingPoint(
                 WorkItemActionResult.Failure(
                     WorkItemActionFailureCode.InvalidTransition,
                     $"Work item '{workItemId}' was submitted under template version "
                         + $"'{template.TemplateVersion}', which does not support the "
-                        + $"'{ActionId}' action. Retry shortly; if this persists, the "
+                        + $"'{actionId}' action. Retry shortly; if this persists, the "
                         + "snapshot migration needs investigating."
                 ),
                 false
             );
         }
 
-        return new StartingPoint(null, needsWaypointDischarge);
+        return new StartingPoint(null, needsWaypointDischarge, whilstQueried);
     }
 
     /// <summary>
@@ -504,7 +572,8 @@ internal sealed class StandardDulyMakingService(
         IStandardDulyMakingRules strategy,
         DateOnly? paymentDate,
         ClaimsPrincipal user,
-        bool needsWaypointDischarge
+        bool needsWaypointDischarge,
+        bool whilstQueried
     )
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -523,8 +592,13 @@ internal sealed class StandardDulyMakingService(
             );
         }
 
+        // RA-884: duly made whilst queried, the item stays queried (the query
+        // stays open); only the action recorded differs.
         var previousState = workItem.StateId;
-        workItem.StateId = ToStateId;
+        if (!whilstQueried)
+        {
+            workItem.StateId = ToStateId;
+        }
         workItem.LastModifiedAt = now;
 
         // AC06: the clock is anchored to the entered payment date, NOT to
@@ -543,7 +617,7 @@ internal sealed class StandardDulyMakingService(
 
         var appliedDetails = new Dictionary<string, string?>
         {
-            ["actionId"] = ActionId,
+            ["actionId"] = whilstQueried ? StandardWorkflow.DulyMakeWhilstQueriedActionId : ActionId,
             ["actionDisplayName"] = ActionDisplayName,
             ["fromStateId"] = previousState,
             ["toStateId"] = workItem.StateId,

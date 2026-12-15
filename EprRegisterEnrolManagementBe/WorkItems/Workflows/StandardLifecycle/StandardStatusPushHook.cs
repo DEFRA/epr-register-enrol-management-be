@@ -138,14 +138,18 @@ internal sealed class StandardStatusPushHook(
         "submit-for-decision",
         StandardWorkflow.ConfirmContactApprovedActionId,
         StandardWorkflow.ConfirmContactRejectedActionId,
+        StandardWorkflow.CloseQueryForDeterminationActionId,
     };
 
     // The decision actions whose push StandardConfirmContactService owns
-    // (pushed once, before commit). submit-for-decision is pushed by nobody.
+    // (pushed once, before commit), and RA-884's query close, which
+    // StandardLogDecisionService pushes once, before commit, the same way.
+    // submit-for-decision is pushed by nobody.
     private static readonly HashSet<string> s_decisionServicePushedActionIds = new(StringComparer.OrdinalIgnoreCase)
     {
         StandardWorkflow.ConfirmContactApprovedActionId,
         StandardWorkflow.ConfirmContactRejectedActionId,
+        StandardWorkflow.CloseQueryForDeterminationActionId,
     };
 
     private readonly HashSet<string> _excludedActionIds = BuildExcludedActionIds(type, pushesQueryResponses);
@@ -500,7 +504,11 @@ internal sealed class StandardStatusPushHook(
     // backend never saw (a bank transfer) is recorded there too.
     private static DateOnly? DulyMakePaymentDate(WorkItem workItem, string actionId)
     {
-        if (!string.Equals(actionId, StandardDulyMakingService.ActionId, StringComparison.OrdinalIgnoreCase))
+        // RA-884: and a duly make whilst queried.
+        if (
+            !string.Equals(actionId, StandardDulyMakingService.ActionId, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(actionId, StandardWorkflow.DulyMakeWhilstQueriedActionId, StringComparison.OrdinalIgnoreCase)
+        )
             return null;
         var value = workItem.Payload?.GetValue(IStandardDulyMakingRules.PaymentDateField, BsonNull.Value);
         return value is { IsString: true }

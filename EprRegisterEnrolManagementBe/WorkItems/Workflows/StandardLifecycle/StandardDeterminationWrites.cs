@@ -259,6 +259,7 @@ internal sealed class StandardDeterminationWrites(
             workItem =>
             {
                 var details = new Dictionary<string, string?> { ["outcome"] = determination.Outcome };
+                StandardQueriedOrigin.FlagQueryOpen(workItem, details);
                 if (determination.EffectiveDate is { } effectiveDate)
                 {
                     var stamped = effectiveDate.ToString(StandardEffectiveDate.DateFormat, CultureInfo.InvariantCulture);

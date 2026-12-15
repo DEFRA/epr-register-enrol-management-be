@@ -104,7 +104,7 @@ public sealed class AddOverseasSiteWithdrawNotCallerInvocableSnapshotMigrationTe
 
         await persistence.DidNotReceiveWithAnyArgs().GetByIdAsync(default, ct);
         await persistence.DidNotReceiveWithAnyArgs().ReplaceAsync(default!, ct);
-        Assert.Equal("v3", item.TemplateVersion);
+        Assert.Equal(new AddOverseasSiteType().TemplateVersion, item.TemplateVersion);
     }
 
     [Fact]

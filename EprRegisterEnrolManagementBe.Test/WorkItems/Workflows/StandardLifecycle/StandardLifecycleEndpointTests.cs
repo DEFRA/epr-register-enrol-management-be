@@ -468,7 +468,228 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         Assert.Single(pushAdapter.ReceivedCalls(), IsDecisionPush);
     }
 
+    // ------------------------- whilst a query is open -------------------------
+
+    // RA-884 AC10: duly making a queried item leaves the query open.
+    [Fact]
+    public async Task Duly_make_whilst_queried_records_it_duly_made_and_leaves_the_query_open()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new LifecycleFactory(fixture, PushAdapterReturning(OperatorBackendPushResult.Success()));
+        using var client = factory.CreateClient();
+        var id = await factory.SeedQueriedAsync(TestTypes.Pushed, "submitted", "query-during-duly-making", ct);
+
+        var response = await PostDulyMakeAsync(client, id, s_paymentDate.ToString("yyyy-MM-dd"), ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var persisted = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("queried", persisted!.StateId);
+        Assert.Equal(s_paymentDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), persisted.SlaClock!.StartedAt);
+        Assert.Equal(s_paymentDate.ToString("yyyy-MM-dd"), persisted.Payload["paymentDate"].AsString);
+        var applied = persisted.AuditLog.Last(a => a.Action == "action-applied");
+        Assert.Equal("duly-make-during-query", applied.Details["actionId"]);
+        Assert.Equal("Duly make", applied.Details["actionDisplayName"]);
+        Assert.Equal("queried", applied.Details["fromStateId"]);
+        Assert.Equal("queried", applied.Details["toStateId"]);
+        Assert.Equal(s_paymentDate.ToString("yyyy-MM-dd"), applied.Details["paymentDate"]);
+        Assert.Contains(persisted.AuditLog, a => a.Action == "sla-clock-started");
+    }
+
+    [Theory]
+    [InlineData("duly-made", "query-during-duly-made")]
+    [InlineData("assessment-started", "query-during-assessment")]
+    public async Task Duly_make_whilst_queried_is_refused_once_the_item_was_duly_made(
+        string originStateId,
+        string queryActionId
+    )
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new LifecycleFactory(fixture, PushAdapterReturning(OperatorBackendPushResult.Success()));
+        using var client = factory.CreateClient();
+        var id = await factory.SeedQueriedAsync(TestTypes.Pushed, originStateId, queryActionId, ct);
+
+        var response = await PostDulyMakeAsync(client, id, s_paymentDate.ToString("yyyy-MM-dd"), ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(2, (await factory.Persistence.GetByIdAsync(id, ct))!.AuditLog.Count);
+    }
+
+    // RA-884 AC06/AC08: a determination whilst queried closes the query, first
+    // telling the operator journey (before anything is written), and records
+    // that it was made whilst the query was open.
+    [Theory]
+    [InlineData("approved", "approved-pending-contact")]
+    [InlineData("rejected", "rejected-pending-contact")]
+    public async Task A_determination_whilst_queried_closes_the_query_and_records_it_was_open(
+        string outcome,
+        string pendingStateId
+    )
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pushAdapter = PushAdapterReturning(OperatorBackendPushResult.Success());
+        await using var factory = new LifecycleFactory(fixture, pushAdapter);
+        using var client = factory.CreateClient();
+        var id = await factory.SeedQueriedAsync(TestTypes.Pushed, "assessment-started", "query-during-assessment", ct);
+
+        var response = await PostDecisionAsync(client, id, outcome, ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var decided = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal(pendingStateId, decided!.StateId);
+        var close = Assert.Single(
+            decided.AuditLog,
+            a => a.Action == "action-applied" && a.Details["actionId"] == "close-query-for-determination"
+        );
+        Assert.Equal("Query closed by determination", close.Details["actionDisplayName"]);
+        Assert.Equal("queried", close.Details["fromStateId"]);
+        Assert.Equal("awaiting-decision", close.Details["toStateId"]);
+        var determination = Assert.Single(decided.AuditLog, a => a.Action == "determination-made");
+        Assert.Equal("true", determination.Details["queryOpen"]);
+
+        // The close went to the operator journey once, as a decision push.
+        var push = DecisionPushChange(Assert.Single(pushAdapter.ReceivedCalls(), IsDecisionPush));
+        Assert.Equal(id, push.WorkItemId);
+        Assert.Equal("queried", push.FromStateId);
+        Assert.Equal("awaiting-decision", push.ToStateId);
+        Assert.Equal("Awaiting decision", push.ToStateDisplayName);
+        Assert.Equal("close-query-for-determination", push.ActionId);
+        Assert.Equal("Query closed by determination", push.ActionDisplayName);
+        var sent = Assert.Single(decided.AuditLog, a => a.Action == "status-push-sent");
+        Assert.Equal("close-query-for-determination", sent.Details["actionId"]);
+    }
+
+    // RA-884 AC05: queried before it was duly made, it must be duly made first.
+    [Fact]
+    public async Task A_determination_whilst_queried_is_refused_until_the_item_is_duly_made()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pushAdapter = PushAdapterReturning(OperatorBackendPushResult.Success());
+        await using var factory = new LifecycleFactory(fixture, pushAdapter);
+        using var client = factory.CreateClient();
+        var id = await factory.SeedQueriedAsync(TestTypes.Pushed, "submitted", "query-during-duly-making", ct);
+
+        var refused = await PostDecisionAsync(client, id, "approved", ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        var untouched = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("queried", untouched!.StateId);
+        Assert.Equal(2, untouched.AuditLog.Count);
+        Assert.Empty(pushAdapter.ReceivedCalls());
+
+        // Once duly made (the query still open) it may be determined.
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await PostDulyMakeAsync(client, id, s_paymentDate.ToString("yyyy-MM-dd"), ct)).StatusCode
+        );
+        var decided = await PostDecisionAsync(client, id, "approved", ct);
+
+        Assert.Equal(HttpStatusCode.OK, decided.StatusCode);
+        var pending = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("approved-pending-contact", pending!.StateId);
+        Assert.Equal("true", pending.AuditLog.Single(a => a.Action == "determination-made").Details["queryOpen"]);
+    }
+
+    // The close must reach the operator journey before step 2 can: if it
+    // cannot be told, nothing is written and a retry completes it.
+    [Fact]
+    public async Task A_determination_whilst_queried_writes_nothing_when_the_close_cannot_be_pushed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pushAdapter = PushAdapterReturning(
+            OperatorBackendPushResult.Failure("operator journey unreachable"),
+            OperatorBackendPushResult.Success()
+        );
+        await using var factory = new LifecycleFactory(fixture, pushAdapter);
+        using var client = factory.CreateClient();
+        var id = await factory.SeedQueriedAsync(TestTypes.Pushed, "duly-made", "query-during-duly-made", ct);
+
+        var failed = await PostDecisionAsync(client, id, "rejected", ct);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        var untouched = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("queried", untouched!.StateId);
+        var pushFailed = Assert.Single(untouched.AuditLog, a => a.Action == "status-push-failed");
+        Assert.Equal("close-query-for-determination", pushFailed.Details["actionId"]);
+        Assert.DoesNotContain(untouched.AuditLog, a => a.Action == "action-applied" && a.Details["toStateId"] != "queried");
+
+        var retried = await PostDecisionAsync(client, id, "rejected", ct);
+
+        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+        Assert.Equal("rejected-pending-contact", (await factory.Persistence.GetByIdAsync(id, ct))!.StateId);
+        Assert.Equal(2, pushAdapter.ReceivedCalls().Count(IsDecisionPush));
+    }
+
+    // RA-884 Q15/Q19: the operator answered before the decision was submitted,
+    // so the item is in 'updated': a normal determination, with the Continue
+    // review hop recorded and no close.
+    [Theory]
+    [InlineData("resume-during-assessment", "continue-review-during-assessment")]
+    [InlineData("resume-during-decision", "continue-review-during-decision")]
+    public async Task A_determination_from_updated_takes_the_continue_review_hop_and_closes_nothing(
+        string resumeActionId,
+        string continueActionId
+    )
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pushAdapter = PushAdapterReturning(OperatorBackendPushResult.Success());
+        await using var factory = new LifecycleFactory(fixture, pushAdapter);
+        using var client = factory.CreateClient();
+        var id = await factory.SeedAsync(TestTypes.Pushed, "updated", ct, auditLog: [Resumed(resumeActionId)]);
+
+        var response = await PostDecisionAsync(client, id, "approved", ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var decided = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("approved-pending-contact", decided!.StateId);
+        Assert.Contains(
+            decided.AuditLog,
+            a => a.Action == "action-applied" && a.Details["actionId"] == continueActionId
+        );
+        Assert.DoesNotContain(
+            decided.AuditLog,
+            a => a.Action == "action-applied" && a.Details["actionId"] == "close-query-for-determination"
+        );
+        Assert.False(
+            decided.AuditLog.Single(a => a.Action == "determination-made").Details.ContainsKey("queryOpen")
+        );
+        Assert.DoesNotContain(pushAdapter.ReceivedCalls(), IsDecisionPush);
+    }
+
+    [Fact]
+    public async Task A_determination_from_updated_is_refused_when_the_query_was_raised_before_duly_making()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new LifecycleFactory(fixture, PushAdapterReturning(OperatorBackendPushResult.Success()));
+        using var client = factory.CreateClient();
+        var id = await factory.SeedAsync(
+            TestTypes.Pushed,
+            "updated",
+            ct,
+            auditLog: [Resumed("resume-during-duly-making")]
+        );
+
+        var response = await PostDecisionAsync(client, id, "approved", ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("updated", (await factory.Persistence.GetByIdAsync(id, ct))!.StateId);
+    }
+
     // -------------------------------- helpers --------------------------------
+
+    private static WorkItemAuditEntry Resumed(string resumeActionId) =>
+        new()
+        {
+            Action = "action-applied",
+            ActionDisplayName = "Action applied",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-1),
+            Details = new()
+            {
+                ["actionId"] = resumeActionId,
+                ["actionDisplayName"] = "Resume",
+                ["fromStateId"] = "queried",
+                ["toStateId"] = "updated",
+            },
+        };
 
     private static Task<HttpResponseMessage> PostDulyMakeAsync(
         HttpClient client,
@@ -625,24 +846,67 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
             IWorkItemType type,
             string stateId,
             CancellationToken ct,
-            BsonDocument? payload = null
+            BsonDocument? payload = null,
+            IEnumerable<WorkItemAuditEntry>? auditLog = null
         )
         {
             var id = Guid.NewGuid();
-            await Persistence.CreateAsync(
-                new WorkItem
-                {
-                    Id = id,
-                    TypeId = type.TypeId,
-                    StateId = stateId,
-                    SubmittedBy = TenantClientId,
-                    Payload = payload ?? new BsonDocument { ["testChargePence"] = TestChargePence },
-                    TemplateSnapshot = WorkItemTemplateSnapshot.Capture(type),
-                    TemplateVersion = type.TemplateVersion,
-                },
-                ct
-            );
+            var workItem = new WorkItem
+            {
+                Id = id,
+                TypeId = type.TypeId,
+                StateId = stateId,
+                SubmittedBy = TenantClientId,
+                Payload = payload ?? new BsonDocument { ["testChargePence"] = TestChargePence },
+                TemplateSnapshot = WorkItemTemplateSnapshot.Capture(type),
+                TemplateVersion = type.TemplateVersion,
+            };
+            workItem.AuditLog.AddRange(auditLog ?? []);
+            await Persistence.CreateAsync(workItem, ct);
             return id;
+        }
+
+        /// <summary>
+        /// An item queried from <paramref name="originStateId"/> by
+        /// <paramref name="queryActionId"/>, with the audit history the query
+        /// services leave: the move onto <c>queried</c>, then the query detail.
+        /// </summary>
+        public Task<Guid> SeedQueriedAsync(
+            IWorkItemType type,
+            string originStateId,
+            string queryActionId,
+            CancellationToken ct
+        )
+        {
+            var queriedAt = DateTime.UtcNow.AddMinutes(-5);
+            return SeedAsync(
+                type,
+                "queried",
+                ct,
+                auditLog:
+                [
+                    new WorkItemAuditEntry
+                    {
+                        Action = "action-applied",
+                        ActionDisplayName = "Action applied",
+                        CreatedAt = queriedAt,
+                        Details = new()
+                        {
+                            ["actionId"] = queryActionId,
+                            ["actionDisplayName"] = "Query",
+                            ["fromStateId"] = originStateId,
+                            ["toStateId"] = "queried",
+                        },
+                    },
+                    new WorkItemAuditEntry
+                    {
+                        Action = "application-queried",
+                        ActionDisplayName = "Application queried",
+                        CreatedAt = queriedAt,
+                        Details = new() { ["actionId"] = queryActionId, ["reason"] = "Please clarify" },
+                    },
+                ]
+            );
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)

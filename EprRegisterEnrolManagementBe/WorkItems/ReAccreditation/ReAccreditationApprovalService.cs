@@ -359,6 +359,7 @@ internal sealed class ReAccreditationApprovalService(
             {
                 determination[StandardEffectiveDate.Field] = validFrom;
             }
+            StandardQueriedOrigin.FlagQueryOpen(workItem, determination);
             StandardLifecycleAudit.Append(
                 workItem,
                 "determination-made",
