@@ -13,8 +13,9 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Workflows;
 /// item submitted before the bump could not otherwise be duly made or
 /// determined whilst queried.
 ///
-/// Adds whichever of the two a snapshot lacks and sets the version; writes
-/// only <see cref="WorkItem.TemplateSnapshot"/> and
+/// Adds whichever of the two a snapshot lacks and sets the version, unless
+/// the snapshot is already past it; writes only
+/// <see cref="WorkItem.TemplateSnapshot"/> and
 /// <see cref="WorkItem.TemplateVersion"/>, never the state, assignee, payload,
 /// SLA clock, notes or audit log. Idempotent: a snapshot that declares both
 /// (or an item with no snapshot, which the engine resolves to the live type)
@@ -48,13 +49,16 @@ internal abstract class StandardQueryDeterminationSnapshotMigrationBase(
     {
         var snapshot = workItem.TemplateSnapshot!;
 
+        // A snapshot already past the target (a later version has added rules
+        // since) keeps its own version.
+        var version = WorkItemTemplateVersion.Migrated(snapshot.TemplateVersion, targetVersion);
         workItem.TemplateSnapshot = new WorkItemTemplateSnapshot
         {
-            TemplateVersion = targetVersion,
+            TemplateVersion = version,
             States = snapshot.States,
             Transitions = [.. snapshot.Transitions, .. s_transitions.Where(t => !Declares(snapshot, t))],
         };
-        workItem.TemplateVersion = targetVersion;
+        workItem.TemplateVersion = version;
     }
 
     private static bool Declares(WorkItemTemplateSnapshot snapshot, WorkItemTransition expected) =>

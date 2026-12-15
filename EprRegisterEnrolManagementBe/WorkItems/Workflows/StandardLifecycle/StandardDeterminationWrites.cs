@@ -16,7 +16,9 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 /// re-accreditation's (RA-527), so the history reads the same:
 /// <list type="bullet">
 ///   <item>Step 1: <c>action-applied</c> for <c>make-determination-*</c> and
-///   <c>determination-made</c>.</item>
+///   <c>determination-made</c>; RA-884, for a queried item, first the
+///   <c>close-query-for-determination</c> entry
+///   (<see cref="StandardQueriedOrigin.CloseForDetermination"/>).</item>
 ///   <item>Step 2: <c>action-applied</c> for <c>confirm-contact-*</c> and
 ///   <c>applicant-contacted</c>; an approval also <c>sla-clock-stopped</c>,
 ///   as re-accreditation's does.</item>
@@ -255,7 +257,10 @@ internal sealed class StandardDeterminationWrites(
             workItemId,
             user,
             new StepTransition(determination.ActionId, determination.ActionDisplayName, determination.PendingStateId),
-            workItem => CheckStepOne(workItemId, workItem, determination),
+            // RA-884 D1: a queried item's open query is closed in this same write.
+            workItem =>
+                StandardQueriedOrigin.CloseForDetermination(workItem, registry, user, now.UtcDateTime)
+                ?? CheckStepOne(workItemId, workItem, determination),
             workItem =>
             {
                 var details = new Dictionary<string, string?> { ["outcome"] = determination.Outcome };

@@ -103,6 +103,18 @@ internal sealed class StandardDulyMakingService(
     private const string AnchoredToPaymentDate = "payment-date";
     private const string AnchoredToDulyMade = "duly-made";
 
+    /// <summary>
+    /// The action a duly make applies: <c>duly-make</c>, or (RA-884)
+    /// <c>duly-make-during-query</c> whilst a query is open.
+    /// </summary>
+    internal static string AppliedActionId(bool whilstQueried) =>
+        whilstQueried ? StandardWorkflow.DulyMakeWhilstQueriedActionId : ActionId;
+
+    /// <summary>Whether <paramref name="actionId"/> is a duly make, either of <see cref="AppliedActionId"/>.</summary>
+    internal static bool IsDulyMake(string? actionId) =>
+        string.Equals(actionId, ActionId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(actionId, StandardWorkflow.DulyMakeWhilstQueriedActionId, StringComparison.OrdinalIgnoreCase);
+
     private readonly IWorkItemPostActionHook[] _postActionHooks = postActionHooks.ToArray();
 
     public Task<WorkItemActionResult> CompleteDulyMakingAsync(
@@ -245,7 +257,7 @@ internal sealed class StandardDulyMakingService(
             return new Attempt(applyFailure, null, false, null);
         }
 
-        var appliedActionId = starting.WhilstQueried ? StandardWorkflow.DulyMakeWhilstQueriedActionId : ActionId;
+        var appliedActionId = AppliedActionId(starting.WhilstQueried);
         var appliedFromStateId = starting.WhilstQueried ? StandardQueryActions.QueriedStateId : FromStateId;
 
         try
@@ -617,7 +629,7 @@ internal sealed class StandardDulyMakingService(
 
         var appliedDetails = new Dictionary<string, string?>
         {
-            ["actionId"] = whilstQueried ? StandardWorkflow.DulyMakeWhilstQueriedActionId : ActionId,
+            ["actionId"] = AppliedActionId(whilstQueried),
             ["actionDisplayName"] = ActionDisplayName,
             ["fromStateId"] = previousState,
             ["toStateId"] = workItem.StateId,

@@ -47,8 +47,7 @@ internal static class StandardLifecycleServiceCollectionExtensions
             sp.GetRequiredService<IWorkItemRegistry>(),
             sp.GetRequiredService<StandardLifecycleStrategies>(),
             sp.GetRequiredService<StandardDecisionPush>(),
-            Logger<StandardLogDecisionService>(sp),
-            sp.GetRequiredService<TimeProvider>()
+            Logger<StandardLogDecisionService>(sp)
         ));
         services.AddSingleton<IStandardConfirmContactService>(sp => new StandardConfirmContactService(
             sp.GetRequiredService<IWorkItemPersistence>(),

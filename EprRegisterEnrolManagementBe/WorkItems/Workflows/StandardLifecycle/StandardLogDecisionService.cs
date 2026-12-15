@@ -58,27 +58,32 @@ internal interface IStandardLogDecisionService
 ///
 /// RA-884: a determination may also be made whilst a query is open, once the
 /// item is duly made (<see cref="StandardQueriedOrigin"/>), and from the
-/// <c>updated</c> waypoint a response leaves it in. Each takes one more hop
-/// first, through the engine like <c>submit-for-decision</c>, so every
-/// intermediate state is one this service accepts and a failed call is
-/// finished by replaying it:
+/// <c>updated</c> waypoint a response leaves it in:
 /// <list type="bullet">
-///   <item><c>queried</c>: <c>close-query-for-determination</c> to
-///   <c>awaiting-decision</c>, which closes the query. The operator journey is
-///   told FIRST, through the decision push (<see cref="StandardDecisionPush"/>,
-///   the confirm-contact pre-commit gate's pipeline), because it refuses the
-///   final outcome at confirm contact while its own query is still open: a
-///   best-effort push after the commit could strand step 2. If the push fails
-///   nothing is written but the <c>status-push-failed</c> entry (500, retry).
-///   The determination then records <c>queryOpen: "true"</c>
-///   (<see cref="StandardQueriedOrigin.FlagQueryOpen"/>). No email is sent
-///   for the close: no notification hook maps the action.</item>
+///   <item><c>queried</c> (decision D1: this service is the authority): the
+///   type's step 1 write closes the query and records the determination in
+///   ONE write (<see cref="StandardQueriedOrigin.CloseForDetermination"/>):
+///   the <c>close-query-for-determination</c> entry, <c>determination-made</c>
+///   with <c>queryOpen: "true"</c> (<see cref="StandardQueriedOrigin.FlagQueryOpen"/>)
+///   and the move to pending contact. A response that reaches this service
+///   after that write is refused (409). Only then is the operator journey told
+///   the query is closed (<see cref="StandardDecisionPush.DeliverQueryCloseAsync"/>,
+///   the decision pipeline with its retry budget). If that push fails the
+///   determination stands (<c>status-push-failed</c> is recorded) and confirm
+///   contact pushes the close again before the outcome, which the operator
+///   journey would refuse while its query is open. No email is sent for the
+///   close: no notification hook maps the action (AC09).</item>
 ///   <item><c>updated</c>: the <c>continue-review-during-*</c> hop Continue
-///   review would take (<see cref="StandardUpdatedOrigin"/>), when it lands in
-///   assessment or <c>awaiting-decision</c>; a query raised before duly making
-///   is refused. The query was answered, so this is a normal determination
-///   (the reply-race case, RA-884 Q19).</item>
+///   review would take (<see cref="StandardUpdatedOrigin"/>), through the
+///   engine like <c>submit-for-decision</c>, when it lands in assessment or
+///   <c>awaiting-decision</c>; a query raised before duly making is refused.
+///   The query was answered, so this is a normal determination (the
+///   reply-race case, RA-884 Q19): no close, no flag, no close push.</item>
 /// </list>
+/// A replay of a recorded determination writes and pushes nothing. If the
+/// operator answers the query between this call's read and its write, the
+/// write finds the item in <c>updated</c> and refuses, and the call is decided
+/// once more from there.
 /// </summary>
 internal sealed class StandardLogDecisionService(
     IWorkItemPersistence persistence,
@@ -86,22 +91,14 @@ internal sealed class StandardLogDecisionService(
     IWorkItemRegistry registry,
     StandardLifecycleStrategies strategies,
     StandardDecisionPush decisionPush,
-    ILogger logger,
-    TimeProvider? timeProvider = null
+    ILogger logger
 ) : IStandardLogDecisionService
 {
     private const string AssessmentStateId = "assessment-in-progress";
-    private const string AwaitingDecisionStateId = "awaiting-decision";
+    private const string AwaitingDecisionStateId = StandardWorkflow.AwaitingDecisionStateId;
     private const string SubmitForDecisionActionId = "submit-for-decision";
 
-    // A call whose first hop lost a race (the operator answered the query
-    // while the close was being pushed) is re-evaluated once, from the state
-    // the item is then in.
-    private const int MaxPasses = 2;
-
     private const int MaxHopAttempts = 3;
-
-    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     public async Task<WorkItemActionResult> LogDecisionAsync(
         Guid workItemId,
@@ -121,20 +118,21 @@ internal sealed class StandardLogDecisionService(
             return identityFailure;
         }
 
+        // RA-884 Q19: the operator answered the query between this pass's
+        // read and its write, so nothing was written; decided once more from
+        // 'updated', as a normal determination.
         var pass = await DecideAsync(workItemId, outcome, effectiveDate, user, cancellationToken);
-        for (var attempt = 2; pass.LostRace && attempt <= MaxPasses; attempt++)
-        {
-            pass = await DecideAsync(workItemId, outcome, effectiveDate, user, cancellationToken);
-        }
-
-        return pass.Result;
+        return pass.QueryAnswered
+            ? (await DecideAsync(workItemId, outcome, effectiveDate, user, cancellationToken)).Result
+            : pass.Result;
     }
 
     /// <summary>
-    /// One pass's result, and whether its first hop lost a race with another
-    /// writer (the item had left the state the pass started from).
+    /// One pass's result, and whether its write found the query it was to
+    /// close already answered (the item had moved from <c>queried</c> to
+    /// <c>updated</c>), so nothing was written.
     /// </summary>
-    private readonly record struct Pass(WorkItemActionResult Result, bool LostRace = false);
+    private readonly record struct Pass(WorkItemActionResult Result, bool QueryAnswered = false);
 
     private async Task<Pass> DecideAsync(
         Guid workItemId,
@@ -211,11 +209,13 @@ internal sealed class StandardLogDecisionService(
         // RA-527: checked here, before any mint and the hop, so an item still
         // on older rules (its snapshot not yet migrated) is refused with
         // nothing written rather than parked in 'awaiting-decision' first.
-        // RA-884: likewise the first hop out of 'queried' or 'updated'.
+        // RA-884: likewise the close of an open query, or the Continue review
+        // hop out of 'updated'.
         var stepOneActionId = isApproval
             ? StandardWorkflow.MakeDeterminationApprovedActionId
             : StandardWorkflow.MakeDeterminationRejectedActionId;
-        foreach (var required in new[] { stepOneActionId, entry.Value.FirstHop?.ActionId })
+        var closeActionId = entry.Value.ClosesQuery ? StandardWorkflow.CloseQueryForDeterminationActionId : null;
+        foreach (var required in new[] { stepOneActionId, entry.Value.ContinueActionId, closeActionId })
         {
             if (required is not null && template?.Transitions.Any(t => Is(t.ActionId, required)) != true)
             {
@@ -230,28 +230,25 @@ internal sealed class StandardLogDecisionService(
         }
 
         var hops = new Hops(workItem, template, strategy, entry.Value);
-        return isApproval
+        var pass = isApproval
             ? await RecordApprovalAsync(hops, determinationEffectiveDate, user, cancellationToken)
             : await RecordRefusalAsync(hops, determinationEffectiveDate, user, cancellationToken);
+        return entry.Value.ClosesQuery ? await AfterCloseAsync(hops, pass, user, cancellationToken) : pass;
     }
 
     /// <summary>
-    /// RA-884: a hop taken before the usual ones: closing an open query
-    /// (<see cref="ClosesQuery"/>, pushed to the operator journey first) or
-    /// leaving the <c>updated</c> waypoint.
-    /// </summary>
-    private sealed record FirstHop(string ActionId, bool ClosesQuery);
-
-    /// <summary>
-    /// What <see cref="CheckEntryState"/> decided: a result to hand straight
-    /// back (an idempotent replay or a refusal), or, when the call may
-    /// proceed, the hops still needed: RA-884's first hop, if any, then
-    /// whether the <c>submit-for-decision</c> hop is still needed.
+    /// What <see cref="CheckEntryState"/> decided: a result to hand back
+    /// straight away (an idempotent replay or a refusal), or, when the call may
+    /// proceed, what it still needs: RA-884's Continue review hop out of
+    /// <c>updated</c> (<see cref="ContinueActionId"/>), whether the
+    /// <c>submit-for-decision</c> hop is still needed, and whether the write
+    /// closes an open query (<see cref="ClosesQuery"/>).
     /// </summary>
     private readonly record struct EntryCheck(
         WorkItemActionResult? Result,
         bool NeedsSubmitForDecision,
-        FirstHop? FirstHop = null
+        string? ContinueActionId = null,
+        bool ClosesQuery = false
     );
 
     /// <summary>The loaded item and everything the hops need from it.</summary>
@@ -303,9 +300,15 @@ internal sealed class StandardLogDecisionService(
             );
         }
 
+        // RA-884 AC05: a queried item may be determined once it is duly made
+        // (one queried before it was duly made must be duly made first). The
+        // write closes the query, landing it in 'awaiting-decision' itself, so
+        // no submit-for-decision hop.
         if (Is(workItem.StateId, StandardQueryActions.QueriedStateId))
         {
-            return CheckQueried(workItem);
+            return StandardQueriedOrigin.RefuseUnlessDulyMade(workItem) is { } notDulyMade
+                ? new EntryCheck(notDulyMade, false)
+                : new EntryCheck(null, false, ClosesQuery: true);
         }
 
         if (Is(workItem.StateId, StandardUpdatedOrigin.StateId))
@@ -323,30 +326,6 @@ internal sealed class StandardLogDecisionService(
     }
 
     /// <summary>
-    /// RA-884: a queried item may be determined once it is duly made (AC05:
-    /// one queried before it was duly made must be duly made first). The
-    /// close lands it in 'awaiting-decision', so no submit-for-decision hop.
-    /// </summary>
-    private static EntryCheck CheckQueried(WorkItem workItem)
-    {
-        var originStateId = StandardQueriedOrigin.ResolveOriginStateId(workItem);
-        return StandardQueriedOrigin.IsPastDulyMaking(originStateId)
-            ? new EntryCheck(
-                null,
-                false,
-                new FirstHop(StandardWorkflow.CloseQueryForDeterminationActionId, ClosesQuery: true)
-            )
-            : new EntryCheck(
-                WorkItemActionResult.Failure(
-                    WorkItemActionFailureCode.InvalidTransition,
-                    $"Work item {workItem.Id} is queried but has not been duly made "
-                        + $"(queried from '{originStateId ?? "(unknown)"}'), so no decision can be recorded until it is."
-                ),
-                false
-            );
-    }
-
-    /// <summary>
     /// RA-884 Q15/Q19: an item in the 'updated' waypoint (the operator has
     /// answered the query) may be determined when Continue review would carry
     /// it into assessment or 'awaiting-decision'; it takes that hop first.
@@ -360,16 +339,9 @@ internal sealed class StandardLogDecisionService(
             ? null
             : StandardUpdatedOrigin.ResolveOriginatingStateId(workItem, template);
 
-        if (Is(continueTo, AssessmentStateId) || Is(continueTo, AwaitingDecisionStateId))
-        {
-            return new EntryCheck(
-                null,
-                Is(continueTo, AssessmentStateId),
-                new FirstHop(continueActionId!, ClosesQuery: false)
-            );
-        }
-
-        return null;
+        return Is(continueTo, AssessmentStateId) || Is(continueTo, AwaitingDecisionStateId)
+            ? new EntryCheck(null, Is(continueTo, AssessmentStateId), continueActionId)
+            : null;
     }
 
     /// <summary>
@@ -403,8 +375,9 @@ internal sealed class StandardLogDecisionService(
     /// <summary>
     /// Step 1 of an approval. The type prepares first (re-accreditation
     /// refuses an item that already carries a number, then mints one), so a
-    /// failure there leaves the item untouched; then the hops (RA-884's first
-    /// hop, then <c>submit-for-decision</c>) if needed; then the type's write.
+    /// failure there leaves the item untouched; then the hops (RA-884's
+    /// Continue review hop, then <c>submit-for-decision</c>) if needed; then
+    /// the type's write, which also closes an open query.
     /// </summary>
     private async Task<Pass> RecordApprovalAsync(
         Hops hops,
@@ -422,7 +395,7 @@ internal sealed class StandardLogDecisionService(
 
         if (await ApplyHopsAsync(hops, user, cancellationToken) is { } failed)
         {
-            return failed;
+            return new Pass(failed);
         }
 
         var result = await preparation.RecordApprovedDeterminationAsync(
@@ -437,8 +410,8 @@ internal sealed class StandardLogDecisionService(
     }
 
     /// <summary>
-    /// Step 1 of a refusal: the hops if needed, then the type's write. Nothing
-    /// is minted.
+    /// Step 1 of a refusal: the hops if needed, then the type's write, which
+    /// also closes an open query. Nothing is minted.
     /// </summary>
     private async Task<Pass> RecordRefusalAsync(
         Hops hops,
@@ -450,7 +423,7 @@ internal sealed class StandardLogDecisionService(
         var workItemId = hops.WorkItem.Id;
         if (await ApplyHopsAsync(hops, user, cancellationToken) is { } failed)
         {
-            return failed;
+            return new Pass(failed);
         }
 
         var result = await hops.Strategy.Determinations.RecordRefusedDeterminationAsync(
@@ -465,93 +438,78 @@ internal sealed class StandardLogDecisionService(
     }
 
     /// <summary>
-    /// The hops before the determination's own write: RA-884's first hop (for
-    /// a close, pushed to the operator journey first), then
-    /// <c>submit-for-decision</c>. Returns the pass to hand back on failure,
-    /// or null once the item is in <c>awaiting-decision</c>.
+    /// The engine hops before the determination's own write: RA-884's
+    /// Continue review hop out of <c>updated</c>, then
+    /// <c>submit-for-decision</c>. Returns the failure to hand back, or null
+    /// once the item is where the write expects it.
     /// </summary>
-    private async Task<Pass?> ApplyHopsAsync(Hops hops, ClaimsPrincipal user, CancellationToken cancellationToken)
-    {
-        var workItemId = hops.WorkItem.Id;
-        if (hops.Entry.FirstHop is { } firstHop)
-        {
-            StandardDecisionPush.Delivery? delivery = null;
-            if (firstHop.ClosesQuery)
-            {
-                delivery = await PushQueryCloseAsync(hops, user, cancellationToken);
-                if (delivery.Failed)
-                {
-                    return new Pass(
-                        WorkItemActionResult.Failure(
-                            WorkItemActionFailureCode.UpstreamNotificationFailed,
-                            "The decision could not be recorded because the operator journey could not be told "
-                                + "the query is closed. No change was made; try again shortly."
-                        )
-                    );
-                }
-            }
-
-            var applied = await ApplyHopAsync(workItemId, firstHop.ActionId, user, cancellationToken);
-            if (applied is not null)
-            {
-                return new Pass(applied, await LostRaceAsync(hops.WorkItem, cancellationToken));
-            }
-
-            if (delivery is not null)
-            {
-                await decisionPush.RecordDeliveredAsync(delivery, user, cancellationToken);
-            }
-        }
-
-        if (
-            hops.Entry.NeedsSubmitForDecision
-            && await ApplyHopAsync(workItemId, SubmitForDecisionActionId, user, cancellationToken) is { } failed
-        )
-        {
-            return new Pass(failed);
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// RA-884: tells the operator journey the query is closed
-    /// (<c>queried</c> → <c>awaiting-decision</c>) before the close is written,
-    /// through the decision push and its retry pipeline. A type with no push
-    /// target is not pushed.
-    /// </summary>
-    private Task<StandardDecisionPush.Delivery> PushQueryCloseAsync(
+    private async Task<WorkItemActionResult?> ApplyHopsAsync(
         Hops hops,
         ClaimsPrincipal user,
         CancellationToken cancellationToken
-    ) =>
-        decisionPush.PushAsync(
-            hops.WorkItem,
-            hops.Template,
-            hops.Strategy.OperatorJourneyPush,
-            new StandardDecisionPush.PushedMove(
-                StandardQueryActions.QueriedStateId,
-                AwaitingDecisionStateId,
-                StandardWorkflow.CloseQueryForDeterminationActionId
-            ),
-            new StandardDecisionPush.PushDetails(
-                StandardWorkflow.CloseQueryForDeterminationDisplayName,
-                _timeProvider.GetUtcNow().UtcDateTime,
-                EffectiveDate: null
-            ),
-            user,
-            cancellationToken
-        );
+    )
+    {
+        var workItemId = hops.WorkItem.Id;
+        if (
+            hops.Entry.ContinueActionId is { } continueActionId
+            && await ApplyHopAsync(workItemId, continueActionId, user, cancellationToken) is { } continueFailed
+        )
+        {
+            return continueFailed;
+        }
+
+        return hops.Entry.NeedsSubmitForDecision
+            ? await ApplyHopAsync(workItemId, SubmitForDecisionActionId, user, cancellationToken)
+            : null;
+    }
 
     /// <summary>
-    /// Whether the item has left the state this pass started from, so a
-    /// failed first hop lost a race (the operator answered the query, say)
-    /// and the call is worth re-evaluating from where the item now is.
+    /// RA-884 D1: after a write that was to close an open query. Once it has
+    /// committed the close (not a replay, which writes and pushes nothing),
+    /// the operator journey is told, through the decision pipeline and its
+    /// retry budget. The determination stands whatever the push does: a close
+    /// it was not told of is pushed again by confirm contact before the outcome.
+    /// A write that found the query already answered (the item moved to
+    /// <c>updated</c>) wrote nothing, and the call is decided again from there.
     /// </summary>
-    private async Task<bool> LostRaceAsync(WorkItem started, CancellationToken cancellationToken)
+    private async Task<Pass> AfterCloseAsync(
+        Hops hops,
+        Pass pass,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken
+    )
     {
-        var current = await persistence.GetByIdAsync(started.Id, cancellationToken);
-        return current is not null && !Is(current.StateId, started.StateId);
+        var result = pass.Result;
+        if (!result.IsSuccess)
+        {
+            var current = await persistence.GetByIdAsync(hops.WorkItem.Id, cancellationToken);
+            return pass with { QueryAnswered = current is not null && Is(current.StateId, StandardUpdatedOrigin.StateId) };
+        }
+
+        if (result.IsIdempotentReplay || StandardQueriedOrigin.UndeliveredQueryClose(result.WorkItem!) is not { } close)
+        {
+            return pass;
+        }
+
+        // Committed, so a client that gives up waiting must not cancel the push.
+        var delivery = await decisionPush.DeliverQueryCloseAsync(
+            result.WorkItem!,
+            close,
+            hops.Template,
+            hops.Strategy.OperatorJourneyPush,
+            user,
+            CancellationToken.None
+        );
+        if (delivery.Failed)
+        {
+            logger.LogWarning(
+                "Work item {WorkItemId} was determined whilst queried, but the operator journey could not be told "
+                    + "the query is closed; confirm contact will push the close again before the outcome.",
+                hops.WorkItem.Id
+            );
+        }
+
+        return pass;
     }
 
     private void LogStepOne(WorkItemActionResult result, Guid workItemId, string outcome, ClaimsPrincipal user)
@@ -581,11 +539,12 @@ internal sealed class StandardLogDecisionService(
 
     /// <summary>
     /// Applies one internal hop through the engine (<c>submit-for-decision</c>
-    /// or RA-884's first hop). Returns the failure to hand back, or null when
-    /// it landed. A version conflict is retried up to <see cref="MaxHopAttempts"/>
-    /// times: the engine re-reads the item on each apply, and an out-of-band
-    /// audit append (the post-commit status push of a Continue review hop
-    /// recording its outcome) can bump the version between two hops.
+    /// or RA-884's Continue review hop). Returns the failure to hand back, or
+    /// null when it landed. A version conflict is retried up to
+    /// <see cref="MaxHopAttempts"/> times: the engine re-reads the item on each
+    /// apply, and an out-of-band audit append (the post-commit status push of a
+    /// Continue review hop recording its outcome) can bump the version between
+    /// two hops.
     /// </summary>
     private async Task<WorkItemActionResult?> ApplyHopAsync(
         Guid workItemId,

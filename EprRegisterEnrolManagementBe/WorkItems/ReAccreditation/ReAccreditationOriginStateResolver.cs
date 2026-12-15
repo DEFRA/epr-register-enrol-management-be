@@ -50,22 +50,12 @@ internal sealed class ReAccreditationOriginStateResolver : IWorkItemOriginStateR
             return null;
         }
 
-        if (string.Equals(workItem.StateId, StandardQueryActions.QueriedStateId, StringComparison.OrdinalIgnoreCase))
-        {
-            return StandardQueriedOrigin.ResolveOriginStateId(workItem);
-        }
-
-        if (!string.Equals(workItem.StateId, StandardUpdatedOrigin.StateId, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        // Null when the originating state cannot be determined (an item whose
-        // frozen snapshot predates the continue-review-during-* transitions).
-        // Abstaining makes the engine fall back to 'updated' itself, which
-        // correctly refuses every origin-specific call to action, rather than
-        // guessing a state and offering one that would move the application
-        // backwards.
-        return StandardUpdatedOrigin.ResolveOriginatingStateId(workItem, template);
+        // For 'updated', null when the originating state cannot be determined
+        // (an item whose frozen snapshot predates the continue-review-during-*
+        // transitions). Abstaining makes the engine fall back to 'updated'
+        // itself, which correctly refuses every origin-specific call to
+        // action, rather than guessing a state and offering one that would
+        // move the application backwards.
+        return StandardQueriedOrigin.ResolveReportedOriginStateId(workItem, template);
     }
 }

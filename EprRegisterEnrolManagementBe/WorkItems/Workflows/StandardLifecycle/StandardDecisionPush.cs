@@ -29,6 +29,9 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 ///
 /// A type with no push target (the operator journey cannot apply it) is never pushed: the
 /// delivery is <see cref="Delivery.NotPushed"/> and nothing is recorded.
+///
+/// RA-884: the same pipeline also carries a determination's close of an open
+/// query, AFTER the close is committed (<see cref="DeliverQueryCloseAsync"/>).
 /// </summary>
 internal class StandardDecisionPush(
     IOperatorBackendPushAdapter pushAdapter,
@@ -74,15 +77,13 @@ internal class StandardDecisionPush(
     }
 
     /// <summary>The move a push reports: where from, where to, and by which action.</summary>
-    public readonly record struct PushedMove(string FromStateId, string ToStateId, string ActionId);
+    private readonly record struct PushedMove(string FromStateId, string ToStateId, string ActionId);
 
     /// <summary>
-    /// As the confirm-contact push, for any <paramref name="move"/>. RA-884: the
-    /// close of an open query by a determination is pushed this way, before
-    /// the close is written, so the operator journey has closed its query
-    /// before the outcome is ever pushed at confirm contact.
+    /// As the confirm-contact push, for any <paramref name="move"/>: also RA-884's
+    /// close of an open query by a determination (<see cref="DeliverQueryCloseAsync"/>).
     /// </summary>
-    public async Task<Delivery> PushAsync(
+    private async Task<Delivery> PushAsync(
         WorkItem workItem,
         IWorkItemTemplate? template,
         IOperatorJourneyPush? target,
@@ -119,8 +120,8 @@ internal class StandardDecisionPush(
         }
 
         logger.LogWarning(
-            "Outcome {ActionId} for work item {WorkItemId} abandoned: the operator journey could not be "
-                + "notified (correlation {CorrelationId}): {ErrorMessage}. No state was changed.",
+            "Push of {ActionId} for work item {WorkItemId} failed: the operator journey could not be "
+                + "notified (correlation {CorrelationId}): {ErrorMessage}.",
             actionId,
             workItem.Id,
             correlationId,
@@ -135,6 +136,47 @@ internal class StandardDecisionPush(
             extraKey: "errorMessage",
             extraValue: pushResult.ErrorMessage
         );
+        return delivery;
+    }
+
+    /// <summary>
+    /// RA-884 D1: tells the operator journey that a determination closed the
+    /// open query (<c>queried</c> → <c>awaiting-decision</c>), once this service
+    /// has committed the close (<paramref name="close"/>, its
+    /// <c>close-query-for-determination</c> entry, whose time the push carries),
+    /// through the decision pipeline and its retry budget, and records how it
+    /// went: <c>status-push-sent</c> or <c>-skipped</c>, else
+    /// <c>status-push-failed</c>. Until one of the first two is recorded,
+    /// confirm contact pushes it again before the outcome
+    /// (<see cref="StandardQueriedOrigin.UndeliveredQueryClose"/>).
+    /// </summary>
+    public async Task<Delivery> DeliverQueryCloseAsync(
+        WorkItem workItem,
+        WorkItemAuditEntry close,
+        IWorkItemTemplate? template,
+        IOperatorJourneyPush? target,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken
+    )
+    {
+        var delivery = await PushAsync(
+            workItem,
+            template,
+            target,
+            new PushedMove(
+                StandardQueryActions.QueriedStateId,
+                StandardWorkflow.AwaitingDecisionStateId,
+                StandardWorkflow.CloseQueryForDeterminationActionId
+            ),
+            new PushDetails(StandardWorkflow.CloseQueryForDeterminationDisplayName, close.CreatedAt, EffectiveDate: null),
+            user,
+            cancellationToken
+        );
+        if (!delivery.Failed)
+        {
+            await RecordDeliveredAsync(delivery, user, cancellationToken);
+        }
+
         return delivery;
     }
 

@@ -81,6 +81,9 @@ public static class StandardWorkflow
     /// <summary>The terminal "Withdrawn" state.</summary>
     public const string WithdrawnStateId = "withdrawn";
 
+    /// <summary>The state a determination is recorded from ("Awaiting decision").</summary>
+    public const string AwaitingDecisionStateId = "awaiting-decision";
+
     /// <summary>
     /// RA-884: duly making a queried item whose query was raised before it was
     /// duly made. A self-loop on <c>queried</c>: the query stays open, and the
@@ -89,8 +92,8 @@ public static class StandardWorkflow
     public const string DulyMakeWhilstQueriedActionId = "duly-make-during-query";
 
     /// <summary>
-    /// RA-884: the hop a determination takes out of <c>queried</c>, closing the
-    /// open query: <c>queried</c> → <c>awaiting-decision</c>.
+    /// RA-884: a determination's close of an open query, recorded in the
+    /// determination's own write: <c>queried</c> → <c>awaiting-decision</c>.
     /// </summary>
     public const string CloseQueryForDeterminationActionId = "close-query-for-determination";
 
@@ -132,7 +135,7 @@ public static class StandardWorkflow
         "Updated"
     );
     private static readonly WorkItemState s_awaitingDecision = new(
-        "awaiting-decision",
+        AwaitingDecisionStateId,
         "Awaiting decision"
     );
 
@@ -324,14 +327,15 @@ public static class StandardWorkflow
             s_awaitingDecision.Id,
             CallerInvocable: false
         ),
-        // RA-884 (re-accreditation v20): the hop a determination takes out of
-        // 'queried' when the query's origin is duly made or later. It closes
-        // the open query: the operator can no longer respond.
-        // StandardLogDecisionService applies it, after pushing the close to the
-        // operator journey before anything is written, then records the
-        // determination as from 'awaiting-decision'. CallerInvocable is false
-        // so only that route reaches it (the generic action route would close
-        // the query with no determination and no push).
+        // RA-884 (re-accreditation v20): a determination's close of an open
+        // query, when the query's origin is duly made or later: the operator
+        // can no longer respond. Declared for the record and the rules check;
+        // the engine never applies it. The type's step 1 write records it
+        // together with the determination, in one write
+        // (StandardQueriedOrigin.CloseForDetermination), and
+        // StandardLogDecisionService then pushes the close to the operator
+        // journey. CallerInvocable is false so the generic action route
+        // cannot close the query with no determination and no push.
         new WorkItemTransition(
             CloseQueryForDeterminationActionId,
             CloseQueryForDeterminationDisplayName,

@@ -185,8 +185,8 @@ internal sealed class ReAccreditationModule : IWorkItemModule
         // RA-000: makes the query-during-* transitions not caller-invocable,
         // so only the query service applies them (→ v19). Registered after the
         // v18 migration, which adds a caller-invocable query-during-assessment
-        // from assessment-started, so it is the one that sets the final
-        // version. Writes only the stored rules and template version.
+        // from assessment-started, so its v19 form wins. Writes only the
+        // stored rules and template version.
         services.AddSingleton<IWorkItemMigration, ReAccreditationQueryNotCallerInvocableSnapshotMigration>();
         // RA-884: declares the duly make whilst queried and the query close
         // for a determination (→ v20). The last snapshot migration, so it sets
@@ -334,8 +334,7 @@ internal sealed class ReAccreditationModule : IWorkItemModule
                 sp.GetRequiredService<IWorkItemRegistry>(),
                 StandardLifecycleStrategies.Of(Strategy(sp)),
                 sp.GetRequiredService<StandardDecisionPush>(),
-                Logger<StandardLogDecisionService>(sp),
-                sp.GetRequiredService<TimeProvider>()
+                Logger<StandardLogDecisionService>(sp)
             )
         );
         // RA-854: correcting the valid-from date before confirm contact.

@@ -172,6 +172,37 @@ public sealed class StandardQueryDeterminationSnapshotMigrationTests
     }
 
     /// <summary>
+    /// A snapshot already past the target version keeps its own version: the
+    /// migration adds what it lacks but never takes its label back.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TypeIds))]
+    public async Task ApplyAsync_keeps_the_version_of_a_snapshot_already_past_the_target(string typeId)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var c = For(typeId);
+        var later = $"v{int.Parse(c.Version[1..], System.Globalization.CultureInfo.InvariantCulture) + 1}";
+        var pre = PreRa884(c);
+        var item = Item(
+            typeId,
+            new WorkItemTemplateSnapshot
+            {
+                TemplateVersion = later,
+                States = pre.States,
+                Transitions = pre.Transitions,
+            }
+        );
+        var persistence = PersistenceReturning(item, ct);
+
+        await c.Migration.ApplyAsync(persistence, ct);
+
+        Assert.Equal(later, item.TemplateVersion);
+        Assert.Equal(later, item.TemplateSnapshot!.TemplateVersion);
+        Assert.Equal(Keys(c.Type.Transitions), Keys(item.TemplateSnapshot.Transitions));
+        await persistence.Received(1).ReplaceAsync(item, ct);
+    }
+
+    /// <summary>
     /// Every earlier snapshot migration of the type leaves a live snapshot
     /// alone, so none of them takes it back to an older version.
     /// </summary>

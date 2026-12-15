@@ -553,8 +553,8 @@ public sealed class AddOverseasSiteQueryEndpointTests(MongoIntegrationFixture fi
         Assert.Equal("assessment-in-progress", (await factory.Persistence.GetByIdAsync(id, ct))!.StateId);
     }
 
-    // AC02/AC06: a duly made add-ORS item is determined whilst queried; the operator backend is told the query is
-    // closed before anything is written, and a response after it is refused.
+    // AC02/AC06: a duly made add-ORS item is determined whilst queried; the close is committed with the determination,
+    // then pushed to the operator backend, and a response after it is refused.
     [Fact]
     public async Task A_duly_made_item_is_determined_whilst_queried_which_closes_the_query()
     {

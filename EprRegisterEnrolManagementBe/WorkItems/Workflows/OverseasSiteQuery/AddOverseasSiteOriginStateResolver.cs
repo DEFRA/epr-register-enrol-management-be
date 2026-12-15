@@ -31,13 +31,6 @@ internal sealed class AddOverseasSiteOriginStateResolver(string typeId)
             return null;
         }
 
-        if (string.Equals(workItem.StateId, StandardQueryActions.QueriedStateId, StringComparison.OrdinalIgnoreCase))
-        {
-            return StandardQueriedOrigin.ResolveOriginStateId(workItem);
-        }
-
-        return string.Equals(workItem.StateId, StandardUpdatedOrigin.StateId, StringComparison.OrdinalIgnoreCase)
-            ? StandardUpdatedOrigin.ResolveOriginatingStateId(workItem, template)
-            : null;
+        return StandardQueriedOrigin.ResolveReportedOriginStateId(workItem, template);
     }
 }

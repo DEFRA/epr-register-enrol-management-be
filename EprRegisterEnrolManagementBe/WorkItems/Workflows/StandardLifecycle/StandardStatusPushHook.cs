@@ -143,7 +143,9 @@ internal sealed class StandardStatusPushHook(
 
     // The decision actions whose push StandardConfirmContactService owns
     // (pushed once, before commit), and RA-884's query close, which
-    // StandardLogDecisionService pushes once, before commit, the same way.
+    // StandardLogDecisionService pushes after the determination commits it
+    // (and confirm contact again if that push failed). Its write runs hooks
+    // only for the determination's own action, so this is belt and braces.
     // submit-for-decision is pushed by nobody.
     private static readonly HashSet<string> s_decisionServicePushedActionIds = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -505,10 +507,7 @@ internal sealed class StandardStatusPushHook(
     private static DateOnly? DulyMakePaymentDate(WorkItem workItem, string actionId)
     {
         // RA-884: and a duly make whilst queried.
-        if (
-            !string.Equals(actionId, StandardDulyMakingService.ActionId, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(actionId, StandardWorkflow.DulyMakeWhilstQueriedActionId, StringComparison.OrdinalIgnoreCase)
-        )
+        if (!StandardDulyMakingService.IsDulyMake(actionId))
             return null;
         var value = workItem.Payload?.GetValue(IStandardDulyMakingRules.PaymentDateField, BsonNull.Value);
         return value is { IsString: true }

@@ -21,7 +21,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// stamps the accreditation number its caller minted and the valid-from date
 /// the caseworker entered (RA-854), moves the item from <c>awaiting-decision</c> to the non-terminal
 /// <c>approved-pending-contact</c>, and records the determination. Nothing is
-/// applied. An item that already carries an accreditation id is refused
+/// applied. RA-884: from <c>queried</c>, the same write first closes the open
+/// query (<see cref="StandardQueriedOrigin.CloseForDetermination"/>). An item that already carries an accreditation id is refused
 /// (<see cref="ReAccreditationAccreditationNumber.RefuseIfAlreadyIssued"/>):
 /// the number is minted once and never overwritten.
 ///
@@ -302,16 +303,22 @@ internal sealed class ReAccreditationApprovalService(
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             var workItem = await persistence.GetByIdAsync(workItemId, cancellationToken);
+            var now = _timeProvider.GetUtcNow();
+            var nowUtc = now.UtcDateTime;
+
+            // RA-884 D1: a queried item's open query is closed in this same write.
             if (
-                ValidateStepOneTarget(workItemId, workItem) is { } validationResult
+                (
+                    StandardQueriedOrigin.CloseForDetermination(workItem, registry, user, nowUtc)
+                    ?? ValidateStepOneTarget(workItemId, workItem)
+                ) is
+                { } validationResult
             )
             {
                 return validationResult;
             }
 
             var previousState = workItem!.StateId;
-            var now = _timeProvider.GetUtcNow();
-            var nowUtc = now.UtcDateTime;
 
             // RA-527 task 007: the number, and (RA-854) the valid-from date.
             // The start date and year are stamped at step 2, which applies the outcome, and the SLA clock

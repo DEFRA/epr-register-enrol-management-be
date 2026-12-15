@@ -514,13 +514,15 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         Assert.Equal(2, (await factory.Persistence.GetByIdAsync(id, ct))!.AuditLog.Count);
     }
 
-    // RA-884 AC06/AC08: a determination whilst queried closes the query, first
-    // telling the operator journey (before anything is written), and records
-    // that it was made whilst the query was open.
+    // RA-884 AC06/AC08, D1: a determination whilst queried closes the query and
+    // records the determination in ONE write (the close entry, the
+    // determination flagged queryOpen, the move to pending contact), and only
+    // then tells the operator journey the query is closed. A replay changes
+    // nothing and pushes nothing, and confirm contact does not push the close again.
     [Theory]
     [InlineData("approved", "approved-pending-contact")]
     [InlineData("rejected", "rejected-pending-contact")]
-    public async Task A_determination_whilst_queried_closes_the_query_and_records_it_was_open(
+    public async Task A_determination_whilst_queried_closes_the_query_in_its_own_write_then_pushes_the_close(
         string outcome,
         string pendingStateId
     )
@@ -530,23 +532,29 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         await using var factory = new LifecycleFactory(fixture, pushAdapter);
         using var client = factory.CreateClient();
         var id = await factory.SeedQueriedAsync(TestTypes.Pushed, "assessment-started", "query-during-assessment", ct);
+        var seededVersion = (await factory.Persistence.GetByIdAsync(id, ct))!.Version;
+        var atPush = new List<WorkItem>();
+        CaptureItemAtEachDecisionPush(pushAdapter, factory, id, atPush);
 
         var response = await PostDecisionAsync(client, id, outcome, ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var decided = await factory.Persistence.GetByIdAsync(id, ct);
-        Assert.Equal(pendingStateId, decided!.StateId);
-        var close = Assert.Single(
-            decided.AuditLog,
-            a => a.Action == "action-applied" && a.Details["actionId"] == "close-query-for-determination"
+        // When the close was pushed, MB had already committed it with the
+        // determination, in one write.
+        var committed = Assert.Single(atPush);
+        Assert.Equal(pendingStateId, committed.StateId);
+        Assert.Equal(seededVersion + 1, committed.Version);
+        Assert.Equal(
+            ["query-during-assessment", "close-query-for-determination", $"make-determination-{outcome}"],
+            committed.AuditLog.Where(a => a.Action == "action-applied").Select(a => a.Details["actionId"])
         );
+        var close = committed.AuditLog.Single(a => a.Details.GetValueOrDefault("actionId") == "close-query-for-determination");
         Assert.Equal("Query closed by determination", close.Details["actionDisplayName"]);
         Assert.Equal("queried", close.Details["fromStateId"]);
         Assert.Equal("awaiting-decision", close.Details["toStateId"]);
-        var determination = Assert.Single(decided.AuditLog, a => a.Action == "determination-made");
-        Assert.Equal("true", determination.Details["queryOpen"]);
+        Assert.Equal("true", committed.AuditLog.Single(a => a.Action == "determination-made").Details["queryOpen"]);
 
-        // The close went to the operator journey once, as a decision push.
+        // The close went to the operator journey once, as a decision push, and is recorded as sent.
         var push = DecisionPushChange(Assert.Single(pushAdapter.ReceivedCalls(), IsDecisionPush));
         Assert.Equal(id, push.WorkItemId);
         Assert.Equal("queried", push.FromStateId);
@@ -554,8 +562,21 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         Assert.Equal("Awaiting decision", push.ToStateDisplayName);
         Assert.Equal("close-query-for-determination", push.ActionId);
         Assert.Equal("Query closed by determination", push.ActionDisplayName);
-        var sent = Assert.Single(decided.AuditLog, a => a.Action == "status-push-sent");
+        var decided = await factory.Persistence.GetByIdAsync(id, ct);
+        var sent = Assert.Single(decided!.AuditLog, a => a.Action == "status-push-sent");
         Assert.Equal("close-query-for-determination", sent.Details["actionId"]);
+
+        // A replay writes nothing and pushes nothing.
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, outcome, ct)).StatusCode);
+        Assert.Equal(decided.Version, (await factory.Persistence.GetByIdAsync(id, ct))!.Version);
+        Assert.Single(pushAdapter.ReceivedCalls(), IsDecisionPush);
+
+        // Confirm contact pushes only the outcome: the close was delivered.
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, ct)).StatusCode);
+        Assert.Equal(
+            ["close-query-for-determination", $"confirm-contact-{outcome}"],
+            pushAdapter.ReceivedCalls().Where(IsDecisionPush).Select(c => DecisionPushChange(c).ActionId)
+        );
     }
 
     // RA-884 AC05: queried before it was duly made, it must be duly made first.
@@ -589,13 +610,17 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         Assert.Equal("true", pending.AuditLog.Single(a => a.Action == "determination-made").Details["queryOpen"]);
     }
 
-    // The close must reach the operator journey before step 2 can: if it
-    // cannot be told, nothing is written and a retry completes it.
+    // RA-884 D1: MB is the authority, so a close the operator journey cannot be
+    // told of leaves the determination recorded (with status-push-failed).
+    // Replaying the decision changes nothing and pushes nothing; confirm
+    // contact pushes the close first and goes no further until it lands, so
+    // the operator journey is never sent the outcome while its query is open.
     [Fact]
-    public async Task A_determination_whilst_queried_writes_nothing_when_the_close_cannot_be_pushed()
+    public async Task A_close_that_cannot_be_pushed_leaves_the_determination_recorded_and_confirm_contact_pushes_it_first()
     {
         var ct = TestContext.Current.CancellationToken;
         var pushAdapter = PushAdapterReturning(
+            OperatorBackendPushResult.Failure("operator journey unreachable"),
             OperatorBackendPushResult.Failure("operator journey unreachable"),
             OperatorBackendPushResult.Success()
         );
@@ -603,20 +628,51 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         using var client = factory.CreateClient();
         var id = await factory.SeedQueriedAsync(TestTypes.Pushed, "duly-made", "query-during-duly-made", ct);
 
-        var failed = await PostDecisionAsync(client, id, "rejected", ct);
+        var decided = await PostDecisionAsync(client, id, "rejected", ct);
 
-        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
-        var untouched = await factory.Persistence.GetByIdAsync(id, ct);
-        Assert.Equal("queried", untouched!.StateId);
-        var pushFailed = Assert.Single(untouched.AuditLog, a => a.Action == "status-push-failed");
+        Assert.Equal(HttpStatusCode.OK, decided.StatusCode);
+        var recorded = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("rejected-pending-contact", recorded!.StateId);
+        Assert.Equal("true", recorded.AuditLog.Single(a => a.Action == "determination-made").Details["queryOpen"]);
+        var pushFailed = Assert.Single(recorded.AuditLog, a => a.Action == "status-push-failed");
         Assert.Equal("close-query-for-determination", pushFailed.Details["actionId"]);
-        Assert.DoesNotContain(untouched.AuditLog, a => a.Action == "action-applied" && a.Details["toStateId"] != "queried");
+        Assert.DoesNotContain(recorded.AuditLog, a => a.Action == "status-push-sent");
 
-        var retried = await PostDecisionAsync(client, id, "rejected", ct);
+        // A replay is a no-op: no write, no second close push.
+        Assert.Equal(HttpStatusCode.OK, (await PostDecisionAsync(client, id, "rejected", ct)).StatusCode);
+        Assert.Equal(recorded.Version, (await factory.Persistence.GetByIdAsync(id, ct))!.Version);
+        Assert.Single(pushAdapter.ReceivedCalls(), IsDecisionPush);
 
-        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
-        Assert.Equal("rejected-pending-contact", (await factory.Persistence.GetByIdAsync(id, ct))!.StateId);
-        Assert.Equal(2, pushAdapter.ReceivedCalls().Count(IsDecisionPush));
+        // Confirm contact re-pushes the close; it fails again, so nothing else happens.
+        var refused = await PostConfirmContactAsync(client, id, ct);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, refused.StatusCode);
+        var stillPending = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("rejected-pending-contact", stillPending!.StateId);
+        Assert.Equal(
+            ["close-query-for-determination", "close-query-for-determination"],
+            pushAdapter.ReceivedCalls().Where(IsDecisionPush).Select(c => DecisionPushChange(c).ActionId)
+        );
+
+        // Once the close lands, the outcome follows in the same call.
+        var confirmed = await PostConfirmContactAsync(client, id, ct);
+
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        var refusedCase = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("rejected", refusedCase!.StateId);
+        Assert.Equal(
+            [
+                "close-query-for-determination",
+                "close-query-for-determination",
+                "close-query-for-determination",
+                "confirm-contact-rejected",
+            ],
+            pushAdapter.ReceivedCalls().Where(IsDecisionPush).Select(c => DecisionPushChange(c).ActionId)
+        );
+        Assert.Equal(
+            ["close-query-for-determination", "confirm-contact-rejected"],
+            refusedCase.AuditLog.Where(a => a.Action == "status-push-sent").Select(a => a.Details["actionId"])
+        );
     }
 
     // RA-884 Q15/Q19: the operator answered before the decision was submitted,
@@ -745,6 +801,24 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
             .Returns(Task.FromResult(OperatorBackendPushResult.Success()));
         return adapter;
     }
+
+    /// <summary>Adds to <paramref name="captured"/> the item as persisted when each decision push is sent.</summary>
+    private static void CaptureItemAtEachDecisionPush(
+        IOperatorBackendPushAdapter pushAdapter,
+        LifecycleFactory factory,
+        Guid id,
+        List<WorkItem> captured
+    ) =>
+        pushAdapter
+            .When(a =>
+                a.PushStatusChangedAsync(
+                    OperatorBackendStatusRoute.AccreditationApplication,
+                    OperatorBackendPushPipeline.Decision,
+                    Arg.Any<OperatorJourneyStatusChange>(),
+                    Arg.Any<CancellationToken>()
+                )
+            )
+            .Do(_ => captured.Add(factory.Persistence.GetByIdAsync(id, CancellationToken.None).GetAwaiter().GetResult()!));
 
     private static async Task WaitForAuditAsync(LifecycleFactory factory, Guid id, string action, CancellationToken ct)
     {
