@@ -83,7 +83,9 @@ internal interface IStandardLogDecisionService
 /// A replay of a recorded determination writes and pushes nothing. If the
 /// operator answers the query between this call's read and its write, the
 /// write finds the item in <c>updated</c> and refuses, and the call is decided
-/// once more from there.
+/// once more from there. Likewise when the Continue review hop out of
+/// <c>updated</c> is refused because another writer (a double-submit, say)
+/// has already moved the item on: decided once more, it replays.
 /// </summary>
 internal sealed class StandardLogDecisionService(
     IWorkItemPersistence persistence,
@@ -118,21 +120,25 @@ internal sealed class StandardLogDecisionService(
             return identityFailure;
         }
 
-        // RA-884 Q19: the operator answered the query between this pass's
-        // read and its write, so nothing was written; decided once more from
-        // 'updated', as a normal determination.
+        // RA-884: another writer moved the item on between this pass's read
+        // and its write, so nothing was written; decided once more from where
+        // it now is. Q19: the operator answered the query, so from 'updated',
+        // as a normal determination. A double-submit from 'updated': the
+        // other call determined it, so a replay.
         var pass = await DecideAsync(workItemId, outcome, effectiveDate, user, cancellationToken);
-        return pass.QueryAnswered
+        return pass.LostRace
             ? (await DecideAsync(workItemId, outcome, effectiveDate, user, cancellationToken)).Result
             : pass.Result;
     }
 
     /// <summary>
-    /// One pass's result, and whether its write found the query it was to
-    /// close already answered (the item had moved from <c>queried</c> to
-    /// <c>updated</c>), so nothing was written.
+    /// One pass's result, and whether it lost a race with another writer, so
+    /// nothing was written: its write found the query it was to close already
+    /// answered (the item had moved from <c>queried</c> to <c>updated</c>), or
+    /// its Continue review hop was refused because the item had left
+    /// <c>updated</c>.
     /// </summary>
-    private readonly record struct Pass(WorkItemActionResult Result, bool QueryAnswered = false);
+    private readonly record struct Pass(WorkItemActionResult Result, bool LostRace = false);
 
     private async Task<Pass> DecideAsync(
         Guid workItemId,
@@ -395,7 +401,7 @@ internal sealed class StandardLogDecisionService(
 
         if (await ApplyHopsAsync(hops, user, cancellationToken) is { } failed)
         {
-            return new Pass(failed);
+            return failed;
         }
 
         var result = await preparation.RecordApprovedDeterminationAsync(
@@ -423,7 +429,7 @@ internal sealed class StandardLogDecisionService(
         var workItemId = hops.WorkItem.Id;
         if (await ApplyHopsAsync(hops, user, cancellationToken) is { } failed)
         {
-            return new Pass(failed);
+            return failed;
         }
 
         var result = await hops.Strategy.Determinations.RecordRefusedDeterminationAsync(
@@ -440,14 +446,12 @@ internal sealed class StandardLogDecisionService(
     /// <summary>
     /// The engine hops before the determination's own write: RA-884's
     /// Continue review hop out of <c>updated</c>, then
-    /// <c>submit-for-decision</c>. Returns the failure to hand back, or null
-    /// once the item is where the write expects it.
+    /// <c>submit-for-decision</c>. Returns the pass to hand back on failure, or
+    /// null once the item is where the write expects it. A Continue review hop
+    /// refused because the item has left <c>updated</c> lost a race (another
+    /// call determined it, say), so the call is decided again from there.
     /// </summary>
-    private async Task<WorkItemActionResult?> ApplyHopsAsync(
-        Hops hops,
-        ClaimsPrincipal user,
-        CancellationToken cancellationToken
-    )
+    private async Task<Pass?> ApplyHopsAsync(Hops hops, ClaimsPrincipal user, CancellationToken cancellationToken)
     {
         var workItemId = hops.WorkItem.Id;
         if (
@@ -455,11 +459,17 @@ internal sealed class StandardLogDecisionService(
             && await ApplyHopAsync(workItemId, continueActionId, user, cancellationToken) is { } continueFailed
         )
         {
-            return continueFailed;
+            var current = await persistence.GetByIdAsync(workItemId, cancellationToken);
+            return new Pass(
+                continueFailed,
+                LostRace: current is not null && !Is(current.StateId, StandardUpdatedOrigin.StateId)
+            );
         }
 
-        return hops.Entry.NeedsSubmitForDecision
-            ? await ApplyHopAsync(workItemId, SubmitForDecisionActionId, user, cancellationToken)
+        return
+            hops.Entry.NeedsSubmitForDecision
+            && await ApplyHopAsync(workItemId, SubmitForDecisionActionId, user, cancellationToken) is { } failed
+            ? new Pass(failed)
             : null;
     }
 
@@ -483,7 +493,7 @@ internal sealed class StandardLogDecisionService(
         if (!result.IsSuccess)
         {
             var current = await persistence.GetByIdAsync(hops.WorkItem.Id, cancellationToken);
-            return pass with { QueryAnswered = current is not null && Is(current.StateId, StandardUpdatedOrigin.StateId) };
+            return pass with { LostRace = current is not null && Is(current.StateId, StandardUpdatedOrigin.StateId) };
         }
 
         if (result.IsIdempotentReplay || StandardQueriedOrigin.UndeliveredQueryClose(result.WorkItem!) is not { } close)

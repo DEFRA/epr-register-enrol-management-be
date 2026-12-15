@@ -4927,6 +4927,77 @@ public class ReAccreditationEndpointTests
     }
 
     /// <summary>
+    /// RA-884: a double-submit of a decision on an <c>updated</c> item. The
+    /// second call lands in full while the first is minting, so the first's
+    /// Continue review hop finds the item already determined and is refused.
+    /// The first call is decided once more from there, so it replays the
+    /// recorded determination rather than failing.
+    /// </summary>
+    [Fact]
+    public async Task A_double_submitted_decision_from_updated_replays_rather_than_failing()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
+        pushAdapter
+            .PushQueryRaisedAsync(default, default, default!, default!, default)
+            .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
+        HttpClient? client = null;
+        var id = Guid.NewGuid();
+        var mints = 0;
+        HttpStatusCode? second = null;
+        var numberAdapter = Substitute.For<IAccreditationNumberAdapter>();
+        numberAdapter
+            .GenerateOrUpdateAccreditationNumberAsync(Arg.Any<AccreditationNumberRequest>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                if (Interlocked.Increment(ref mints) == 1)
+                {
+                    second = (
+                        await client!.PostAsJsonAsync(
+                            $"/work-items/re-accreditation/{id}/decision",
+                            new { outcome = "approved", effectiveDate = "2027-03-01" }
+                        )
+                    ).StatusCode;
+                }
+                return AccreditationNumberResult.Success("A25ER5000270036WO");
+            });
+        await using var factory = new ReAccreditationFactory(
+            _fixture,
+            pushAdapter: pushAdapter,
+            numberAdapter: numberAdapter
+        );
+        client = factory.CreateClient();
+        await factory.SeedAsync(BuildAssessmentInProgress(id, TenantClientId), cancellationToken);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsJsonAsync($"/work-items/re-accreditation/{id}/query", QueryBody(), cancellationToken))
+                .StatusCode
+        );
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (
+                await client.PostAsJsonAsync(
+                    $"/work-items/re-accreditation/{id}/resume-from-query",
+                    ResumeBody(),
+                    cancellationToken
+                )
+            ).StatusCode
+        );
+
+        var first = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, second);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var persisted = await factory.Persistence.GetByIdAsync(id, cancellationToken);
+        Assert.Equal("approved-pending-contact", persisted!.StateId);
+        Assert.Single(persisted.AuditLog, a => a.Action == "determination-made");
+    }
+
+    /// <summary>
     /// RA-527: step 1 never talks to the operator journey, so an approval
     /// still lands while it is down.
     /// </summary>
