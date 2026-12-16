@@ -53,6 +53,10 @@ internal sealed class NotificationNotSentException(string reason) : Exception(re
 /// <see cref="ResolveRecipient"/> returns nothing.
 /// </param>
 /// <param name="ExtraDetails">Further details copied onto every audit entry (the nation).</param>
+/// <param name="AlsoRecordOn">
+/// Other work items the same audit entry is appended to. A submission email is
+/// sent once for the whole submission and recorded on every work item in it.
+/// </param>
 internal sealed record WorkItemNotification(
     Guid WorkItemId,
     string TemplateKey,
@@ -64,7 +68,8 @@ internal sealed record WorkItemNotification(
     string MissingRecipientReason,
     Func<string?> ResolveRecipient,
     Func<Dictionary<string, string>> BuildPersonalisation,
-    IReadOnlyDictionary<string, string?>? ExtraDetails = null
+    IReadOnlyDictionary<string, string?>? ExtraDetails = null,
+    IReadOnlyList<Guid>? AlsoRecordOn = null
 );
 
 /// <summary>
@@ -206,23 +211,14 @@ internal sealed class WorkItemNotificationSender(
 
         if (result.IsSuccess)
         {
-            var appended = await auditAppender.AppendAsync(
-                workItemId,
-                action: "notification-sent",
-                actionDisplayName: $"{description} email sent",
+            await AppendEntryAsync(
+                notification,
+                "notification-sent",
+                $"{description} email sent",
                 details,
                 user,
                 cancellationToken
             );
-            if (!appended)
-            {
-                logger.LogWarning(
-                    "notification-sent audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                    workItemId,
-                    templateKey
-                );
-            }
-
             return;
         }
 
@@ -274,23 +270,14 @@ internal sealed class WorkItemNotificationSender(
         CancellationToken cancellationToken
     )
     {
-        var appended = await auditAppender.AppendAsync(
-            notification.WorkItemId,
-            action: "notification-failed",
-            actionDisplayName: $"{notification.Description} email failed",
+        await AppendEntryAsync(
+            notification,
+            "notification-failed",
+            $"{notification.Description} email failed",
             details,
             user,
             cancellationToken
         );
-        if (!appended)
-        {
-            // A failure record that cannot be persisted is lost, so it is an error.
-            logger.LogError(
-                "notification-failed audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                notification.WorkItemId,
-                notification.TemplateKey
-            );
-        }
     }
 
     private async Task AppendSkippedAsync(
@@ -302,21 +289,51 @@ internal sealed class WorkItemNotificationSender(
     {
         var details = BaseDetails(notification, NotificationStatuses.Skipped);
         details["reason"] = reason;
-        var appended = await auditAppender.AppendAsync(
-            notification.WorkItemId,
-            action: "notification-skipped",
-            actionDisplayName: $"{notification.Description} email skipped",
+        await AppendEntryAsync(
+            notification,
+            "notification-skipped",
+            $"{notification.Description} email skipped",
             details,
             user,
             cancellationToken
         );
-        if (!appended)
+    }
+
+    /// <summary>
+    /// Appends the entry to the notification's work item and to each of
+    /// <see cref="WorkItemNotification.AlsoRecordOn"/>. An entry that cannot be
+    /// persisted is logged: at Error for a failure, which would otherwise be
+    /// lost, and at Warning for the rest.
+    /// </summary>
+    private async Task AppendEntryAsync(
+        WorkItemNotification notification,
+        string action,
+        string actionDisplayName,
+        Dictionary<string, string?> details,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (var workItemId in new[] { notification.WorkItemId }.Concat(notification.AlsoRecordOn ?? []))
         {
-            logger.LogWarning(
-                "notification-skipped audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                notification.WorkItemId,
-                notification.TemplateKey
+            var appended = await auditAppender.AppendAsync(
+                workItemId,
+                action,
+                actionDisplayName,
+                new Dictionary<string, string?>(details),
+                user,
+                cancellationToken
             );
+            if (!appended)
+            {
+                logger.Log(
+                    action == "notification-failed" ? LogLevel.Error : LogLevel.Warning,
+                    "{Action} audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
+                    action,
+                    workItemId,
+                    notification.TemplateKey
+                );
+            }
         }
     }
 
