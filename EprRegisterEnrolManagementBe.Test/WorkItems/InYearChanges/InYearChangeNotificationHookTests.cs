@@ -13,6 +13,7 @@ using EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -111,7 +112,7 @@ public class InYearChangeNotificationHookTests
             _mailbox,
             _persistence,
             registry,
-            strategies,
+            new ServiceCollection().AddSingleton(strategies).BuildServiceProvider(),
             NullLogger<InYearChangeNotificationHook>.Instance,
             Options.Create(config),
             Options.Create(new CaseManagementConfig { BaseUrl = "https://case-management.example.test/" }),

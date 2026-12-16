@@ -10,6 +10,7 @@ using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.OverseasSiteQuery;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -78,13 +79,16 @@ internal static class InYearNotificationTemplates
 /// It acts only on the four ORS change types. The tonnage band upgrade is also
 /// an in-year change but has no site and no emails yet.
 /// </summary>
+// The strategies are looked up when a decision email is built, not injected: the
+// strategies take services that take every post-action hook, this one included,
+// so injecting them would make a cycle.
 internal sealed class InYearChangeNotificationHook(
     INotifyClient notifyClient,
     IWorkItemAuditAppender auditAppender,
     IRegulatorMailboxResolver regulatorMailboxResolver,
     IWorkItemPersistence persistence,
     IWorkItemRegistry registry,
-    StandardLifecycleStrategies strategies,
+    IServiceProvider services,
     ILogger<InYearChangeNotificationHook> logger,
     IOptions<NotifyConfig> notifyOptions,
     IOptions<CaseManagementConfig>? caseManagementOptions = null,
@@ -583,7 +587,7 @@ internal sealed class InYearChangeNotificationHook(
     )
     {
         var now = _timeProvider.GetUtcNow();
-        var (validFrom, validTo) = InYearValidity.Of(workItem, payload, strategies.Find(workItem.TypeId), now);
+        var (validFrom, validTo) = InYearValidity.Of(workItem, payload, services.GetRequiredService<StandardLifecycleStrategies>().Find(workItem.TypeId), now);
         var personalisation = OperatorBase(payload, reference);
         personalisation["application_type"] = TypeName(workItem);
         personalisation["year"] = Year(payload);
