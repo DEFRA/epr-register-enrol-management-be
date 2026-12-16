@@ -162,7 +162,11 @@ internal sealed class GovukNotifyClient : INotifyClient
                 BuildProperties(outcome: "success", duration: timer.Elapsed, reference: reference)
             );
 
-            return NotifySendResult.Success(response.id);
+            return NotifySendResult.Success(
+                response.id,
+                response.content?.subject,
+                response.content?.body
+            );
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

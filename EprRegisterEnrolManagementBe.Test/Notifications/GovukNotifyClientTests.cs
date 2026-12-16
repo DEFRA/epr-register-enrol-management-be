@@ -83,6 +83,74 @@ public class GovukNotifyClientTests
         Assert.Null(result.ErrorMessage);
     }
 
+    // RA-658 AC07: the rendered subject and body Notify returns are kept on the
+    // result so the audit entry can show the email that was sent.
+    [Fact]
+    public async Task SendEmailAsync_returns_the_rendered_subject_and_body_from_the_response()
+    {
+        var inner = Substitute.For<IAsyncNotificationClient>();
+        inner
+            .SendEmailAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<Dictionary<string, dynamic>>(),
+                Arg.Any<string>()
+            )
+            .Returns(
+                new EmailNotificationResponse
+                {
+                    id = "notify-msg-id-2",
+                    content = new EmailResponseContent
+                    {
+                        subject = "In-year change application – Acme",
+                        body = "Dear Jo Bloggs.",
+                    },
+                }
+            );
+
+        var sut = BuildSut(inner);
+
+        var result = await sut.SendEmailAsync(
+            templateKey: "DulyMade",
+            toEmail: "operator@example.com",
+            personalisation: new Dictionary<string, string> { ["organisation_name"] = "Acme" },
+            reference: "ref-1",
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("In-year change application – Acme", result.Subject);
+        Assert.Equal("Dear Jo Bloggs.", result.Body);
+    }
+
+    [Fact]
+    public async Task SendEmailAsync_returns_null_subject_and_body_when_the_response_has_no_content()
+    {
+        var inner = Substitute.For<IAsyncNotificationClient>();
+        inner
+            .SendEmailAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<Dictionary<string, dynamic>>(),
+                Arg.Any<string>()
+            )
+            .Returns(new EmailNotificationResponse { id = "notify-msg-id-3" });
+
+        var sut = BuildSut(inner);
+
+        var result = await sut.SendEmailAsync(
+            templateKey: "DulyMade",
+            toEmail: "operator@example.com",
+            personalisation: new Dictionary<string, string> { ["organisation_name"] = "Acme" },
+            reference: "ref-1",
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Subject);
+        Assert.Null(result.Body);
+    }
+
     [Fact]
     public async Task SendEmailAsync_passes_template_id_resolved_from_config_to_sdk()
     {
