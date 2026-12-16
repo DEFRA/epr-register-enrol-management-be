@@ -21,6 +21,8 @@ internal sealed class WithdrawOverseasSiteModule : IWorkItemModule
     public void RegisterServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddStandardLifecycle<WithdrawOverseasSiteLifecycleStrategy>();
+        // RA-658: in-year change emails (a no-op unless Notify is enabled).
+        services.AddInYearChangeNotifications(configuration);
         // RA-863: demo data, run only in Development with WorkItems:SeedOnStartup.
         services.AddSingleton<IWorkItemSeeder>(new InYearChangeSeeder(WithdrawOverseasSiteType.Id));
     }
