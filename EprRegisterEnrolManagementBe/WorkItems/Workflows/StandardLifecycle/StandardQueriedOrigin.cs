@@ -30,6 +30,8 @@ internal static class StandardQueriedOrigin
     private const string DulyMadeStateId = "duly-made";
     private const string QueryDuringDulyMakingActionId = "query-during-duly-making";
     private const string QueryDuringDulyMadeActionId = "query-during-duly-made";
+    private const string ActionIdKey = "actionId";
+    private const string FromStateIdKey = "fromStateId";
 
     /// <summary>
     /// The state the open query was raised from, or <c>duly-made</c> once the
@@ -50,8 +52,8 @@ internal static class StandardQueriedOrigin
             .AuditLog.Where(e =>
                 Is(e.Action, ActionApplied)
                 && Is(e.Details.GetValueOrDefault("toStateId"), StandardQueryActions.QueriedStateId)
-                && !Is(e.Details.GetValueOrDefault("fromStateId"), StandardQueryActions.QueriedStateId)
-                && e.Details.GetValueOrDefault("fromStateId") is not null
+                && !Is(e.Details.GetValueOrDefault(FromStateIdKey), StandardQueryActions.QueriedStateId)
+                && e.Details.GetValueOrDefault(FromStateIdKey) is not null
             )
             .OrderByDescending(e => e.CreatedAt)
             .FirstOrDefault();
@@ -62,7 +64,7 @@ internal static class StandardQueriedOrigin
 
         return WasDulyMadeWhilstQueried(workItem, queryMove.CreatedAt)
             ? DulyMadeStateId
-            : queryMove.Details["fromStateId"];
+            : queryMove.Details[FromStateIdKey];
     }
 
     /// <summary>
@@ -106,7 +108,7 @@ internal static class StandardQueriedOrigin
     public static string? EffectiveQueryActionId(WorkItem workItem, WorkItemAuditEntry? queryEntry)
     {
         ArgumentNullException.ThrowIfNull(workItem);
-        var queryActionId = queryEntry?.Details.GetValueOrDefault("actionId");
+        var queryActionId = queryEntry?.Details.GetValueOrDefault(ActionIdKey);
         return Is(queryActionId, QueryDuringDulyMakingActionId) && WasDulyMadeWhilstQueried(workItem, queryEntry!.CreatedAt)
             ? QueryDuringDulyMadeActionId
             : queryActionId;
@@ -187,9 +189,9 @@ internal static class StandardQueriedOrigin
             closedAt,
             new()
             {
-                ["actionId"] = StandardWorkflow.CloseQueryForDeterminationActionId,
+                [ActionIdKey] = StandardWorkflow.CloseQueryForDeterminationActionId,
                 ["actionDisplayName"] = StandardWorkflow.CloseQueryForDeterminationDisplayName,
-                ["fromStateId"] = StandardQueryActions.QueriedStateId,
+                [FromStateIdKey] = StandardQueryActions.QueriedStateId,
                 ["toStateId"] = StandardWorkflow.AwaitingDecisionStateId,
             }
         );
@@ -227,7 +229,7 @@ internal static class StandardQueriedOrigin
     }
 
     private static bool IsQueryClose(WorkItemAuditEntry entry) =>
-        Is(entry.Details.GetValueOrDefault("actionId"), StandardWorkflow.CloseQueryForDeterminationActionId);
+        Is(entry.Details.GetValueOrDefault(ActionIdKey), StandardWorkflow.CloseQueryForDeterminationActionId);
 
     /// <summary>
     /// Whether the move onto <c>awaiting-decision</c> that a determination is
@@ -270,7 +272,7 @@ internal static class StandardQueriedOrigin
     private static bool WasDulyMadeWhilstQueried(WorkItem workItem, DateTime since) =>
         workItem.AuditLog.Any(e =>
             Is(e.Action, ActionApplied)
-            && Is(e.Details.GetValueOrDefault("actionId"), StandardWorkflow.DulyMakeWhilstQueriedActionId)
+            && Is(e.Details.GetValueOrDefault(ActionIdKey), StandardWorkflow.DulyMakeWhilstQueriedActionId)
             && e.CreatedAt >= since
         );
 

@@ -190,7 +190,7 @@ internal sealed class StandardDulyMakingService(
                 // hook that writes its own audit entry cannot collide with our write.
                 // RA-884: a duly make whilst queried fires its own action id (from 'queried'), so
                 // the DulyMade email still goes and the push reports the item still queried.
-                await InvokeActionAppliedHooksAsync(persisted, outcome.AppliedActionId, outcome.AppliedFromStateId, user);
+                await InvokeActionAppliedHooksAsync(persisted, outcome.RecordedActionId, outcome.AppliedFromStateId, user);
                 return WorkItemActionResult.Success(persisted);
             }
 
@@ -225,7 +225,7 @@ internal sealed class StandardDulyMakingService(
         WorkItem? DulyMade,
         bool DischargedWaypoint,
         WorkItemConcurrencyException? Conflict,
-        string AppliedActionId = ActionId,
+        string RecordedActionId = ActionId,
         string AppliedFromStateId = FromStateId
     );
 

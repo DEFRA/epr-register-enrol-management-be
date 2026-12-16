@@ -4759,11 +4759,11 @@ public class ReAccreditationEndpointTests
         var cancellationToken = TestContext.Current.CancellationToken;
         var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
         pushAdapter
-            .PushQueryRaisedAsync(default, default, default!, default!, default)
+            .PushQueryRaisedAsync(default, default, default!, default!, cancellationToken)
             .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
         var notifyClient = Substitute.For<INotifyClient>();
         notifyClient
-            .SendEmailAsync(default!, default!, default!, default!, default, default)
+            .SendEmailAsync(default!, default!, default!, default!, default, cancellationToken)
             .ReturnsForAnyArgs(NotifySendResult.Success("msg-id"));
         await using var factory = new ReAccreditationFactory(
             _fixture,
@@ -4832,7 +4832,7 @@ public class ReAccreditationEndpointTests
         Assert.Equal("close-query-for-determination", close.ActionId);
         await notifyClient
             .DidNotReceiveWithAnyArgs()
-            .SendEmailAsync(default!, default!, default!, default!, default, default);
+            .SendEmailAsync(default!, default!, default!, default!, default, cancellationToken);
 
         var reply = await client.PostAsJsonAsync(
             $"/work-items/re-accreditation/{id}/resume-from-query",
@@ -4842,7 +4842,7 @@ public class ReAccreditationEndpointTests
         Assert.Equal(HttpStatusCode.Conflict, reply.StatusCode);
         await notifyClient
             .DidNotReceiveWithAnyArgs()
-            .SendEmailAsync(default!, default!, default!, default!, default, default);
+            .SendEmailAsync(default!, default!, default!, default!, default, cancellationToken);
     }
 
     /// <summary>
@@ -4859,7 +4859,7 @@ public class ReAccreditationEndpointTests
         var cancellationToken = TestContext.Current.CancellationToken;
         var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
         pushAdapter
-            .PushQueryRaisedAsync(default, default, default!, default!, default)
+            .PushQueryRaisedAsync(default, default, default!, default!, cancellationToken)
             .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
         HttpClient? client = null;
         var id = Guid.NewGuid();
@@ -4939,7 +4939,7 @@ public class ReAccreditationEndpointTests
         var cancellationToken = TestContext.Current.CancellationToken;
         var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
         pushAdapter
-            .PushQueryRaisedAsync(default, default, default!, default!, default)
+            .PushQueryRaisedAsync(default, default, default!, default!, cancellationToken)
             .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
         HttpClient? client = null;
         var id = Guid.NewGuid();
