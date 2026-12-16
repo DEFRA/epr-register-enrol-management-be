@@ -118,6 +118,9 @@ internal sealed class ReAccreditationNotificationHook(
 
     private readonly NotifyConfig _notifyConfig = notifyOptions.Value;
 
+    // RA-658: the send-and-record work shared with the in-year hook.
+    private readonly WorkItemNotificationSender _sender = new(notifyClient, auditAppender, notifyOptions.Value, logger);
+
     /// <summary>
     /// RA-581: base URL of the case management (management-fe) service,
     /// used to build the <c>work_item_link</c> placeholder every
@@ -219,6 +222,7 @@ internal sealed class ReAccreditationNotificationHook(
             workItem,
             templateKey: "OperatorApplicationSubmission",
             description: "Regulator submission",
+            lifecycleEvent: "submitted",
             extraPersonalisation: null,
             user,
             cancellationToken,
@@ -247,6 +251,7 @@ internal sealed class ReAccreditationNotificationHook(
                 workItem,
                 templateKey: "QueryResponse",
                 description: "Query response",
+                lifecycleEvent: actionId,
                 extraPersonalisation: null,
                 user,
                 cancellationToken,
@@ -282,6 +287,7 @@ internal sealed class ReAccreditationNotificationHook(
                 workItem,
                 templateKey: "ApplicationWithdrawn",
                 description: "Regulator withdrawal notification",
+                lifecycleEvent: actionId,
                 extraPersonalisation: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Withdrawal_reason"] = LatestWorkItemNoteText(workItem),
@@ -344,6 +350,7 @@ internal sealed class ReAccreditationNotificationHook(
             workItem,
             templateKey: "OfficerAssignment",
             description: $"Officer assignment ({assignmentEvent})",
+            lifecycleEvent: change.ToString().ToLowerInvariant(),
             extraPersonalisation: extra,
             user,
             cancellationToken,
@@ -355,51 +362,14 @@ internal sealed class ReAccreditationNotificationHook(
         string.Equals(workItem.TypeId, ReAccreditationType.Id, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// RA-581 (AC02): records a <c>notification-skipped</c> entry with reason
-    /// <c>trigger-disabled</c> when <see cref="NotifyConfig.TriggersEnabled"/>
-    /// has switched <paramref name="templateKey"/> off. Shared by both send
-    /// paths so the audit shape (and the "could not persist" warning) matches
-    /// every other skip reason exactly.
+    /// Sends one operator email and records it. The shared send-and-record work
+    /// is <see cref="WorkItemNotificationSender"/>'s (RA-658); this method keeps
+    /// what is re-accreditation's: reading the payload, the operator recipient
+    /// and each template's personalisation. The checks an email needs before it
+    /// can be built (RA-000: a reference, and for Queried the verified query)
+    /// run inside the personalisation delegate, so the sender skips a disabled
+    /// trigger first, as it always has.
     /// </summary>
-    private async Task AppendTriggerDisabledSkipAsync(
-        WorkItem workItem,
-        string templateKey,
-        string description,
-        string? reference,
-        ClaimsPrincipal user,
-        CancellationToken cancellationToken
-    )
-    {
-        logger.LogInformation(
-            "Skipping {Description} notification for work item {WorkItemId} ({TemplateKey}): "
-                + "trigger disabled via Notify:TriggersEnabled configuration.",
-            description,
-            workItem.Id,
-            templateKey
-        );
-        var appended = await auditAppender.AppendAsync(
-            workItem.Id,
-            action: "notification-skipped",
-            actionDisplayName: $"{description} email skipped",
-            details: new Dictionary<string, string?>
-            {
-                ["templateKey"] = templateKey,
-                [ReferenceKey] = reference,
-                ["reason"] = "trigger-disabled",
-            },
-            user,
-            cancellationToken
-        );
-        if (!appended)
-        {
-            logger.LogWarning(
-                "notification-skipped audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                workItem.Id,
-                templateKey
-            );
-        }
-    }
-
     private async Task SendAndRecordAsync(
         WorkItem workItem,
         string templateKey,
@@ -410,24 +380,33 @@ internal sealed class ReAccreditationNotificationHook(
         CancellationToken cancellationToken
     )
     {
+        var lifecycleEvent = actionId ?? "submitted";
         var payload = DeserialisePayload(workItem);
 
         // RA-000: an unreadable payload is a failure, not a missing operator
         // email. DeserialisePayload has already logged it at Error.
         if (payload is null)
         {
-            await AppendNotificationFailedAsync(
-                workItem,
-                templateKey,
-                description,
-                NotSentDetails(templateKey, reference: null, "payload could not be deserialised"),
+            await _sender.RecordNotSentAsync(
+                new WorkItemNotification(
+                    workItem.Id,
+                    templateKey,
+                    description,
+                    lifecycleEvent,
+                    NotificationRecipientRoles.Operator,
+                    Reference: null,
+                    Region: null,
+                    MissingRecipientReason: "missing-operator-email",
+                    ResolveRecipient: () => null,
+                    BuildPersonalisation: () => []
+                ),
+                "payload could not be deserialised",
                 user,
                 cancellationToken
             );
             return;
         }
 
-        var recipient = payload.OperatorEmail;
         // RA-248: operators see the human-facing application reference
         // (RA-#########) in the ((reference)) placeholder. SubmitAsync always
         // generates it (docs/work-items.md, "Application reference").
@@ -435,202 +414,69 @@ internal sealed class ReAccreditationNotificationHook(
             ? null
             : payload.ApplicationReference;
 
-        if (!_notifyConfig.IsTriggerEnabled(templateKey))
-        {
-            await AppendTriggerDisabledSkipAsync(
-                workItem,
+        await _sender.SendAsync(
+            new WorkItemNotification(
+                workItem.Id,
                 templateKey,
                 description,
+                lifecycleEvent,
+                NotificationRecipientRoles.Operator,
                 reference,
-                user,
-                cancellationToken
-            );
-            return;
-        }
-
-        // RA-000: a blank reference is a data defect. Sending the internal
-        // work-item Guid instead would show the operator an id they cannot
-        // quote back to us, so the email is not sent.
-        if (reference is null)
-        {
-            logger.LogError(
-                "{TemplateKey} notification for work item {WorkItemId} not sent: payload has no applicationReference.",
-                templateKey,
-                workItem.Id
-            );
-            await AppendNotificationFailedAsync(
-                workItem,
-                templateKey,
-                description,
-                NotSentDetails(templateKey, reference: null, "payload has no applicationReference"),
-                user,
-                cancellationToken
-            );
-            return;
-        }
-
-        // RA-000: the Queried email carries the date of THIS query. Without a
-        // currentQuery the query operation stamped for this transition it
-        // would show a blank date (no stamp) or the previous query's date
-        // (stale stamp), so it is not sent. Its personalisation is built only
-        // from the verified query, so no path reaches it without one.
-        Dictionary<string, string> personalisation;
-        if (string.Equals(templateKey, QueriedTemplateKey, StringComparison.OrdinalIgnoreCase))
-        {
-            if (
-                !TryVerifyQuery(
-                    workItem,
-                    payload,
-                    actionId,
-                    fromStateId,
-                    out var verifiedQuery,
-                    out var failureReason
-                )
-            )
-            {
-                logger.LogError(
-                    "{TemplateKey} notification for work item {WorkItemId} not sent: {Reason}.",
-                    templateKey,
-                    workItem.Id,
-                    failureReason
-                );
-                await AppendNotificationFailedAsync(
-                    workItem,
-                    templateKey,
-                    description,
-                    NotSentDetails(templateKey, reference, failureReason),
-                    user,
-                    cancellationToken
-                );
-                return;
-            }
-
-            personalisation = BuildQueriedPersonalisation(payload, reference, verifiedQuery);
-        }
-        else
-        {
-            personalisation = BuildPersonalisation(payload, workItem, templateKey, reference);
-        }
-
-        if (string.IsNullOrWhiteSpace(recipient))
-        {
-            logger.LogInformation(
-                "Skipping notification for work item {WorkItemId} ({TemplateKey}): payload has no operator email.",
-                workItem.Id,
-                templateKey
-            );
-            var appended = await auditAppender.AppendAsync(
-                workItem.Id,
-                action: "notification-skipped",
-                actionDisplayName: $"{description} email skipped",
-                details: new Dictionary<string, string?>
+                // RA-211: region drives the reply-to mailbox; a missing or
+                // unresolvable Nation falls back to NotifyConfig.DefaultReplyToId.
+                Region: payload.Nation?.ToString(),
+                MissingRecipientReason: "missing-operator-email",
+                ResolveRecipient: () => payload.OperatorEmail,
+                BuildPersonalisation: () =>
                 {
-                    ["templateKey"] = templateKey,
-                    [ReferenceKey] = reference,
-                    ["reason"] = "missing-operator-email",
-                },
-                user,
-                cancellationToken
-            );
-            if (!appended)
-            {
-                logger.LogWarning(
-                    "notification-skipped audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                    workItem.Id,
-                    templateKey
-                );
-            }
+                    // RA-000: a blank reference is a data defect. Sending the
+                    // internal work-item Guid instead would show the operator an
+                    // id they cannot quote back to us, so the email is not sent.
+                    if (reference is null)
+                    {
+                        throw new NotificationNotSentException("payload has no applicationReference");
+                    }
 
-            return;
-        }
+                    // RA-000: the Queried email carries the date of THIS query.
+                    // Without a currentQuery the query operation stamped for this
+                    // transition it would show a blank date (no stamp) or the
+                    // previous query's date (stale stamp), so it is not sent. Its
+                    // personalisation is built only from the verified query.
+                    if (string.Equals(templateKey, QueriedTemplateKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (
+                            !TryVerifyQuery(
+                                workItem,
+                                payload,
+                                actionId,
+                                fromStateId,
+                                out var verifiedQuery,
+                                out var failureReason
+                            )
+                        )
+                        {
+                            throw new NotificationNotSentException(failureReason);
+                        }
 
-        // Entry log: surfaces in docker / CDP logs the moment the hook
-        // hands off to the Notify client. Combined with the
-        // "Notify send starting" entry log in GovukNotifyClient this
-        // makes a hanging Notify endpoint diagnosable from logs alone.
-        logger.LogInformation(
-            "Sending {Description} notification for work item {WorkItemId} "
-                + "(template={TemplateKey}, reference={Reference})",
-            description,
-            workItem.Id,
-            templateKey,
-            reference
-        );
+                        return BuildQueriedPersonalisation(payload, reference, verifiedQuery);
+                    }
 
-        // RA-211: region drives the reply-to mailbox (NotifyConfig.GetReplyToId);
-        // a missing/unresolvable Nation falls back to NotifyConfig.DefaultReplyToId.
-        var region = payload.Nation?.ToString();
-
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var result = await notifyClient.SendEmailAsync(
-            templateKey,
-            recipient,
-            personalisation,
-            reference,
-            region,
+                    return BuildPersonalisation(payload, workItem, templateKey, reference);
+                }
+            ),
+            user,
             cancellationToken
         );
-        sw.Stop();
-
-        logger.LogInformation(
-            "Notification dispatch completed for work item {WorkItemId} "
-                + "(template={TemplateKey}, success={NotifySuccess}, durationMs={NotifyDurationMs})",
-            workItem.Id,
-            templateKey,
-            result.IsSuccess,
-            sw.ElapsedMilliseconds
-        );
-
-        var details = new Dictionary<string, string?>
-        {
-            ["templateKey"] = templateKey,
-            ["recipient"] = recipient,
-            [ReferenceKey] = reference,
-            ["providerMessageId"] = result.ProviderMessageId,
-        };
-
-        if (result.IsSuccess)
-        {
-            var appended = await auditAppender.AppendAsync(
-                workItem.Id,
-                action: "notification-sent",
-                actionDisplayName: $"{description} email sent",
-                details,
-                user,
-                cancellationToken
-            );
-            if (!appended)
-            {
-                logger.LogWarning(
-                    "notification-sent audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                    workItem.Id,
-                    templateKey
-                );
-            }
-        }
-        else
-        {
-            details["errorMessage"] = result.ErrorMessage;
-            await AppendNotificationFailedAsync(
-                workItem,
-                templateKey,
-                description,
-                details,
-                user,
-                cancellationToken
-            );
-        }
     }
 
     /// <summary>
     /// RA-240 / RA-237: send an email to the regional regulator shared mailbox
-    /// resolved from the work item's nation. Mirrors
-    /// <see cref="SendAndRecordAsync"/>'s audit shape (notification-sent /
-    /// notification-failed) but resolves the recipient from
+    /// resolved from the work item's nation, through
+    /// <see cref="WorkItemNotificationSender"/>. The recipient comes from
     /// <see cref="IRegulatorMailboxResolver"/> rather than the operator email,
-    /// and skips with reason <c>missing-regulator-mailbox</c> (rather than
-    /// <c>missing-operator-email</c>) when the nation's mailbox is unconfigured
-    /// (missing or blank in <c>Notify:RegulatorMailboxes</c>). The originating mutation still
+    /// and an unconfigured mailbox (missing or blank in
+    /// <c>Notify:RegulatorMailboxes</c>) skips with reason
+    /// <c>missing-regulator-mailbox</c>. The originating mutation still
     /// succeeds on skip / failure — this method never throws.
     ///
     /// <paramref name="extraPersonalisation"/> carries template-specific keys
@@ -650,6 +496,7 @@ internal sealed class ReAccreditationNotificationHook(
         WorkItem workItem,
         string templateKey,
         string description,
+        string lifecycleEvent,
         Dictionary<string, string>? extraPersonalisation,
         ClaimsPrincipal user,
         CancellationToken cancellationToken,
@@ -676,198 +523,50 @@ internal sealed class ReAccreditationNotificationHook(
             ? payload.ApplicationReference
             : workItem.Id.ToString();
 
-        if (!_notifyConfig.IsTriggerEnabled(templateKey))
-        {
-            await AppendTriggerDisabledSkipAsync(
-                workItem,
-                templateKey,
-                description,
-                reference,
-                user,
-                cancellationToken
-            );
-            return;
-        }
-
         var nation = payload?.Nation;
-        var recipient = regulatorMailboxResolver.Resolve(nation);
 
-        if (string.IsNullOrWhiteSpace(recipient))
-        {
-            logger.LogInformation(
-                "Skipping {Description} notification for work item {WorkItemId} ({TemplateKey}): "
-                    + "no configured regulator mailbox for nation {Nation}.",
-                description,
+        await _sender.SendAsync(
+            new WorkItemNotification(
                 workItem.Id,
                 templateKey,
-                nation?.ToString() ?? "(none)"
-            );
-            var skipAppended = await auditAppender.AppendAsync(
-                workItem.Id,
-                action: "notification-skipped",
-                actionDisplayName: $"{description} email skipped",
-                details: new Dictionary<string, string?>
+                description,
+                lifecycleEvent,
+                NotificationRecipientRoles.Regulator,
+                reference,
+                // RA-211: the nation the mailbox is resolved from also picks the
+                // regional reply-to identity, on the same terms as the
+                // operator-facing sends.
+                Region: nation?.ToString(),
+                MissingRecipientReason: "missing-regulator-mailbox",
+                ResolveRecipient: () => regulatorMailboxResolver.Resolve(nation),
+                BuildPersonalisation: () =>
                 {
-                    ["templateKey"] = templateKey,
-                    [ReferenceKey] = reference,
-                    ["nation"] = nation?.ToString(),
-                    ["reason"] = "missing-regulator-mailbox",
+                    var personalisation = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        [OrganisationNameKey] = payload?.OrganisationName ?? string.Empty,
+                        [RegistrationNumberKey] = payload?.RegistrationNumber ?? string.Empty,
+                        [ReferenceKey] = reference,
+                        // RA-581: every regulator-facing template now links back
+                        // to the case in management-fe. Empty when
+                        // CASE_MANAGEMENT_BASE_URL is unconfigured.
+                        ["work_item_link"] = BuildWorkItemLink(workItem.Id),
+                    };
+                    if (extraPersonalisation is not null)
+                    {
+                        foreach (var (key, value) in extraPersonalisation)
+                        {
+                            personalisation[key] = value;
+                        }
+                    }
+
+                    return personalisation;
                 },
-                user,
-                cancellationToken
-            );
-            if (!skipAppended)
-            {
-                logger.LogWarning(
-                    "notification-skipped audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                    workItem.Id,
-                    templateKey
-                );
-            }
-
-            return;
-        }
-
-        var personalisation = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            [OrganisationNameKey] = payload?.OrganisationName ?? string.Empty,
-            [RegistrationNumberKey] = payload?.RegistrationNumber ?? string.Empty,
-            [ReferenceKey] = reference,
-            // RA-581: every regulator-facing template now links back to the
-            // case in management-fe. Empty when CASE_MANAGEMENT_BASE_URL is
-            // unconfigured, same degrade-gracefully treatment as every other
-            // optional link this hook builds.
-            ["work_item_link"] = BuildWorkItemLink(workItem.Id),
-        };
-        if (extraPersonalisation is not null)
-        {
-            foreach (var (key, value) in extraPersonalisation)
-            {
-                personalisation[key] = value;
-            }
-        }
-
-        logger.LogInformation(
-            "Sending {Description} notification for work item {WorkItemId} "
-                + "(template={TemplateKey}, reference={Reference})",
-            description,
-            workItem.Id,
-            templateKey,
-            reference
-        );
-
-        // RA-211: region drives the reply-to mailbox (NotifyConfig.GetReplyToId);
-        // pass the same nation we resolved the mailbox from so regulator-facing
-        // sends pick up the regional reply-to identity on the same terms as the
-        // operator-facing ones. With RegionToReplyToId empty this resolves to
-        // DefaultReplyToId (null) — i.e. no override, template sender unchanged.
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var result = await notifyClient.SendEmailAsync(
-            templateKey,
-            recipient,
-            personalisation,
-            reference,
-            nation?.ToString(),
-            cancellationToken
-        );
-        sw.Stop();
-
-        logger.LogInformation(
-            "Notification dispatch completed for work item {WorkItemId} "
-                + "(template={TemplateKey}, success={NotifySuccess}, durationMs={NotifyDurationMs})",
-            workItem.Id,
-            templateKey,
-            result.IsSuccess,
-            sw.ElapsedMilliseconds
-        );
-
-        var details = new Dictionary<string, string?>
-        {
-            ["templateKey"] = templateKey,
-            ["recipient"] = recipient,
-            [ReferenceKey] = reference,
-            ["nation"] = nation?.ToString(),
-            ["providerMessageId"] = result.ProviderMessageId,
-        };
-
-        if (result.IsSuccess)
-        {
-            var appended = await auditAppender.AppendAsync(
-                workItem.Id,
-                action: "notification-sent",
-                actionDisplayName: $"{description} email sent",
-                details,
-                user,
-                cancellationToken
-            );
-            if (!appended)
-            {
-                logger.LogWarning(
-                    "notification-sent audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                    workItem.Id,
-                    templateKey
-                );
-            }
-        }
-        else
-        {
-            details["errorMessage"] = result.ErrorMessage;
-            await AppendNotificationFailedAsync(
-                workItem,
-                templateKey,
-                description,
-                details,
-                user,
-                cancellationToken
-            );
-        }
-    }
-
-    /// <summary>
-    /// Records <c>notification-failed</c>: a Notify rejection (details carry
-    /// <c>errorMessage</c>) or, RA-000, an email never handed to Notify
-    /// because a value it needs is missing or wrong (details carry
-    /// <c>reason</c>). A failure record that cannot be persisted is lost, so
-    /// that is logged at Error.
-    /// </summary>
-    private async Task AppendNotificationFailedAsync(
-        WorkItem workItem,
-        string templateKey,
-        string description,
-        Dictionary<string, string?> details,
-        ClaimsPrincipal user,
-        CancellationToken cancellationToken
-    )
-    {
-        var appended = await auditAppender.AppendAsync(
-            workItem.Id,
-            action: "notification-failed",
-            actionDisplayName: $"{description} email failed",
-            details,
+                ExtraDetails: new Dictionary<string, string?> { ["nation"] = nation?.ToString() }
+            ),
             user,
             cancellationToken
         );
-        if (!appended)
-        {
-            logger.LogError(
-                "notification-failed audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
-                workItem.Id,
-                templateKey
-            );
-        }
     }
-
-    private static Dictionary<string, string?> NotSentDetails(
-        string templateKey,
-        string? reference,
-        string reason
-    ) =>
-        new()
-        {
-            ["templateKey"] = templateKey,
-            [ReferenceKey] = reference,
-            ["reason"] = reason,
-        };
 
     /// <summary>
     /// RA-000: check the payload's <see cref="CurrentQuery"/> was stamped
