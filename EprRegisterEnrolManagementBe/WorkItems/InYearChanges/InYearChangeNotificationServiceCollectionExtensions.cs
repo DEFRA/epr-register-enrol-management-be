@@ -1,6 +1,7 @@
 using EprRegisterEnrolManagementBe.Notifications;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 
@@ -20,6 +21,13 @@ internal static class InYearChangeNotificationServiceCollectionExtensions
     {
         if (NotifyFeature.NotificationsEnabled(configuration))
         {
+            services.TryAddSingleton<InYearEmailSettings>();
+            services.TryAddSingleton(sp => new WorkItemNotificationSender(
+                sp.GetRequiredService<INotifyClient>(),
+                sp.GetRequiredService<IWorkItemAuditAppender>(),
+                sp.GetRequiredService<IOptions<NotifyConfig>>().Value,
+                sp.GetRequiredService<ILoggerFactory>().CreateLogger<WorkItemNotificationSender>()
+            ));
             services.TryAddEnumerable(
                 ServiceDescriptor.Singleton<IWorkItemPostActionHook, InYearChangeNotificationHook>()
             );

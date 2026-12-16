@@ -33,7 +33,7 @@ internal static class NotificationStatuses
 /// wrong. The message becomes the <c>reason</c> of a <c>notification-failed</c>
 /// entry.
 /// </summary>
-internal sealed class NotificationNotSentException(string reason) : Exception(reason);
+public sealed class NotificationNotSentException(string reason) : Exception(reason);
 
 /// <summary>
 /// One email a work item's lifecycle asks for. <see cref="BuildPersonalisation"/>

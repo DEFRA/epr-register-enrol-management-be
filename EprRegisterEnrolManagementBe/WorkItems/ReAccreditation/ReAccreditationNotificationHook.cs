@@ -72,8 +72,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// <c>((reference))</c> and <c>((work_item_link))</c>, so all four
 /// (<c>OperatorApplicationSubmission</c>, <c>OfficerAssignment</c>,
 /// <c>ApplicationWithdrawn</c>, <c>QueryResponse</c>) use the human-facing
-/// <c>RA-#########</c> reference (see <see cref="SendRegulatorEmailAsync"/>'s
-/// <c>useHumanFacingReference</c>) and a deep link built from
+/// <c>RA-#########</c> reference (see <see cref="SendRegulatorEmailAsync"/>)
+/// and a deep link built from
 /// <see cref="CaseManagementConfig"/>.
 ///
 /// When the regulator mailbox is unresolved (the nation's
@@ -225,8 +225,7 @@ internal sealed class ReAccreditationNotificationHook(
             lifecycleEvent: "submitted",
             extraPersonalisation: null,
             user,
-            cancellationToken,
-            useHumanFacingReference: true
+            cancellationToken
         );
     }
 
@@ -254,8 +253,7 @@ internal sealed class ReAccreditationNotificationHook(
                 lifecycleEvent: actionId,
                 extraPersonalisation: null,
                 user,
-                cancellationToken,
-                useHumanFacingReference: true
+                cancellationToken
             );
             return;
         }
@@ -293,8 +291,7 @@ internal sealed class ReAccreditationNotificationHook(
                     ["Withdrawal_reason"] = LatestWorkItemNoteText(workItem),
                 },
                 user,
-                cancellationToken,
-                useHumanFacingReference: true
+                cancellationToken
             );
         }
     }
@@ -353,8 +350,7 @@ internal sealed class ReAccreditationNotificationHook(
             lifecycleEvent: change.ToString().ToLowerInvariant(),
             extraPersonalisation: extra,
             user,
-            cancellationToken,
-            useHumanFacingReference: true
+            cancellationToken
         );
     }
 
@@ -484,13 +480,10 @@ internal sealed class ReAccreditationNotificationHook(
     /// ApplicationWithdrawn's Withdrawal_reason) merged on top of the base
     /// organisation_name / registration_number / reference / work_item_link.
     ///
-    /// <paramref name="useHumanFacingReference"/> (RA-581): every current
-    /// regulator-facing template body now surfaces ((reference)) to the
-    /// reader, so every call site passes <c>true</c> — the human-facing
-    /// RA-######### value (RA-248), same as the operator-facing templates,
-    /// falling back to the internal work-item Guid only when the payload
-    /// lacks one. <c>false</c> remains the default for any future
-    /// regulator-facing template whose body does not surface a reference.
+    /// The reference is the human-facing RA-######### value (RA-248, RA-581: every
+    /// regulator-facing template body surfaces ((reference))), same as the
+    /// operator-facing templates, falling back to the internal work-item Guid
+    /// only when the payload lacks one.
     /// </summary>
     private async Task SendRegulatorEmailAsync(
         WorkItem workItem,
@@ -499,8 +492,7 @@ internal sealed class ReAccreditationNotificationHook(
         string lifecycleEvent,
         Dictionary<string, string>? extraPersonalisation,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken,
-        bool useHumanFacingReference = false
+        CancellationToken cancellationToken
     )
     {
         // Determine the nation the same way the rest of the module does:
@@ -519,7 +511,7 @@ internal sealed class ReAccreditationNotificationHook(
         var persisted = await persistence.GetByIdAsync(workItem.Id, cancellationToken);
         var payload = DeserialisePayload(persisted ?? workItem);
 
-        var reference = useHumanFacingReference && !string.IsNullOrWhiteSpace(payload?.ApplicationReference)
+        var reference = !string.IsNullOrWhiteSpace(payload?.ApplicationReference)
             ? payload.ApplicationReference
             : workItem.Id.ToString();
 

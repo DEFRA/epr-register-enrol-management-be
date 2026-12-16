@@ -107,16 +107,17 @@ public class InYearChangeNotificationHookTests
                 })]
         );
         return new InYearChangeNotificationHook(
-            _notifyClient,
-            _audit,
-            _mailbox,
+            new WorkItemNotificationSender(_notifyClient, _audit, config, NullLogger.Instance),
             _persistence,
             registry,
             new ServiceCollection().AddSingleton(strategies).BuildServiceProvider(),
+            new InYearEmailSettings(
+                _mailbox,
+                Options.Create(config),
+                Options.Create(new CaseManagementConfig { BaseUrl = "https://case-management.example.test/" }),
+                Options.Create(new OperatorServiceConfig { BaseUrl = "https://operator.example.test" })
+            ),
             NullLogger<InYearChangeNotificationHook>.Instance,
-            Options.Create(config),
-            Options.Create(new CaseManagementConfig { BaseUrl = "https://case-management.example.test/" }),
-            Options.Create(new OperatorServiceConfig { BaseUrl = "https://operator.example.test" }),
             new FakeTimeProvider(s_now)
         );
     }

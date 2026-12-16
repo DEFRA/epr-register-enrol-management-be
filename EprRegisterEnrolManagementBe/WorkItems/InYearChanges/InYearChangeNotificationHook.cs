@@ -83,16 +83,12 @@ internal static class InYearNotificationTemplates
 // strategies take services that take every post-action hook, this one included,
 // so injecting them would make a cycle.
 internal sealed class InYearChangeNotificationHook(
-    INotifyClient notifyClient,
-    IWorkItemAuditAppender auditAppender,
-    IRegulatorMailboxResolver regulatorMailboxResolver,
+    WorkItemNotificationSender sender,
     IWorkItemPersistence persistence,
     IWorkItemRegistry registry,
     IServiceProvider services,
+    InYearEmailSettings settings,
     ILogger<InYearChangeNotificationHook> logger,
-    IOptions<NotifyConfig> notifyOptions,
-    IOptions<CaseManagementConfig>? caseManagementOptions = null,
-    IOptions<OperatorServiceConfig>? operatorServiceOptions = null,
     TimeProvider? timeProvider = null
 ) : IWorkItemPostActionHook
 {
@@ -108,18 +104,21 @@ internal sealed class InYearChangeNotificationHook(
     private const string ResumeActionPrefix = "resume-during-";
     private const string SubmittedEvent = "submitted";
 
-    private readonly NotifyConfig _notifyConfig = notifyOptions.Value;
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
-    private readonly WorkItemNotificationSender _sender = new(
-        notifyClient,
-        auditAppender,
-        notifyOptions.Value,
-        logger
-    );
-
-    private readonly string _caseManagementBaseUrl =
-        caseManagementOptions?.Value.BaseUrl?.Trim().TrimEnd('/') ?? string.Empty;
+    private static readonly Dictionary<string, string> s_descriptions = new()
+    {
+        [InYearNotificationTemplates.Submitted] = "Operator submission confirmation",
+        [InYearNotificationTemplates.RegulatorSubmission] = "Regulator submission",
+        [InYearNotificationTemplates.Queried] = "Application queried",
+        [InYearNotificationTemplates.QueryResponse] = "Query response",
+        [InYearNotificationTemplates.DulyMade] = "Application marked duly made",
+        [InYearNotificationTemplates.SlaExtended] = "Assessment period extended",
+        [InYearNotificationTemplates.Approved] = "Application approved",
+        [InYearNotificationTemplates.Withdrawn] = "Application withdrawn",
+        [InYearNotificationTemplates.Refused] = "Application refused",
+        [InYearNotificationTemplates.OfficerAssignment] = "Officer assignment",
+    };
 
     public async Task OnSubmittedAsync(WorkItem workItem, ClaimsPrincipal user, CancellationToken cancellationToken)
     {
@@ -141,12 +140,10 @@ internal sealed class InYearChangeNotificationHook(
         var alsoRecordOn = items.Where(item => item.Id != workItem.Id).Select(item => item.Id).ToList();
         var reference = payload.SubmissionReference.Length > 0 ? payload.SubmissionReference : payload.ApplicationReference;
 
-        await _sender.SendAsync(
+        await sender.SendAsync(
             Notification(
                 workItem,
-                payload,
                 InYearNotificationTemplates.Submitted,
-                "Operator submission confirmation",
                 SubmittedEvent,
                 NotificationRecipientRoles.Operator,
                 reference,
@@ -156,12 +153,10 @@ internal sealed class InYearChangeNotificationHook(
             user,
             cancellationToken
         );
-        await _sender.SendAsync(
+        await sender.SendAsync(
             Notification(
                 workItem,
-                payload,
                 InYearNotificationTemplates.RegulatorSubmission,
-                "Regulator submission",
                 SubmittedEvent,
                 NotificationRecipientRoles.Regulator,
                 reference,
@@ -194,9 +189,7 @@ internal sealed class InYearChangeNotificationHook(
             // operator email for it.
             await SendPerItemAsync(
                 workItem,
-                payload,
                 InYearNotificationTemplates.QueryResponse,
-                "Query response",
                 actionId,
                 NotificationRecipientRoles.Regulator,
                 reference => RegulatorBase(workItem, payload, reference),
@@ -210,9 +203,7 @@ internal sealed class InYearChangeNotificationHook(
         {
             await SendPerItemAsync(
                 workItem,
-                payload,
                 InYearNotificationTemplates.Queried,
-                "Application queried",
                 actionId,
                 NotificationRecipientRoles.Operator,
                 reference => Queried(workItem, payload, reference, actionId, fromStateId),
@@ -227,9 +218,7 @@ internal sealed class InYearChangeNotificationHook(
             case "duly-make":
                 await SendPerItemAsync(
                     workItem,
-                    payload,
                     InYearNotificationTemplates.DulyMade,
-                    "Application marked duly made",
                     actionId,
                     NotificationRecipientRoles.Operator,
                     reference => DulyMade(workItem, payload, reference),
@@ -240,9 +229,7 @@ internal sealed class InYearChangeNotificationHook(
             case "sla-extend":
                 await SendPerItemAsync(
                     workItem,
-                    payload,
                     InYearNotificationTemplates.SlaExtended,
-                    "Assessment period extended",
                     actionId,
                     NotificationRecipientRoles.Operator,
                     reference => SlaExtended(workItem, payload, reference),
@@ -258,9 +245,7 @@ internal sealed class InYearChangeNotificationHook(
                 );
                 await SendPerItemAsync(
                     workItem,
-                    payload,
                     withdraws ? InYearNotificationTemplates.Withdrawn : InYearNotificationTemplates.Approved,
-                    withdraws ? "Application withdrawn" : "Application approved",
                     actionId,
                     NotificationRecipientRoles.Operator,
                     reference => Decision(workItem, payload, reference, withdraws),
@@ -271,9 +256,7 @@ internal sealed class InYearChangeNotificationHook(
             case StandardWorkflow.ConfirmContactRejectedActionId:
                 await SendPerItemAsync(
                     workItem,
-                    payload,
                     InYearNotificationTemplates.Refused,
-                    "Application refused",
                     actionId,
                     NotificationRecipientRoles.Operator,
                     reference => Refused(workItem, payload, reference),
@@ -312,9 +295,7 @@ internal sealed class InYearChangeNotificationHook(
 
         await SendPerItemAsync(
             workItem,
-            payload,
             InYearNotificationTemplates.OfficerAssignment,
-            $"Officer assignment ({change.ToString().ToLowerInvariant()})",
             change.ToString().ToLowerInvariant(),
             NotificationRecipientRoles.Regulator,
             reference =>
@@ -331,15 +312,13 @@ internal sealed class InYearChangeNotificationHook(
         );
     }
 
-    private bool IsOrsChange(WorkItem workItem) => s_orsChangeTypes.Contains(workItem.TypeId);
+    private static bool IsOrsChange(WorkItem workItem) => s_orsChangeTypes.Contains(workItem.TypeId);
 
     private string TypeName(WorkItem workItem) => registry.Find(workItem.TypeId)?.DisplayName ?? workItem.TypeId;
 
     private Task SendPerItemAsync(
         WorkItem workItem,
-        InYearNotificationPayload payload,
         string templateKey,
-        string description,
         string lifecycleEvent,
         string recipientRole,
         Func<string, Dictionary<string, string>> personalise,
@@ -347,13 +326,12 @@ internal sealed class InYearChangeNotificationHook(
         CancellationToken cancellationToken
     )
     {
-        var reference = payload.ApplicationReference.Length > 0 ? payload.ApplicationReference : null;
-        return _sender.SendAsync(
+        var applicationReference = new InYearNotificationPayload(workItem.Payload).ApplicationReference;
+        var reference = applicationReference.Length > 0 ? applicationReference : null;
+        return sender.SendAsync(
             Notification(
                 workItem,
-                payload,
                 templateKey,
-                description,
                 lifecycleEvent,
                 recipientRole,
                 reference,
@@ -372,9 +350,7 @@ internal sealed class InYearChangeNotificationHook(
     /// </summary>
     private WorkItemNotification Notification(
         WorkItem workItem,
-        InYearNotificationPayload payload,
         string templateKey,
-        string description,
         string lifecycleEvent,
         string recipientRole,
         string? reference,
@@ -382,12 +358,13 @@ internal sealed class InYearChangeNotificationHook(
         Func<Dictionary<string, string>> build
     )
     {
+        var payload = new InYearNotificationPayload(workItem.Payload);
         var toOperator = recipientRole == NotificationRecipientRoles.Operator;
         var nation = payload.NationText.Length > 0 ? payload.NationText : null;
         return new WorkItemNotification(
             workItem.Id,
             templateKey,
-            description,
+            s_descriptions[templateKey],
             lifecycleEvent,
             recipientRole,
             string.IsNullOrWhiteSpace(reference) ? null : reference,
@@ -409,7 +386,7 @@ internal sealed class InYearChangeNotificationHook(
     }
 
     private string? RegulatorMailbox(InYearNotificationPayload payload) =>
-        regulatorMailboxResolver.Resolve(payload.Nation);
+        settings.RegulatorMailbox(payload.Nation);
 
     /// <summary>
     /// Every work item of the submission, ordered by application reference, or
@@ -448,7 +425,7 @@ internal sealed class InYearChangeNotificationHook(
     // ---- missing placeholder and a surplus one alike: each returns exactly
     // ---- the placeholders of its template (NotifyTemplateContract).
 
-    private Dictionary<string, string> OperatorBase(InYearNotificationPayload payload, string reference) =>
+    private static Dictionary<string, string> OperatorBase(InYearNotificationPayload payload, string reference) =>
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["organisation_name"] = payload.OrganisationName,
@@ -479,14 +456,14 @@ internal sealed class InYearChangeNotificationHook(
     private string Today() => InYearValidity.Format(UkCalendar.DateOf(_timeProvider.GetUtcNow().UtcDateTime));
 
     private string RegulatorName(InYearNotificationPayload payload) =>
-        _notifyConfig.GetRegulatorName(payload.NationText) ?? string.Empty;
+        settings.RegulatorName(payload.NationText);
 
     private string RegulatorEmail(InYearNotificationPayload payload) => RegulatorMailbox(payload) ?? string.Empty;
 
-    private string PortalLink() => operatorServiceOptions?.Value.BaseUrl?.Trim() ?? string.Empty;
+    private string PortalLink() => settings.PortalLink;
 
     private string WorkItemLink(Guid workItemId) =>
-        _caseManagementBaseUrl.Length == 0 ? string.Empty : $"{_caseManagementBaseUrl}/work-items/{workItemId}";
+        settings.WorkItemLink(workItemId);
 
     private Dictionary<string, string> OperatorSubmission(
         InYearNotificationPayload payload,
