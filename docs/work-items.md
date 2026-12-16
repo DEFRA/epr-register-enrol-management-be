@@ -23,7 +23,7 @@ Defined in `EprRegisterEnrolManagementBe/WorkItems/Core/`:
 | `WorkItemState` | Identifier + display name for a state. `IsTerminal` marks completion states (e.g. approved/rejected). |
 | `WorkItemTask` | Identifier + display name for a unit of work to be completed in a state. |
 | `WorkItemTransition` | A named action (`approve`, `reject`, `withdraw`) that moves a work item from one state to another. `CallerInvocable` (default `true`) decides whether the generic action endpoint may select it by id, or whether it is reachable only through a module's own service resolving it server-side. |
-| `IWorkItemType` | The case type configuration (RA-739): `TypeId`, display label (`DisplayName`), `Category`, `InYearChangeCode`, `SplitsSubmissionPerSite` and `Workflow`, plus the `InitialState`, `States` and `Transitions` the engine reads (taken from the workflow). Pure & side-effect free. See [Case type configuration](#case-type-configuration-ra-739). |
+| `IWorkItemType` | The case type configuration (RA-739): `TypeId`, display label (`DisplayName`), `Category`, `InYearChangeCode`, `SplitsSubmissionPerSite`, `Workflow` and, for a type not split per site, the submission check `ValidateSubmissionPayload`, plus the `InitialState`, `States` and `Transitions` the engine reads (taken from the workflow). Pure & side-effect free. See [Case type configuration](#case-type-configuration-ra-739). |
 | `WorkItemWorkflow` | A reusable state machine (RA-739): `Id`, `InitialState`, `States` and `Transitions`. `WorkItemRegistry` rejects, at startup, a type whose `InitialState`, `States` or `Transitions` differ from its `Workflow`'s. Shared definitions live in `WorkItems/Workflows/` (`StandardWorkflow`). |
 | `WorkItemCategories` | The category values a type can declare (RA-739): `in-year-change`. |
 | `IWorkItemModule` | A module's entry point. Exposes the `Type` and contributes `RegisterServices(services)` and `MapEndpoints(endpoints)`. |
@@ -59,7 +59,7 @@ splits the payload's `sites[]` into one work item per site. Each work item's
 payload is the shared request fields (organisation, `material`, `nation`,
 `accreditationYear` and so on, which the list's filters read as for
 re-accreditation) plus a single `site`, its own
-`applicationReference` (`IYC-ORS-{yyyy}-{seq:D5}`), the shared
+`applicationReference` (`IYC-ORS-{yyyy}-{seq:D4}`), the shared
 `submissionReference` (`SUB-{yyyy}-{seq:D4}`, one counter per year in
 `referenceSequences` keyed `SUB-{yyyy}`, starting at `0001` and growing past
 `9999`), `submissionSize` and `paymentReference`. The response is `201` with
@@ -181,7 +181,7 @@ and `WorkItemReferenceGenerator` picks one from the type's
 
 | `InYearChangeCode` | Format | Example | Generator |
 | --- | --- | --- | --- |
-| Non-null (an in-year change type) | `IYC-{code}-{yyyy}-{seq:D5}` | `IYC-ORS-2026-00021` | `InYearChangeReferenceGenerator` |
+| Non-null (an in-year change type) | `IYC-{code}-{yyyy}-{seq:D4}` | `IYC-ORS-2026-0021` | `InYearChangeReferenceGenerator` |
 | `null` (the default; every other type) | `AP` + year + agency + organisation + postcode + material (RA-318, RA-503, RA-526) | `AP26EA5005001ABPL` | `ApplicationReferenceGenerator` |
 
 - **The type declares its code.** `IWorkItemType.InYearChangeCode` is a
@@ -200,6 +200,10 @@ and `WorkItemReferenceGenerator` picks one from the type's
   (RA-681). That only fills a missing flag. From RA-683 an update may also be of a
   registered ORS (`selected` false, no accreditation application id, uncharged);
   only a withdrawal stays approved-only.
+- **Tonnage band upgrade (RA-497).** The `upgrade-tonnage-band` type
+  (`WorkItems/TonnageBandUpgrade/`) sets `"TON"`, a series of its own:
+  `IYC-TON-{yyyy}-{seq:D4}`. It is not split per site, so each request is one
+  work item (see [Tonnage band upgrade](#tonnage-band-upgrade-ra-497-ra-499-ra-838)).
 - **Decided on RA-682 (26 Nov 2026): the ORS update shares the `ORS` code.**
   Adds and updates are both ORS changes and take numbers from one
   `IYC-ORS-{yyyy}` counter. The reference identifies the ORS change; whether it
@@ -218,11 +222,19 @@ and `WorkItemReferenceGenerator` picks one from the type's
     The AP format reads the year through the same `AccreditationYear` reader,
     but keeps its fallback to the current year.
   - **The sequence wraps after `99999`.** The stored counter only grows.
+    (RA-497 made it 4 digits, wrapping after `9999`; see below.)
 - **Changed on RA-739:** each counter starts at **`00001`**, not `00000`, and
   wraps after `99999` back to `00001`, so `00000` is never shown. The store
   hands out 1, 2, 3, ... and the reference shows `(n - 1) mod 99999 + 1`. No
   production data used the old start, so nothing was migrated. A counter
   created before the change simply skips one number.
+- **Changed on RA-497:** new references use a **4-digit** sequence for every
+  change type (`ORS`, `TON`, ...): `0001` to `9999`, then back to `0001`; the
+  reference shows `(n - 1) mod 9999 + 1`. References already stored with 5
+  digits (`IYC-ORS-2026-00021`) are not migrated. They never equal a 4-digit
+  one, so counters carry on from where they are with no collision. Nothing in
+  this service parses the sequence, and the reference filter is a substring
+  match, so both lengths are found.
 - **The wrap acts as a cap (accepted, not fixed).**
   - A counter is keyed `IYC-{code}-{yyyy}`, so every number in one counter has
     the same code and the same year (for `ORS`, adds and updates; see RA-682
@@ -230,7 +242,7 @@ and `WorkItemReferenceGenerator` picks one from the type's
   - After a wrap, the reference for the next number already exists with that
     same code and year. The `applicationReference` unique index makes each
     retry take the next number, and every one collides.
-  - So once one code passes 99,999 changes in a year, every later
+  - So once one code passes 9,999 changes in a year, every later
     submission with that code fails with `503` (`ApplicationReferenceExhausted`,
     labelled transient) until the year changes. For `ORS`, adds and updates
     count together.
@@ -333,17 +345,18 @@ That is still a module-only change.
 The work item type definition (`IWorkItemType`) is the single place a case
 type is configured. Every setting is code, not runtime data:
 
-| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New ORS (`add-new-overseas-site`, RA-659; approved, RA-667) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` | `"New registered ORS"` |
-| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` |
-| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) | `"ORS"` (shared) |
-| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` |
-| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn | the default: a new ORS on a registration is registered |
-| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) |
-| Required fields for one site | `RequiredSiteSubmissionFields(site)` (RA-667) | `RequiredSubmissionFields` | the default | the default | the default | the default | `ChargedRequiredFields` when the site is `selected` (a "New approved ORS", charged £328.00), otherwise the uncharged fields |
-| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` |
-| Template version | `TemplateVersion` | — (required) | `v20` | `v4` | `v3` | `v2` | `v2` |
+| Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New ORS (`add-new-overseas-site`, RA-659; approved, RA-667) | Tonnage band upgrade (`upgrade-tonnage-band`, RA-497) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` | `"New registered ORS"` | `"Upgrade tonnage"` |
+| Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` |
+| In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) | `"ORS"` (shared) | `"TON"` (its own series) |
+| Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` | `false`: one work item per request |
+| `selected` for a site sent without one | `DefaultSiteSelected` (RA-681) | `false` | the default (unused) | the default: its ORS is registered | `true`: only an approved ORS can be updated | `true`: only an approved ORS can be withdrawn | the default: a new ORS on a registration is registered | the default (unused: no sites) |
+| Required submission fields | `RequiredSubmissionFields` (RA-682) | `SubmissionPayload.ChargedRequiredFields` (includes `paymentReference`) | the default | the default | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no `paymentReference`) | `SubmissionPayload.UnchargedRequiredFields` (no charge) | the charged fields plus `nation`, `accreditationApplicationId` and `accreditationReference`, checked by its own `ValidateSubmissionPayload` (see [Tonnage band upgrade](#tonnage-band-upgrade-ra-497-ra-499-ra-838)) |
+| Required fields for one site | `RequiredSiteSubmissionFields(site)` (RA-667) | `RequiredSubmissionFields` | the default | the default | the default | the default | `ChargedRequiredFields` when the site is `selected` (a "New approved ORS", charged £328.00), otherwise the uncharged fields | the default (unused) |
+| Submission payload check (non-split submit path only) | `ValidateSubmissionPayload(payload)` (RA-497) | `null` (no check) | the default | not called (split: `SubmissionPayload.Validate` checks it) | not called (split) | not called (split) | not called (split) | its own: the required fields, `accreditationYear`, `chargePence` and `tonnageBand` |
+| Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` | the same rules under `standard-upgrade-tonnage-band` |
+| Template version | `TemplateVersion` | — (required) | `v20` | `v4` | `v3` | `v2` | `v2` | `v2` |
 
 - **Required submission fields** leave out `paymentReference` only for a type
   that is never charged. Its submission may leave `paymentReference` out, and its work
@@ -642,6 +655,68 @@ type is configured. Every setting is code, not runtime data:
   skips an item with no caller-invocable `withdraw*` declaration. Management-fe
   registers its add-ORS detail template for both versions.
 
+### Tonnage band upgrade (RA-497, RA-499, RA-838)
+
+`WorkItems/TonnageBandUpgrade/`: an operator's request to move an Approved
+accreditation to a higher tonnage band during the year. Type id
+`upgrade-tonnage-band` (management-fe's `tonnage-band-upgrade` filter maps to
+it), display name "Upgrade tonnage", category `in-year-change`, code `TON`
+(`IYC-TON-{yyyy}-{seq:D4}`, a series of its own), template `v2` (RA-884: v1
+plus the Standard workflow's duly make whilst queried and query close for a
+determination, unreachable as it is never queried; its snapshot migration
+brings v1 items onto them), workflow
+`standard-upgrade-tonnage-band` (`StandardWorkflow.WithdrawNotCallerInvocable`).
+
+**Submission contract.** The operator backend posts one request as
+`POST /work-items` with `typeId: "upgrade-tonnage-band"`. The type is not split
+per site, so the payload has no `sites[]` and one request is one work item.
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `operatorRequestId` | yes | Replay key: a re-send is an idempotent replay (`X-Idempotent-Replay: true`, the same work item, no number used). The (`operatorRequestId`, `site.siteId`) unique index holds it with `site.siteId` null. |
+| `operatorOrganisationId`, `organisationName`, `material` | yes | Non-blank strings, as the ORS types. |
+| `paymentReference` | yes | The operator's bank payment reference; kept on the work item (it is charged). |
+| `accreditationYear` | yes | A 4-digit whole number; the year of both references. |
+| `chargePence` | yes | Top level (there is no site): a whole number, 0 or more. Band fee difference plus the admin fee. Duly making takes a payment date when it is above 0, and `POST /work-items/{id}/card-payment` accepts a payment of exactly this amount. |
+| `tonnageBand` | yes | `{ "fromBand", "toBand" }`, each a PlannedTonnageBand name: `UpTo500`, `UpTo5000`, `UpTo10000`, `Over10000`. `toBand` must be higher than `fromBand`. |
+| `nation` | yes | Non-blank string. Routing and the list's nation filter, as the ORS types. |
+| `accreditationReference` | yes | Non-blank string. The accreditation number: the case header and the `accreditationNumber` filter. |
+| `accreditationApplicationId` | yes | Non-blank string. The Accreditation summary tab reads it from the top level, as there is no site. |
+| `registrationId`, `registrationReference`, `wasteProcessingType`, `operatorOrgNumber`, `submittedBy` | no (send them) | As `BuildChangeRequestPayload` sends them for ORS: the card, header, filters and audit read them. |
+
+A payload that fails these checks is `400` ProblemDetails (title `Invalid
+request`, `detail` naming the field, for example `payload.tonnageBand.toBand
+must be higher than fromBand.`) before anything is allocated or written. A
+`tonnageBand` problem also carries `errorCode: invalid-tonnage-band`; a
+missing or malformed standard field has no `errorCode`, as for the ORS types.
+The check is the type's own `IWorkItemType.ValidateSubmissionPayload`, which
+`WorkItemService.SubmitAsync` runs after the replay check: the framework's
+`SubmissionPayload.Validate` needs `sites[]`, so it runs only for split types.
+The hook applies to the non-split submit path only: a split type that overrides
+it is never checked by it.
+A type that declares no check (re-accreditation) is unchanged.
+
+**Response.** `201 Created` with `Location: /work-items/{id}` and the work
+item (`WorkItemResponse`), not the split `{ submissionReference, workItems }`
+shape: read `id`, `payload.submissionReference` (`SUB-{yyyy}-{seq:D4}`) and
+`payload.applicationReference` (`IYC-TON-{yyyy}-{seq:D4}`). The stored
+payload is the request as sent plus `submissionReference`, `submissionSize: 1`,
+`applicationReference` and `paymentReference`.
+
+**Lifecycle** (`TonnageBandUpgradeLifecycleStrategy`): the Standard lifecycle
+through the shared routes, pushing to the change-request status route. The
+charge is the top-level `chargePence`, so duly making asks for a payment date
+(or takes a recorded card payment's) as add-ORS does, and the SLA is the usual
+12 weeks. As the ORS update, the caseworker enters no valid-from date
+(`TakesEffectiveDate` false, `change-valid-from` is `400 wrong-work-item-type`):
+the confirm-contact push to Approved carries `effectiveDate`, the UK date of
+the approval's determination, and a push to Rejected carries none. The operator
+backend applies the band when it receives the Approved push (Granted). It
+cannot be queried (`POST /work-items/{id}/query` is `400`: it is not an
+`OverseasSiteQueryTypes` type). `GET /work-items/{id}/related-work-items` lists
+the item itself, with `siteName`, `orsId` and `selected` null and its own
+`chargePence`.
+
 ### Add-ORS query and response (RA-698)
 
 A regulator can query an add-ORS item, and the operator answers it. The item is
@@ -751,6 +826,10 @@ already holds that status; the later `continue-review` move is pushed as usual.
   the type is resolved from the item and the service refuses other types.
 - Treat `IWorkItemType` as data: no I/O, no DI dependencies. Behaviour
   belongs in service objects registered via `RegisterServices`.
+  The exception is a pure validation hook over the payload it is given
+  (`RequiredSiteSubmissionFields(site)`, `ValidateSubmissionPayload(payload)`):
+  no I/O, no state, no services, so it stays on the type with the rest of
+  its configuration.
 - Form submissions (state transitions, type-specific payload edits)
   **must** flow through service objects. The framework's `IWorkItemService`
   covers transitions, assignment and notes; module-scoped services should
@@ -1269,13 +1348,22 @@ type and others mix types. Two re-accreditation fixtures (`acme-recycling`,
 Seeded references never collide with generated ones because they come from
 reserved blocks (`WorkItemSeed.SubmissionReference` /
 `InYearChangeReference`). Submission references start at
-`SUB-{yyyy}-9001` and in-year change references at `IYC-ORS-{yyyy}-90001`.
-The generators count up from 1 per year, so a database reaches these blocks
-only after 9,000 submissions, or 90,000 in-year changes, in one year. No
+`SUB-{yyyy}-9001` and in-year change references at `IYC-ORS-{yyyy}-9001`
+(`90001` before RA-497 made the sequence 4 digits; seed items already stored
+keep theirs, because seeding only inserts missing ids). The generators count up
+from 1 per year, so a database reaches these blocks only after 9,000
+submissions, or 9,000 in-year changes of one code, in one year. No
 counter has to move. A database that already holds real submissions also
 takes the new seed items on its next boot without any reference being
 shared, so these items need no volume reset. Seeded `operatorRequestId`s
 start with `seed-`, so a real request can never replay onto one.
+
+The tonnage band upgrade module (RA-497) registers its own
+`TonnageBandUpgradeSeeder`: three 2026 requests (England, Wales, Scotland;
+reprocessors and an exporter), each one `submitted` work item with no site, as
+`WorkItemService.SubmitAsync` stores one. Its submission references start
+`SubmissionOrdinalOffset` (100) places into the seed block (`SUB-{yyyy}-9101`),
+clear of the ORS seed's, and its references start at `IYC-TON-{yyyy}-9001`.
 
 ### End-to-end test fixtures (RA-000): reset, not insert
 
@@ -1308,7 +1396,7 @@ registration line" promise. All files live under
 | `ReAccreditationType.cs` | Re-accreditation's case type configuration (RA-739): label "Re-accreditation", no category, not split per site (its single work item still gets a submission reference), and the Standard workflow (`WorkItems/Workflows/StandardWorkflow.cs`, shared so other types can reference it). That workflow declares the states (`submitted`, `duly-made`, `assessment-started` (RA-527 follow-up: started, still displayed "Duly made"), `assessment-in-progress`, `awaiting-decision`, `queried`, `updated`, `approved-pending-contact` / `rejected-pending-contact` (RA-527: determined, applicant not yet contacted), terminal `approved` / `rejected` / `withdrawn`) and the transitions between them. `duly-make`, `submit-for-decision`, `make-determination-approved` / `-rejected`, `confirm-contact-approved` / `-rejected`, `query-during-*` (RA-000), `resume-during-*`, `continue-review-during-*` and the moving `sla-extend` (below) are declared `CallerInvocable: false` — each is reachable only through the module service that resolves it server-side. Template version v19 (RA-000): the five `query-during-*` declarations (`-duly-making` from `submitted`, `-duly-made` from `duly-made`, `-assessment` from `assessment-in-progress` and `assessment-started`, `-decision` from `awaiting-decision`) are not caller-invocable, so only `ReAccreditationQueryService` (`POST /work-items/re-accreditation/{id}/query`) applies them, with its self-assign, `currentQuery` stamp and `application-queried` audit entry; the generic action endpoint returns `400` for them and they are not in `availableActions`. Since v18 (RA-527 follow-up): `start-assessment` targets `duly-made` → `assessment-started`, the only transition into that state, so starting a case keeps it "Duly made" on both sides. Its four exits reuse existing action ids with a second from-state: `submit-for-decision` → `awaiting-decision` (a second declaration, reached only through `/decision`), `query-during-assessment` → `queried`, `withdraw-during-assessment` → `withdrawn`, and `sla-extend` → `assessment-in-progress` — a real move, unlike the `assessment-in-progress` and `queried` self-loops, which `SlaService` applies in the same write as the deadline change (resolving the template via `WorkItemEngineRules.ResolveTemplate`), so the case becomes "Updated". Only the deadline change (`POST /work-items/{id}/sla/extend`) applies that move: `POST /work-items/{id}/sla/override` (no Case Management UI or caller since RA-572) only rewrites the clock, never changes state and never pushes, so an override on a started case leaves it "Duly made". Deliberately left so while override is retired; if it is ever reinstated, it should apply the same move. |
 | `ReAccreditationLifecycleStrategy.cs` | Re-accreditation's opt-in to the Standard-workflow lifecycle, registered once with `AddStandardLifecycle`; its status push hook (`StandardStatusPushHook`) pushes each applied transition's target state to the operator journey, except a *move* (self-loops are never excluded) onto `queried`, `withdrawn`, either pending-contact state or (RA-527 follow-up) `assessment-started`, plus the decision actions whose push is owned by the confirm-contact service and (RA-884) `close-query-for-determination`, which the log-decision service pushes. A start therefore pushes nothing and writes no `status-push-*` entry, so the operator stays DulyMade; a deadline change from `assessment-started` pushes `assessment-in-progress` (Updated). |
 | `ReAccreditationAssessmentStartedSnapshotMigration.cs` | v18 snapshot migration, registered straight before the v19 one. Adds `assessment-started` (after `duly-made`) to every re-accreditation case's frozen snapshot, retargets `start-assessment` and adds the four exits. Writes only `TemplateSnapshot` and `TemplateVersion` — it never moves a case, so a case already in `assessment-in-progress` stays "Updated" — and skips an item whose snapshot already matches. |
-| `ReAccreditationQueryDeterminationSnapshotMigration.cs` | v20 snapshot migration (RA-884), registered last of the snapshot migrations so it sets the final version. Adds `duly-make-during-query` and `close-query-for-determination` (both `CallerInvocable: false`) to each case's frozen snapshot (`StandardQueryDeterminationSnapshotMigrationBase`, shared with add-ORS v4, ORS update v3, new ORS v2 and ORS withdrawal v2). |
+| `ReAccreditationQueryDeterminationSnapshotMigration.cs` | v20 snapshot migration (RA-884), registered last of the snapshot migrations so it sets the final version. Adds `duly-make-during-query` and `close-query-for-determination` (both `CallerInvocable: false`) to each case's frozen snapshot (`StandardQueryDeterminationSnapshotMigrationBase`, shared with add-ORS v4, ORS update v3, new ORS v2, ORS withdrawal v2 and tonnage band upgrade v2). |
 | `ReAccreditationQueryNotCallerInvocableSnapshotMigration.cs` | v19 snapshot migration (RA-000). Sets `CallerInvocable: false` on every `query-during-*` declaration in each case's frozen snapshot, so the generic action endpoint (which checks the item's own snapshot) rejects them for cases submitted before v19 too. Writes only `TemplateSnapshot` and `TemplateVersion` and skips an item with no caller-invocable `query-during-*` declaration. The v18 migration treats the v19 form of its `query-during-assessment` declaration as already present, so the two never undo each other. |
 | `ReAccreditationFreshQuery.cs` | RA-000: checks `payload.currentQuery` is complete and was stamped inside the time window of the `query-during-*` transition a post-action hook is handling: `raisedAt`, non-empty `sections` and a non-null `reason` are present, and `raisedAt` lies between the item's previous `action-applied` entry (or `SubmittedAt`) and this transition's own. `currentQuery` is never cleared, so a stale stamp is always older than the `resume-during-*` that took the item out of `queried`. A window is not proof the stamp came from the request being handled, and it has two known gaps: (a) overlapping queries on one item — the stamp is an unversioned payload write that does not check state and the transition is applied after it, so both requests' stamps can land in the window and the winning transition pushes and emails whichever was written last (this race predates RA-000); (b) clock skew — the lower bound is a `CreatedAt` another pod may have written, so if that pod's clock runs ahead a genuine query fails the check and the item ends `queried` with nothing pushed or emailed, recorded only by the Error log and `query-push-failed` / `notification-failed`. `ReAccreditationQueryPushHook` and the Queried email in `ReAccreditationNotificationHook` both use it: without a fresh query (or with an unreadable payload) they send nothing, log at Error and record `query-push-failed` / `notification-failed` with a `reason`. |
 | `Models/ReAccreditationPayload.cs` | Module's interpretation of the free-form `WorkItem.Payload` (organisation name, registration number, materials handled, previous accreditation year, compliance issues reported). |

@@ -2,6 +2,7 @@ using EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
+using EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
 using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Workflows;
 using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
@@ -33,7 +34,8 @@ public sealed class StandardQueryDeterminationSnapshotMigrationTests
             AddOverseasSiteType.Id,
             AddNewOverseasSiteType.Id,
             UpdateOverseasSiteType.Id,
-            WithdrawOverseasSiteType.Id
+            WithdrawOverseasSiteType.Id,
+            TonnageBandUpgradeType.Id
         );
 
     private sealed record Case(IWorkItemType Type, string PreviousVersion, string Version, IWorkItemMigration Migration);
@@ -79,6 +81,14 @@ public sealed class StandardQueryDeterminationSnapshotMigrationTests
                 "v2",
                 new WithdrawOverseasSiteQueryDeterminationSnapshotMigration(
                     NullLogger<WithdrawOverseasSiteQueryDeterminationSnapshotMigration>.Instance
+                )
+            ),
+            TonnageBandUpgradeType.Id => new(
+                new TonnageBandUpgradeType(),
+                "v1",
+                "v2",
+                new TonnageBandUpgradeQueryDeterminationSnapshotMigration(
+                    NullLogger<TonnageBandUpgradeQueryDeterminationSnapshotMigration>.Instance
                 )
             ),
             _ => throw new ArgumentOutOfRangeException(nameof(typeId)),
@@ -242,6 +252,7 @@ public sealed class StandardQueryDeterminationSnapshotMigrationTests
             AddNewOverseasSiteType.Id => new AddNewOverseasSiteModule(),
             UpdateOverseasSiteType.Id => new UpdateOverseasSiteModule(),
             WithdrawOverseasSiteType.Id => new WithdrawOverseasSiteModule(),
+            TonnageBandUpgradeType.Id => new TonnageBandUpgradeModule(),
             _ => throw new ArgumentOutOfRangeException(nameof(typeId)),
         };
         var services = new ServiceCollection();

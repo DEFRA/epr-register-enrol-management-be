@@ -19,7 +19,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 ///   ORS update (RA-682), duly making takes no payment date: the SLA clock starts
 ///   when the withdrawal is duly made (RA-813 AC4).</item>
 ///   <item>Effective date (RA-812: "Valid to date"): on approval the caseworker
-///   enters the date the ORS leaves the accreditation, past or future within the accreditation year
+///   enters the last day the ORS is accredited (inclusive), past or future within the accreditation year
 ///   (<see cref="StandardEffectiveDate"/>). A refusal records the submission
 ///   date and changes nothing.</item>
 /// </list>

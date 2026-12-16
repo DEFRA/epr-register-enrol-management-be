@@ -37,9 +37,9 @@ public sealed class AddOverseasSiteRelatedWorkItemsEndpointTests(MongoIntegratio
         var items = body.GetProperty("items").EnumerateArray().ToList();
         Assert.Equal(
             [
-                (ids[1], "IYC-ORS-2026-00002", "Overseas site 2", "ORS-002", "submitted"),
-                (ids[0], "IYC-ORS-2026-00001", "Overseas site 1", "ORS-001", "submitted"),
-                (ids[2], "IYC-ORS-2026-00003", "Overseas site 3", "ORS-003", "duly-made"),
+                (ids[1], "IYC-ORS-2026-0002", "Overseas site 2", "ORS-002", "submitted"),
+                (ids[0], "IYC-ORS-2026-0001", "Overseas site 1", "ORS-001", "submitted"),
+                (ids[2], "IYC-ORS-2026-0003", "Overseas site 3", "ORS-003", "duly-made"),
             ],
             items.Select(i =>
                 (

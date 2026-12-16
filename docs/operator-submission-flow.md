@@ -173,8 +173,8 @@ spoof or collide a reference.
 - Generates a server-side `applicationReference` and stamps it onto the BSON
   payload. Re-accreditation applications get the `AP…` format
   (`ApplicationReferenceGenerator`). A type that declares
-  `IWorkItemType.InYearChangeCode` (RA-492) gets `IYC-{code}-{yyyy}-{seq:D5}`,
-  e.g. `IYC-ORS-2026-00021`, from a per-type, per-year sequence in the
+  `IWorkItemType.InYearChangeCode` (RA-492) gets `IYC-{code}-{yyyy}-{seq:D4}`,
+  e.g. `IYC-ORS-2026-0021` (5 digits before RA-497; stored ones are kept), from a per-type, per-year sequence in the
   `referenceSequences` collection (`InYearChangeReferenceGenerator`). Its
   4-digit `accreditationYear` is mandatory: without one the submission is
   rejected with 400 before any number is allocated. A change request is

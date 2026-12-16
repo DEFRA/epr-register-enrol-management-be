@@ -79,7 +79,7 @@ public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixt
         // The replay allocated no sequence numbers.
         var next = await PostCreatedAsync(client, Submission("request-next", siteCount: 1));
         Assert.Equal("SUB-2026-0002", next.GetProperty("submissionReference").GetString());
-        Assert.Equal(["IYC-ORS-2026-00004"], ApplicationReferences(next));
+        Assert.Equal(["IYC-ORS-2026-0004"], ApplicationReferences(next));
     }
 
     /// <summary>
@@ -162,7 +162,7 @@ public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixt
         var body = JsonDocument.Parse(bodies[0]).RootElement;
         Assert.Equal("SUB-2026-0001", body.GetProperty("submissionReference").GetString());
         Assert.Equal(
-            ["IYC-ORS-2026-00001", "IYC-ORS-2026-00002", "IYC-ORS-2026-00003"],
+            ["IYC-ORS-2026-0001", "IYC-ORS-2026-0002", "IYC-ORS-2026-0003"],
             ApplicationReferences(body)
         );
     }
@@ -204,7 +204,7 @@ public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixt
         store.MissChecks = false;
         var next = await PostCreatedAsync(client, Submission("request-after-collision", siteCount: 1));
         Assert.Equal("SUB-2026-0002", next.GetProperty("submissionReference").GetString());
-        Assert.Equal(["IYC-ORS-2026-00004"], ApplicationReferences(next));
+        Assert.Equal(["IYC-ORS-2026-0004"], ApplicationReferences(next));
     }
 
     [Fact]
@@ -225,7 +225,7 @@ public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixt
         // No sequence number was used: the next submission starts from 1.
         var next = await PostCreatedAsync(client, Submission("request-after-failure", siteCount: 1));
         Assert.Equal("SUB-2026-0001", next.GetProperty("submissionReference").GetString());
-        Assert.Equal(["IYC-ORS-2026-00001"], ApplicationReferences(next));
+        Assert.Equal(["IYC-ORS-2026-0001"], ApplicationReferences(next));
     }
 
     [Fact]
@@ -245,7 +245,7 @@ public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixt
         Assert.Equal(1, await factory.CountAsync("submissions", Ct));
         var next = await PostCreatedAsync(client, Submission("request-after-failure", siteCount: 1));
         Assert.Equal("SUB-2026-0002", next.GetProperty("submissionReference").GetString());
-        Assert.Equal(["IYC-ORS-2026-00004"], ApplicationReferences(next));
+        Assert.Equal(["IYC-ORS-2026-0004"], ApplicationReferences(next));
     }
 
     public static TheoryData<string> MalformedSubmissions =>

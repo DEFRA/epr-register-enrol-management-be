@@ -43,11 +43,12 @@ public static class WorkItemSeed
 
     /// <summary>
     /// RA-863: as <see cref="SeededSubmissionSequenceFloor"/>, for seeded in-year
-    /// change references (<c>IYC-{code}-{yyyy}-90001</c> onwards). The
-    /// generator (<see cref="InYearChangeReferenceGenerator"/>) reaches it only
-    /// after 90,000 in-year change work items of one code in one year.
+    /// change references (<c>IYC-{code}-{yyyy}-9001</c> onwards; RA-497 moved it
+    /// from 90001 when the sequence became 4 digits). The generator
+    /// (<see cref="InYearChangeReferenceGenerator"/>) reaches it only after
+    /// 9,000 in-year change work items of one code in one year.
     /// </summary>
-    public const long SeededInYearChangeSequenceFloor = 90_001;
+    public const long SeededInYearChangeSequenceFloor = 9001;
 
     /// <summary>
     /// The seeded submission reference <paramref name="ordinal"/> places
@@ -66,7 +67,7 @@ public static class WorkItemSeed
     /// <summary>
     /// The seeded in-year change reference <paramref name="ordinal"/> places
     /// past <see cref="SeededInYearChangeSequenceFloor"/>, in the generator's
-    /// own format (<c>IYC-{code}-{yyyy}-{nnnnn}</c>).
+    /// own format (<c>IYC-{code}-{yyyy}-{nnnn}</c>).
     /// </summary>
     public static string InYearChangeReference(string changeTypeCode, int accreditationYear, int ordinal)
     {
@@ -76,7 +77,7 @@ public static class WorkItemSeed
         ArgumentOutOfRangeException.ThrowIfGreaterThan(sequence, InYearChangeReferenceGenerator.MaxSequence, nameof(ordinal));
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{InYearChangeReferenceGenerator.Prefix}-{changeTypeCode}-{accreditationYear:D4}-{sequence:D5}"
+            $"{InYearChangeReferenceGenerator.Prefix}-{changeTypeCode}-{accreditationYear:D4}-{sequence:D4}"
         );
     }
 
