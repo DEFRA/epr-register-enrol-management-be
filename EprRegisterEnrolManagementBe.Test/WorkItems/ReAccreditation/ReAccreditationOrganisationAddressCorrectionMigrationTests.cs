@@ -326,7 +326,7 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
 
         Assert.Equal(Migration.RunResult.Aborted, result);
         Assert.Equal(OldAddress, await AddressOfAsync(good));
-        Assert.True(Logged(LogLevel.Error, "no operatorOrgNumber"));
+        Assert.True(Logged(LogLevel.Error, "no usable operatorOrgNumber"));
     }
 
     // The real persistence for the lookups, but with the guarded writes answering as they would if
@@ -423,5 +423,68 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
         await migration.StartedAsync(Ct);
 
         Assert.True(Logged(LogLevel.Warning, "continuing startup"));
+    }
+
+    [Fact]
+    public async Task Aborts_without_writing_when_a_case_holds_the_old_address_and_a_non_numeric_organisation_number()
+    {
+        var good = await SeedAsync();
+        // A string "500038" is not the whole number the register sends, so it attributes nothing.
+        await SeedAsync(
+            orgNumber: null,
+            accreditationYear: 2026,
+            customise: payload => payload["operatorOrgNumber"] = "500038"
+        );
+
+        var result = await NewMigration().ApplyAsync(_persistence, Ct);
+
+        Assert.Equal(Migration.RunResult.Aborted, result);
+        Assert.Equal(OldAddress, await AddressOfAsync(good));
+        Assert.True(Logged(LogLevel.Error, "no usable operatorOrgNumber"));
+    }
+
+    [Fact]
+    public async Task A_case_with_the_new_address_but_the_old_postcode_has_just_its_postcode_corrected()
+    {
+        var half = await SeedAsync(address: NewAddress, postcode: OldPostcode);
+        var before = await ReloadAsync(half);
+
+        var result = await NewMigration().ApplyAsync(_persistence, Ct);
+
+        Assert.Equal(Migration.RunResult.Applied, result);
+        var after = await ReloadAsync(half);
+        Assert.Equal(NewAddress, after.Payload["companyRegisteredAddress"].AsString);
+        Assert.Equal(NewPostcode, after.Payload["companyRegisterAddressPostcode"].AsString);
+        // One field written, so one version bump: the address was not rewritten.
+        Assert.Equal(before.Version + 1, after.Version);
+    }
+
+    [Fact]
+    public async Task Aborts_without_writing_when_a_case_holds_a_postcode_but_no_address()
+    {
+        var good = await SeedAsync();
+        await SeedAsync(address: null, postcode: OldPostcode, accreditationYear: 2026);
+
+        var result = await NewMigration().ApplyAsync(_persistence, Ct);
+
+        Assert.Equal(Migration.RunResult.Aborted, result);
+        Assert.Equal(OldAddress, await AddressOfAsync(good));
+        Assert.True(Logged(LogLevel.Error, "but no address"));
+    }
+
+    [Fact]
+    public async Task Apply_leaves_the_rest_of_the_payload_exactly_as_it_was()
+    {
+        var target = await SeedAsync();
+        var before = await ReloadAsync(target);
+
+        await NewMigration().ApplyAsync(_persistence, Ct);
+
+        var after = await ReloadAsync(target);
+        var changed = new[] { "companyRegisteredAddress", "companyRegisterAddressPostcode" };
+        Assert.Equal(
+            before.Payload.Elements.Where(e => !changed.Contains(e.Name)).ToList(),
+            after.Payload.Elements.Where(e => !changed.Contains(e.Name)).ToList()
+        );
     }
 }

@@ -221,7 +221,13 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
         return [.. found.Values];
     }
 
-    private sealed record Correction(WorkItem Item, string StoredAddress, Held Address, string? StoredPostcode, Held Postcode);
+    private sealed record Correction(
+        WorkItem Item,
+        string StoredAddress,
+        Held Address,
+        string? StoredPostcode,
+        Held Postcode
+    );
 
     /// <summary>The cases to correct, or why the whole run must abort. Writes nothing.</summary>
     private (List<Correction> ToCorrect, string? AbortReason) Plan(IReadOnlyList<WorkItem> candidates)
@@ -252,14 +258,20 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
         var heldAddress = HeldAddress(address);
         var heldPostcode = HeldPostcode(postcode);
 
-        if (!item.Payload.TryGetValue(OperatorOrgNumberField, out var orgNumber) || orgNumber.IsBsonNull)
+        // A number that is missing, null, or not a whole number cannot attribute the case to anyone.
+        var number = 0;
+        var hasUsableNumber =
+            item.Payload.TryGetValue(OperatorOrgNumberField, out var orgNumber)
+            && !orgNumber.IsBsonNull
+            && BsonWholeNumber.TryGet(orgNumber, 0, 999_999, out number);
+        if (!hasUsableNumber)
         {
             return heldAddress is Held.Old or Held.New
-                ? (null, $"work item {item.Id} holds \"{address}\" but has no operatorOrgNumber, so it cannot be attributed to organisation {OrganisationNumber}.")
+                ? (null, $"work item {item.Id} holds \"{address}\" but has no usable operatorOrgNumber, so it cannot be attributed to organisation {OrganisationNumber}.")
                 : (null, null);
         }
 
-        if (!BsonWholeNumber.TryGet(orgNumber, 0, 999_999, out var number) || number != OrganisationNumber)
+        if (number != OrganisationNumber)
         {
             logger.LogInformation(
                 "RA-883 work item {WorkItemId} carries operatorOrgNumber {OrgNumber}, not {Org}; left alone.",
