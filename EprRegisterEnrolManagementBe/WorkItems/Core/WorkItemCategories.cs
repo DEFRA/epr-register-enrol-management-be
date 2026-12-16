@@ -9,8 +9,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.Core;
 public static class WorkItemCategories
 {
     /// <summary>
-    /// In-year changes to an accreditation: add-ORS now; update ORS and
-    /// tonnage band upgrade later.
+    /// In-year changes to an accreditation: the ORS changes (add, add new,
+    /// update, withdraw) and the tonnage band upgrade (RA-497).
     /// </summary>
     public const string InYearChange = "in-year-change";
 }

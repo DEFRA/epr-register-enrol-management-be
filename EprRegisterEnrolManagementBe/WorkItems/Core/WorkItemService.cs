@@ -277,6 +277,17 @@ public sealed class WorkItemService : IWorkItemService
             }
         }
 
+        // RA-497: the type's own payload check (the tonnage band upgrade's
+        // required fields and bands), before anything is allocated or written.
+        if (type.ValidateSubmissionPayload(payload) is { } typeError)
+        {
+            return WorkItemActionResult.Failure(
+                WorkItemActionFailureCode.InvalidSubmissionPayload,
+                typeError.Message,
+                typeError.ErrorCode
+            );
+        }
+
         // RA-492: reject a payload the reference format cannot use (an in-year
         // change without a 4-digit accreditationYear) before any sequence number
         // is allocated or anything is persisted.

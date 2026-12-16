@@ -10,7 +10,7 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.Core;
 
 /// <summary>
 /// RA-492: <see cref="WorkItemService.SubmitAsync"/> gives in-year change work
-/// items an <c>IYC-{code}-{yyyy}-{seq:D5}</c> reference. Runs end to end
+/// items an <c>IYC-{code}-{yyyy}-{seq:D4}</c> reference. Runs end to end
 /// against ephemeral MongoDB with the real persistence, generator and
 /// sequence store. No <c>add-overseas-site</c> module is registered in
 /// production yet, so these tests use a test type that declares
@@ -20,7 +20,7 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.Core;
 public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
 {
     private const string AddOverseasSiteTypeId = "add-overseas-site";
-    private const string IycOrsPattern = @"^IYC-ORS-2026-\d{5}$";
+    private const string IycOrsPattern = @"^IYC-ORS-2026-\d{4}$";
 
     private static readonly DateTimeOffset s_now = new(2027, 1, 15, 10, 0, 0, TimeSpan.Zero);
 
@@ -110,12 +110,12 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
         Assert.True(second.IsSuccess);
         var firstStored = await GetAsync(first.WorkItem!.Id);
         var secondStored = await GetAsync(second.WorkItem!.Id);
-        Assert.Equal("IYC-ORS-2026-00001", firstStored.Payload["applicationReference"].AsString);
-        Assert.Equal("IYC-ORS-2026-00002", secondStored.Payload["applicationReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-0001", firstStored.Payload["applicationReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-0002", secondStored.Payload["applicationReference"].AsString);
 
         // The birth audit entry records the same server-generated reference.
         Assert.Equal(
-            "IYC-ORS-2026-00001",
+            "IYC-ORS-2026-0001",
             Assert.Single(firstStored.AuditLog).Details["applicationReference"]
         );
     }
@@ -132,7 +132,7 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
         );
 
         var stored = await GetAsync(result.WorkItem!.Id);
-        Assert.Equal("IYC-ORS-2026-00001", stored.Payload["applicationReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-0001", stored.Payload["applicationReference"].AsString);
         Assert.Equal("PR/PK/REP/500500", stored.Payload["paymentReference"].AsString);
     }
 
@@ -147,7 +147,7 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
         var nextYear = await SubmitAsync(service, type, new BsonDocument { ["accreditationYear"] = 2027 });
 
         var stored = await GetAsync(nextYear.WorkItem!.Id);
-        Assert.Equal("IYC-ORS-2027-00001", stored.Payload["applicationReference"].AsString);
+        Assert.Equal("IYC-ORS-2027-0001", stored.Payload["applicationReference"].AsString);
     }
 
     public static TheoryData<BsonDocument> PayloadsWithoutAUsableYear =>
@@ -239,7 +239,7 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
         Assert.True(replay.IsIdempotentReplay);
         Assert.Equal(first.WorkItem!.Id, replay.WorkItem!.Id);
         Assert.Equal(
-            "IYC-ORS-2026-00001",
+            "IYC-ORS-2026-0001",
             replay.WorkItem.Payload["applicationReference"].AsString
         );
         Assert.Equal(1L, await CounterAsync("IYC-ORS-2026"));
@@ -318,7 +318,7 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
         Assert.False(first.IsIdempotentReplay);
         Assert.True(replay.IsIdempotentReplay);
         Assert.Equal(first.WorkItem!.Id, replay.WorkItem!.Id);
-        Assert.Equal("IYC-ORS-2026-00001", replay.WorkItem.Payload["applicationReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-0001", replay.WorkItem.Payload["applicationReference"].AsString);
         Assert.Equal(1L, await CounterAsync("IYC-ORS-2026"));
     }
 
@@ -411,7 +411,7 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
 
         Assert.False(second.IsIdempotentReplay);
         Assert.NotEqual(first.WorkItem!.Id, second.WorkItem!.Id);
-        Assert.Equal("IYC-ORS-2026-00002", second.WorkItem.Payload["applicationReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-0002", second.WorkItem.Payload["applicationReference"].AsString);
     }
 
     [Fact]
@@ -431,7 +431,7 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
                 SubmittedAt = now,
                 LastModifiedAt = now,
                 SubmittedBy = "seed",
-                Payload = new BsonDocument { ["applicationReference"] = "IYC-ORS-2026-00001" },
+                Payload = new BsonDocument { ["applicationReference"] = "IYC-ORS-2026-0001" },
             },
             TestContext.Current.CancellationToken
         );
@@ -444,8 +444,38 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
 
         Assert.True(result.IsSuccess);
         var stored = await GetAsync(result.WorkItem!.Id);
-        Assert.Equal("IYC-ORS-2026-00002", stored.Payload["applicationReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-0002", stored.Payload["applicationReference"].AsString);
         Assert.Equal(2L, await CounterAsync("IYC-ORS-2026"));
+    }
+
+    [Fact]
+    public async Task Submit_after_a_stored_5_digit_reference_gets_a_4_digit_one_and_leaves_the_old_one_alone()
+    {
+        // RA-497: new references have 4 digits. A reference stored before the
+        // change keeps its 5 digits and never collides with a new one.
+        var type = AddOverseasSiteType();
+        var now = _time.GetUtcNow().UtcDateTime;
+        var legacy = new WorkItem
+        {
+            TypeId = AddOverseasSiteTypeId,
+            StateId = "submitted",
+            SubmittedAt = now,
+            LastModifiedAt = now,
+            SubmittedBy = "seed",
+            Payload = new BsonDocument { ["applicationReference"] = "IYC-ORS-2026-00001" },
+        };
+        await _persistence.CreateAsync(legacy, TestContext.Current.CancellationToken);
+
+        var result = await SubmitAsync(
+            BuildService(type),
+            type,
+            new BsonDocument { ["accreditationYear"] = 2026 }
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("IYC-ORS-2026-0001", (await GetAsync(result.WorkItem!.Id)).Payload["applicationReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-00001", (await GetAsync(legacy.Id)).Payload["applicationReference"].AsString);
+        Assert.Equal(1L, await CounterAsync("IYC-ORS-2026"));
     }
 
     [Fact]
@@ -468,7 +498,7 @@ public sealed class WorkItemServiceInYearChangeReferenceTests : IAsyncDisposable
             .ToList();
         Assert.All(references, r => Assert.Matches(IycOrsPattern, r));
         Assert.Equal(
-            Enumerable.Range(1, Submissions).Select(n => $"IYC-ORS-2026-{n:D5}"),
+            Enumerable.Range(1, Submissions).Select(n => $"IYC-ORS-2026-{n:D4}"),
             references.Order(StringComparer.Ordinal)
         );
     }

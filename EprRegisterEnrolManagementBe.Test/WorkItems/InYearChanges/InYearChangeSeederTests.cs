@@ -191,7 +191,7 @@ public class InYearChangeSeederTests
             Assert.Equal(item.Payload["accreditationYear"].AsInt32.ToString(), submission.Groups[1].Value);
             Assert.True(long.Parse(submission.Groups[2].Value) >= WorkItemSeed.SeededSubmissionSequenceFloor);
 
-            var application = Regex.Match(item.Payload["applicationReference"].AsString, @"^IYC-ORS-(\d{4})-(\d{5})$");
+            var application = Regex.Match(item.Payload["applicationReference"].AsString, @"^IYC-ORS-(\d{4})-(\d{4})$");
             Assert.True(application.Success, item.Payload["applicationReference"].AsString);
             Assert.Equal(submission.Groups[1].Value, application.Groups[1].Value);
             Assert.True(long.Parse(application.Groups[2].Value) >= WorkItemSeed.SeededInYearChangeSequenceFloor);

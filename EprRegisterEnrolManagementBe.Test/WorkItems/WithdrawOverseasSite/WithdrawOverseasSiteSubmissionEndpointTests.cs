@@ -45,7 +45,7 @@ public sealed class WithdrawOverseasSiteSubmissionEndpointTests(MongoIntegration
             WithdrawOverseasSiteSubmissions.Body("request-1")
         );
 
-        Assert.Equal(["IYC-ORS-2026-00001", "IYC-ORS-2026-00002"], ApplicationReferences(body));
+        Assert.Equal(["IYC-ORS-2026-0001", "IYC-ORS-2026-0002"], ApplicationReferences(body));
         foreach (var (entry, index) in body.GetProperty("workItems").EnumerateArray().Select((w, i) => (w, i)))
         {
             var stored = await factory.Persistence.GetByIdAsync(entry.GetProperty("id").GetGuid(), Ct);
@@ -97,7 +97,7 @@ public sealed class WithdrawOverseasSiteSubmissionEndpointTests(MongoIntegration
 
         Assert.Equal("SUB-2026-0001", body.GetProperty("submissionReference").GetString());
         // add-ORS and the ORS withdrawal share the IYC-ORS series (RA-813).
-        Assert.Equal(["IYC-ORS-2026-00001", "IYC-ORS-2026-00002", "IYC-ORS-2026-00003"], ApplicationReferences(body));
+        Assert.Equal(["IYC-ORS-2026-0001", "IYC-ORS-2026-0002", "IYC-ORS-2026-0003"], ApplicationReferences(body));
         Assert.Equal(
             [AddOverseasSiteSubmissions.TypeId, WithdrawOverseasSiteType.Id, WithdrawOverseasSiteType.Id],
             body.GetProperty("workItems").EnumerateArray().Select(w => w.GetProperty("typeId").GetString())
@@ -123,7 +123,7 @@ public sealed class WithdrawOverseasSiteSubmissionEndpointTests(MongoIntegration
         Assert.All(stored, w => Assert.False(w.Payload["site"].AsBsonDocument.Contains("typeId")));
         // The operator paid for the add; a withdrawal falls back to its own reference.
         Assert.Equal("PR/PK/REP/500500", stored[0].Payload["paymentReference"].AsString);
-        Assert.Equal("IYC-ORS-2026-00002", stored[1].Payload["paymentReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-0002", stored[1].Payload["paymentReference"].AsString);
         Assert.Equal(1, await factory.CountAsync("submissions", Ct));
 
         var related = await client.GetFromJsonAsync<JsonElement>($"/work-items/{stored[1].Id}/related-work-items", Ct);
@@ -226,7 +226,7 @@ public sealed class WithdrawOverseasSiteSubmissionEndpointTests(MongoIntegration
         // Nothing was allocated either: the next request takes the first numbers.
         var next = await PostCreatedAsync(client, MixedRequest("request-next"));
         Assert.Equal("SUB-2026-0001", next.GetProperty("submissionReference").GetString());
-        Assert.Equal("IYC-ORS-2026-00001", ApplicationReferences(next)[0]);
+        Assert.Equal("IYC-ORS-2026-0001", ApplicationReferences(next)[0]);
     }
 
     /// <summary>An add-ORS request with one add site, then two withdrawal sites naming their own type.</summary>

@@ -284,7 +284,7 @@ public static class WorkItemEndpoints
 
         if (!result.IsSuccess)
         {
-            return LogSubmitFailure(request, result.FailureCode, result.Message, log);
+            return LogSubmitFailure(request, result.FailureCode, result.Message, log, result.ErrorCode);
         }
 
         var workItem = result.WorkItem!;

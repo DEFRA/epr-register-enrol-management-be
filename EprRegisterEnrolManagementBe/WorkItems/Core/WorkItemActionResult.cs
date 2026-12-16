@@ -202,7 +202,10 @@ public sealed record WorkItemActionResult
     public static WorkItemActionResult Failure(WorkItemActionFailureCode code, string message) =>
         new(workItem: null, code, message, isIdempotentReplay: false);
 
-    /// <summary>A failure carrying a wire <see cref="ErrorCode"/> the frontend binds to a field.</summary>
-    public static WorkItemActionResult Failure(WorkItemActionFailureCode code, string message, string errorCode) =>
+    /// <summary>
+    /// A failure carrying a wire <see cref="ErrorCode"/> the frontend binds to
+    /// a field, or none when <paramref name="errorCode"/> is <c>null</c>.
+    /// </summary>
+    public static WorkItemActionResult Failure(WorkItemActionFailureCode code, string message, string? errorCode) =>
         new(workItem: null, code, message, isIdempotentReplay: false, errorCode);
 }

@@ -59,7 +59,7 @@ public sealed class AddNewOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         var body = await PostCreatedAsync(client, AddNewOverseasSiteSubmissions.Body("request-new"));
 
         Assert.Equal("SUB-2026-0001", body.GetProperty("submissionReference").GetString());
-        Assert.Equal(["IYC-ORS-2026-00001", "IYC-ORS-2026-00002"], ApplicationReferences(body));
+        Assert.Equal(["IYC-ORS-2026-0001", "IYC-ORS-2026-0002"], ApplicationReferences(body));
         Assert.Equal(
             [-1, -2],
             body.GetProperty("workItems").EnumerateArray().Select(w => w.GetProperty("siteId").GetInt32())
@@ -107,7 +107,7 @@ public sealed class AddNewOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         var body = await PostCreatedAsync(client, AddNewOverseasSiteSubmissions.Body("request-new"));
 
         Assert.Equal("SUB-2026-0002", body.GetProperty("submissionReference").GetString());
-        Assert.Equal(["IYC-ORS-2026-00002", "IYC-ORS-2026-00003"], ApplicationReferences(body));
+        Assert.Equal(["IYC-ORS-2026-0002", "IYC-ORS-2026-0003"], ApplicationReferences(body));
     }
 
     // A mixed submission: an accreditation's add (with its accreditation application id) and a new ORS (with none)
@@ -128,7 +128,7 @@ public sealed class AddNewOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         Assert.Equal(BsonNull.Value, stored[1].Payload["site"]["accreditationApplicationId"]);
         // The operator paid for the add; the new ORS is free, so takes its own reference.
         Assert.Equal("PR/PK/REP/500500", stored[0].Payload["paymentReference"].AsString);
-        Assert.Equal("IYC-ORS-2026-00002", stored[1].Payload["paymentReference"].AsString);
+        Assert.Equal("IYC-ORS-2026-0002", stored[1].Payload["paymentReference"].AsString);
         Assert.All(stored, w => Assert.Equal("SUB-2026-0001", w.Payload["submissionReference"].AsString));
     }
 
@@ -144,7 +144,7 @@ public sealed class AddNewOverseasSiteSubmissionEndpointTests(MongoIntegrationFi
         var body = await PostCreatedAsync(client, request);
         var stored = await StoredAsync(factory, body);
 
-        Assert.Equal(["IYC-ORS-2026-00001", "IYC-ORS-2026-00002"], ApplicationReferences(body));
+        Assert.Equal(["IYC-ORS-2026-0001", "IYC-ORS-2026-0002"], ApplicationReferences(body));
         Assert.Equal([UpdateOverseasSiteType.Id, AddNewOverseasSiteType.Id], stored.Select(w => w.TypeId));
         Assert.Equal("Renamed site 1", stored[0].Payload["site"]["proposed"]["siteName"].AsString);
         Assert.Equal("016", stored[1].Payload["site"]["orsId"].AsString);

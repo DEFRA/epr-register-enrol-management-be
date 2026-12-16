@@ -227,17 +227,9 @@ internal static class SubmissionPayload
     /// </summary>
     public static string? Validate(BsonDocument payload, IEnumerable<string> requiredFields)
     {
-        ArgumentNullException.ThrowIfNull(payload);
-        ArgumentNullException.ThrowIfNull(requiredFields);
-
-        if (requiredFields.FirstOrDefault(field => !IsPresentString(payload, field)) is { } missing)
+        if (ValidateRequestFields(payload, requiredFields) is { } requestError)
         {
-            return $"payload.{missing} is required.";
-        }
-
-        if (!AccreditationYear.TryRead(payload, out _))
-        {
-            return $"payload.{AccreditationYear.Field} must be a 4-digit year.";
+            return requestError;
         }
 
         if (
@@ -279,6 +271,29 @@ internal static class SubmissionPayload
     }
 
     /// <summary>
+    /// Why the request-level fields of <paramref name="payload"/> cannot be
+    /// submitted, or <c>null</c> when they can: each of
+    /// <paramref name="requiredFields"/> is a non-blank string and
+    /// <c>accreditationYear</c> is a 4-digit year. <see cref="Validate"/> runs
+    /// it before checking the sites; RA-497: a type with no sites (the tonnage
+    /// band upgrade) runs it on its own.
+    /// </summary>
+    public static string? ValidateRequestFields(BsonDocument payload, IEnumerable<string> requiredFields)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(requiredFields);
+
+        if (requiredFields.FirstOrDefault(field => !IsPresentString(payload, field)) is { } missing)
+        {
+            return $"payload.{missing} is required.";
+        }
+
+        return AccreditationYear.TryRead(payload, out _)
+            ? null
+            : $"payload.{AccreditationYear.Field} must be a 4-digit year.";
+    }
+
+    /// <summary>
     /// A key identifying the site's <c>siteId</c>, which the operator backend
     /// sends as a number and other callers may send as a string, or
     /// <c>null</c> when it has none. The type is part of the key, as it is in
@@ -306,3 +321,12 @@ internal static class SubmissionPayload
         && value.IsString
         && !string.IsNullOrWhiteSpace(value.AsString);
 }
+
+/// <summary>
+/// RA-497: why a type's own check refused a submission's payload
+/// (<see cref="IWorkItemType.ValidateSubmissionPayload"/>): the message, and
+/// the wire <c>errorCode</c> a caller can branch on, or <c>null</c> for a
+/// missing or malformed standard field, which has none (as
+/// <see cref="SubmissionPayload.Validate"/>'s).
+/// </summary>
+public sealed record SubmissionPayloadError(string Message, string? ErrorCode = null);
