@@ -48,7 +48,7 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
     IServiceProvider serviceProvider,
     IConfiguration configuration,
     ILogger<ReAccreditationOrganisationAddressCorrectionMigration> logger
-) : IHostedLifecycleService
+) : NoOpHostedLifecycleService
 {
     public const string ConfigSection = "Migrations:Ra883OrganisationAddressCorrection";
     public const string EnabledConfigKey = ConfigSection + ":Enabled";
@@ -86,11 +86,7 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
 
     private bool IsEnabled => configuration.GetValue(EnabledConfigKey, false);
 
-    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public async Task StartedAsync(CancellationToken cancellationToken)
+    public override async Task StartedAsync(CancellationToken cancellationToken)
     {
         if (!IsEnabled)
         {
@@ -111,12 +107,6 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
             );
         }
     }
-
-    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     internal async Task<RunResult> ApplyAsync(
         IWorkItemPersistence persistence,
@@ -314,14 +304,14 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
 
     private void LogDryRun(List<Correction> toCorrect)
     {
-        foreach (var correction in toCorrect)
+        foreach (var item in toCorrect.Select(correction => correction.Item))
         {
             logger.LogInformation(
                 "RA-883 DRY RUN would correct work item {WorkItemId} ({ApplicationReference}, "
                     + "accreditation year {Year}): \"{From}\" -> \"{To}\"",
-                correction.Item.Id,
-                ReadString(correction.Item.Payload, "applicationReference"),
-                correction.Item.Payload.TryGetValue("accreditationYear", out var year) ? year.ToString() : "?",
+                item.Id,
+                ReadString(item.Payload, "applicationReference"),
+                item.Payload.TryGetValue("accreditationYear", out var year) ? year.ToString() : "?",
                 OldAddress,
                 NewAddress
             );
