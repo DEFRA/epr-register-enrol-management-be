@@ -49,7 +49,7 @@ internal abstract class OverseasSiteQuerySnapshotMigrationBase(string typeId, st
     protected override bool NeedsMigration(WorkItem workItem) =>
         workItem.TemplateSnapshot is { } snapshot
         && (
-            !string.Equals(snapshot.TemplateVersion, targetVersion, StringComparison.Ordinal)
+            WorkItemTemplateVersion.IsBefore(snapshot.TemplateVersion, targetVersion)
             || snapshot.Transitions.Any(IsCallerInvocableBespokeOrWithdraw)
             || s_queryTransitions.Any(t => !HasTransition(snapshot, t))
         );
@@ -63,13 +63,16 @@ internal abstract class OverseasSiteQuerySnapshotMigrationBase(string typeId, st
             .ToList();
         transitions.AddRange(s_queryTransitions.Where(t => !HasTransition(snapshot, t)));
 
+        // RA-884: a snapshot already past the target (a later version has
+        // added rules since) keeps its own version.
+        var version = WorkItemTemplateVersion.Migrated(snapshot.TemplateVersion, targetVersion);
         workItem.TemplateSnapshot = new WorkItemTemplateSnapshot
         {
-            TemplateVersion = targetVersion,
+            TemplateVersion = version,
             States = snapshot.States,
             Transitions = transitions,
         };
-        workItem.TemplateVersion = targetVersion;
+        workItem.TemplateVersion = version;
     }
 
     private static bool HasTransition(WorkItemTemplateSnapshot snapshot, WorkItemTransition expected) =>

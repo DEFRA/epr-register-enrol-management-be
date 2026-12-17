@@ -31,6 +31,12 @@ internal sealed class AddNewOverseasSiteType : IWorkItemType
 
     public string TypeId => Id;
 
+    /// <summary>
+    /// RA-884: v2 declares the duly make whilst queried and the query close for a determination;
+    /// <see cref="AddNewOverseasSiteQueryDeterminationSnapshotMigration"/> brings v1 snapshots onto it.
+    /// </summary>
+    public string TemplateVersion => "v2";
+
     // RA-681: management-fe labels each work item from its site's selected flag ("New registered ORS" or, RA-667,
     // "New approved ORS"); this is the type's own name, for the registered one it defaults to.
     public string DisplayName => "New registered ORS";

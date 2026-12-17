@@ -40,8 +40,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// differing from the frozen one is replaced in place.
 ///
 /// Registered straight after the v17 one and straight before
-/// <see cref="ReAccreditationQueryNotCallerInvocableSnapshotMigration"/> (v19),
-/// which sets the final version.
+/// <see cref="ReAccreditationQueryNotCallerInvocableSnapshotMigration"/> (v19).
 /// </summary>
 internal sealed class ReAccreditationAssessmentStartedSnapshotMigration(
     ILogger<ReAccreditationAssessmentStartedSnapshotMigration> logger)

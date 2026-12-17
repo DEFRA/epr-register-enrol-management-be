@@ -60,11 +60,34 @@ public class AddOverseasSiteOriginStateResolverTests
             )
         );
 
+    // RA-884: a queried item reports where its open query was raised from, duly made once duly made whilst queried.
     [Theory]
-    [InlineData(AddOverseasSiteType.Id, "queried")]
+    [InlineData("query-during-duly-making", "submitted", false, "submitted")]
+    [InlineData("query-during-duly-making", "submitted", true, "duly-made")]
+    [InlineData("query-during-assessment", "assessment-started", false, "assessment-started")]
+    public void Reports_the_state_an_open_query_was_raised_from(
+        string queryActionId,
+        string originStateId,
+        bool dulyMadeWhilstQueried,
+        string expected
+    ) =>
+        Assert.Equal(
+            expected,
+            new AddOverseasSiteOriginStateResolver(AddOverseasSiteType.Id).ResolveOriginStateId(
+                EprRegisterEnrolManagementBe.Test.WorkItems.ReAccreditation.ReAccreditationOriginStateResolverTests.Queried(
+                    AddOverseasSiteType.Id,
+                    originStateId,
+                    queryActionId,
+                    dulyMadeWhilstQueried
+                ),
+                s_template
+            )
+        );
+
+    [Theory]
     [InlineData(AddOverseasSiteType.Id, "submitted")]
     [InlineData("some-other-type", "updated")]
-    public void Abstains_outside_the_updated_waypoint_and_for_other_types(string typeId, string stateId) =>
+    public void Abstains_outside_the_waypoints_and_for_other_types(string typeId, string stateId) =>
         Assert.Null(
             new AddOverseasSiteOriginStateResolver(AddOverseasSiteType.Id).ResolveOriginStateId(
                 Updated(typeId, stateId, "resume-during-assessment"),

@@ -527,4 +527,60 @@ public sealed class AddOverseasSiteQueryEndpointTests(MongoIntegrationFixture fi
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
+
+    // ------------------------- RA-884: whilst a query is open -------------------------
+
+    // AC10: queried before it was duly made, the item is duly made with the query still open, and the
+    // response then lands in assessment as for a query raised after duly making.
+    [Fact]
+    public async Task A_queried_item_is_duly_made_with_the_query_left_open_and_its_response_lands_in_assessment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (factory, client, id) = await QueriedAsync("whilst-queried-duly-make", ct);
+        await using var _ = factory;
+        using var __ = client;
+        var queried = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", ct);
+        Assert.Equal("submitted", queried.GetProperty("originStateId").GetString());
+
+        var dulyMade = await PostDulyMakeAsync(client, id, ct);
+
+        Assert.Equal(HttpStatusCode.OK, dulyMade.StatusCode);
+        var stillQueried = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", ct);
+        Assert.Equal("queried", stillQueried.GetProperty("stateId").GetString());
+        Assert.Equal("duly-made", stillQueried.GetProperty("originStateId").GetString());
+
+        Assert.Equal(HttpStatusCode.OK, (await PostResumeAsync(client, id, ResumeBody(), ct)).StatusCode);
+        Assert.Equal("assessment-in-progress", (await factory.Persistence.GetByIdAsync(id, ct))!.StateId);
+    }
+
+    // AC02/AC06: a duly made add-ORS item is determined whilst queried; the close is committed with the determination,
+    // then pushed to the operator backend, and a response after it is refused.
+    [Fact]
+    public async Task A_duly_made_item_is_determined_whilst_queried_which_closes_the_query()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await factory.DulyMadeAndStartedAsync(client, "whilst-queried-decision", ct);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id, new { reason = Reason }, ct)).StatusCode);
+        var queried = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", ct);
+        Assert.Equal("assessment-started", queried.GetProperty("originStateId").GetString());
+
+        var decided = await PostDecisionAsync(client, id, "approved", ct);
+
+        Assert.Equal(HttpStatusCode.OK, decided.StatusCode);
+        var item = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("approved-pending-contact", item!.StateId);
+        Assert.Equal("true", item.AuditLog.Single(a => a.Action == "determination-made").Details["queryOpen"]);
+        var close = Assert.Single(factory.Pushes, p => p.ActionId == "close-query-for-determination");
+        Assert.Equal(OperatorBackendStatusRoute.ChangeRequest, close.Route);
+        Assert.Equal(OperatorBackendPushPipeline.Decision, close.Pipeline);
+        Assert.Equal("queried", close.FromStateId);
+        Assert.Equal("awaiting-decision", close.ToStateId);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await PostResumeAsync(client, id, ResumeBody(), ct)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostConfirmContactAsync(client, id, ct)).StatusCode);
+        Assert.Equal("approved", (await factory.Persistence.GetByIdAsync(id, ct))!.StateId);
+    }
 }

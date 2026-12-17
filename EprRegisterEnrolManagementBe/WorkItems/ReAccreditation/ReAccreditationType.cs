@@ -193,7 +193,13 @@ internal sealed class ReAccreditationType : IWorkItemType
     // StandardWorkflow, unchanged by the move. The version stays on the type:
     // a later change to StandardWorkflow needs a new version and snapshot
     // migration here and on every other type that references it.
-    public string TemplateVersion => "v19";
+    // v20 (RA-884): duly-make-during-query (queried → queried) and
+    // close-query-for-determination (queried → awaiting-decision), both
+    // CallerInvocable: false, so an application can be duly made and
+    // determined whilst a query is open. No existing state or transition
+    // changed. ReAccreditationQueryDeterminationSnapshotMigration adds both to
+    // older snapshots.
+    public string TemplateVersion => "v20";
 
     public string? Category => null;
     public bool SplitsSubmissionPerSite => false;

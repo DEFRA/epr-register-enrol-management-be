@@ -162,7 +162,7 @@ public class ReAccreditationQueryNotCallerInvocableSnapshotMigrationTests
         await BuildSut().ApplyAsync(persistence, ct);
 
         await persistence.DidNotReceiveWithAnyArgs().ReplaceAsync(default!, ct);
-        Assert.Equal("v19", item.TemplateVersion);
+        Assert.Equal(new ReAccreditationType().TemplateVersion, item.TemplateVersion);
     }
 
     [Fact]

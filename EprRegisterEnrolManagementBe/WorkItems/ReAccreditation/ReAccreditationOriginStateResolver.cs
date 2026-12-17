@@ -25,9 +25,10 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// <see cref="WorkItemResponse.OriginStateId"/> as a pure read projection and
 /// gates nothing.
 ///
-/// Scope is deliberately narrow. <c>queried</c> is left alone: an application
-/// still awaiting a response from the operator has not been resubmitted, so
-/// there is nothing to route onwards yet.
+/// RA-884: <c>queried</c> is answered too. A determination (or a duly make)
+/// may now be made whilst a query is open, so the frontend needs the stage
+/// the query was raised from (<see cref="StandardQueriedOrigin"/>): Duly make
+/// before duly making, Make determination after. Every other state abstains.
 /// </summary>
 internal sealed class ReAccreditationOriginStateResolver : IWorkItemOriginStateResolver
 {
@@ -38,26 +39,25 @@ internal sealed class ReAccreditationOriginStateResolver : IWorkItemOriginStateR
         ArgumentNullException.ThrowIfNull(workItem);
         ArgumentNullException.ThrowIfNull(template);
 
-        // Abstain for every state other than the waypoint — including
-        // 'queried' — so the engine falls back to the item's own state and
-        // this resolver stays invisible outside the one case it exists for.
-        // The type half of this check is now redundant with the engine's own
-        // TypeId scoping, but is kept as defence in depth: this method is
-        // public and exercised directly by unit tests.
-        if (
-            !string.Equals(workItem.TypeId, ReAccreditationType.Id, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(workItem.StateId, StandardUpdatedOrigin.StateId, StringComparison.OrdinalIgnoreCase)
-        )
+        // Defence in depth: the engine already scopes resolvers by TypeId, but
+        // this method is public and exercised directly by unit tests, so it
+        // abstains for another type itself.
+        if (!string.Equals(workItem.TypeId, ReAccreditationType.Id, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        // Null when the originating state cannot be determined (an item whose
-        // frozen snapshot predates the continue-review-during-* transitions).
-        // Abstaining makes the engine fall back to 'updated' itself, which
-        // correctly refuses every origin-specific call to action, rather than
-        // guessing a state and offering one that would move the application
-        // backwards.
-        return StandardUpdatedOrigin.ResolveOriginatingStateId(workItem, template);
+        // StandardQueriedOrigin.ResolveReportedOriginStateId returns null for
+        // any state other than 'updated' and 'queried', so the engine falls
+        // back to the item's own state and this resolver stays invisible
+        // outside the cases it exists for.
+        //
+        // For 'updated', null when the originating state cannot be determined
+        // (an item whose frozen snapshot predates the continue-review-during-*
+        // transitions). Abstaining makes the engine fall back to 'updated'
+        // itself, which correctly refuses every origin-specific call to
+        // action, rather than guessing a state and offering one that would
+        // move the application backwards.
+        return StandardQueriedOrigin.ResolveReportedOriginStateId(workItem, template);
     }
 }

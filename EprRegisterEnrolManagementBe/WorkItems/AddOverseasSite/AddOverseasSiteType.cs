@@ -64,7 +64,11 @@ internal sealed class AddOverseasSiteType : IWorkItemType
     // (all CallerInvocable: false), so the bump marks the rules and
     // AddOverseasSiteQuerySnapshotMigration brings v1/v2 snapshots onto them,
     // adding any of those declarations a snapshot lacks.
-    public string TemplateVersion => "v3";
+    // v4 (RA-884): duly-make-during-query and close-query-for-determination
+    // declared (both CallerInvocable: false), so an item can be duly made and
+    // determined whilst queried. AddOverseasSiteQueryDeterminationSnapshotMigration
+    // brings older snapshots onto them.
+    public string TemplateVersion => "v4";
 
     public string? Category => WorkItemCategories.InYearChange;
     public string? InYearChangeCode => "ORS";

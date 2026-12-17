@@ -21,7 +21,7 @@ public sealed class AddOverseasSiteTypeTests
         Assert.Equal("ORS", type.InYearChangeCode);
         Assert.True(type.SplitsSubmissionPerSite);
         Assert.False(type.DefaultSiteSelected);
-        Assert.Equal("v3", type.TemplateVersion);
+        Assert.Equal("v4", type.TemplateVersion);
         Assert.Equal("submitted", type.InitialState.Id);
     }
 

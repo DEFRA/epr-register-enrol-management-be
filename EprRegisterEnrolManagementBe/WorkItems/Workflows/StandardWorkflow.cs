@@ -81,6 +81,25 @@ public static class StandardWorkflow
     /// <summary>The terminal "Withdrawn" state.</summary>
     public const string WithdrawnStateId = "withdrawn";
 
+    /// <summary>The state a determination is recorded from ("Awaiting decision").</summary>
+    public const string AwaitingDecisionStateId = "awaiting-decision";
+
+    /// <summary>
+    /// RA-884: duly making a queried item whose query was raised before it was
+    /// duly made. A self-loop on <c>queried</c>: the query stays open, and the
+    /// item's query origin becomes duly made (<c>StandardQueriedOrigin</c>).
+    /// </summary>
+    public const string DulyMakeWhilstQueriedActionId = "duly-make-during-query";
+
+    /// <summary>
+    /// RA-884: a determination's close of an open query, recorded in the
+    /// determination's own write: <c>queried</c> → <c>awaiting-decision</c>.
+    /// </summary>
+    public const string CloseQueryForDeterminationActionId = "close-query-for-determination";
+
+    /// <summary>RA-884: display name of <see cref="CloseQueryForDeterminationActionId"/>, as the history shows it.</summary>
+    public const string CloseQueryForDeterminationDisplayName = "Query closed by determination";
+
     /// <summary>
     /// Whether the case is closed (Granted, Refused or Withdrawn), for the lifecycle services that
     /// refuse to act on one. Enumerated rather than read off the template: an item must be refused
@@ -116,7 +135,7 @@ public static class StandardWorkflow
         "Updated"
     );
     private static readonly WorkItemState s_awaitingDecision = new(
-        "awaiting-decision",
+        AwaitingDecisionStateId,
         "Awaiting decision"
     );
 
@@ -210,6 +229,21 @@ public static class StandardWorkflow
             s_dulyMade.Id,
             CallerInvocable: false
         ),
+        // RA-884 (re-accreditation v20): duly making whilst a query raised
+        // before duly making is open. A self-loop, so the query stays open;
+        // StandardDulyMakingService records the payment date and starts the
+        // SLA clock exactly as for 'duly-make', and the query's origin becomes
+        // duly made, so the operator's response resumes via
+        // resume-during-duly-made and a determination may be made whilst it is
+        // still open. CallerInvocable is false for the same reason as
+        // 'duly-make': the clock needs the bespoke endpoint.
+        new WorkItemTransition(
+            DulyMakeWhilstQueriedActionId,
+            "Duly make",
+            s_queried.Id,
+            s_queried.Id,
+            CallerInvocable: false
+        ),
         // RA-595: moves a duly-made case into assessment. Goes through the
         // generic action path, so the action-applied audit entry applies;
         // ReAccreditationNotificationHook has no template for it, so no email
@@ -290,6 +324,22 @@ public static class StandardWorkflow
             "submit-for-decision",
             "Submit for decision",
             s_assessmentStarted.Id,
+            s_awaitingDecision.Id,
+            CallerInvocable: false
+        ),
+        // RA-884 (re-accreditation v20): a determination's close of an open
+        // query, when the query's origin is duly made or later: the operator
+        // can no longer respond. Declared for the record and the rules check;
+        // the engine never applies it. The type's step 1 write records it
+        // together with the determination, in one write
+        // (StandardQueriedOrigin.CloseForDetermination), and
+        // StandardLogDecisionService then pushes the close to the operator
+        // journey. CallerInvocable is false so the generic action route
+        // cannot close the query with no determination and no push.
+        new WorkItemTransition(
+            CloseQueryForDeterminationActionId,
+            CloseQueryForDeterminationDisplayName,
+            s_queried.Id,
             s_awaitingDecision.Id,
             CallerInvocable: false
         ),

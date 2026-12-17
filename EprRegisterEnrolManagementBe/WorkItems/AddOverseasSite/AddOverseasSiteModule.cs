@@ -49,6 +49,8 @@ internal sealed class AddOverseasSiteModule : IWorkItemModule
         // after the v2 migration, which it subsumes, so a v1 item is
         // migrated v1 to v2 to v3 in order.
         services.AddSingleton<IWorkItemMigration, AddOverseasSiteQuerySnapshotMigration>();
+        // RA-884 (v4): registered last, so it sets the final version.
+        services.AddSingleton<IWorkItemMigration, AddOverseasSiteQueryDeterminationSnapshotMigration>();
 
         // RA-698: regulator query, operator response and continue review.
         services.AddOverseasSiteQuery(AddOverseasSiteType.Id);
