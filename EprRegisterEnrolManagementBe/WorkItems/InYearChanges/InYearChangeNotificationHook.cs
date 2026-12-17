@@ -572,6 +572,7 @@ internal sealed class InYearChangeNotificationHook(
         personalisation["site_address"] = payload.SiteAddress;
         personalisation["material"] = payload.Material;
         personalisation["valid_to"] = validTo;
+        personalisation["regulator_email"] = RegulatorEmail(payload);
         if (withdraws)
         {
             return personalisation;
@@ -582,7 +583,6 @@ internal sealed class InYearChangeNotificationHook(
         personalisation["site_id"] = payload.SiteId;
         personalisation["country"] = payload.Country;
         personalisation["valid_from"] = validFrom;
-        personalisation["regulator_email"] = RegulatorEmail(payload);
         return personalisation;
     }
 

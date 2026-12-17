@@ -1279,10 +1279,11 @@ has no emails, so the hook acts on the four ORS type ids only.
   accredited) as valid to. Only the email says so: nothing stores that end date.
 - The templates are the ones in the Notify folders "Operator- ORS" and
   "Regulator-ORS", keyed in `Notify:Templates` with a switch each in
-  `Notify:TriggersEnabled`. They ship switched **off**, because the templates'
-  placeholder names still need the product owner's confirmation: Notify rejects a
-  send with a missing or a surplus placeholder. `NotifyTemplateContract` holds
-  the placeholder names the hook sends.
+  `Notify:TriggersEnabled`. They ship switched **off**: turn each on per
+  environment once `NotifyLiveTemplateContractTests` passes against the live
+  template, because Notify rejects a send with a missing or a surplus
+  placeholder. `NotifyTemplateContract` holds the placeholder names the hook
+  sends.
 - `portal_link` is `OPERATOR_SERVICE_BASE_URL`; `work_item_link` is built from
   `CASE_MANAGEMENT_BASE_URL`.
 - Every notification entry carries `templateKey`, `templateId`, `reference`,

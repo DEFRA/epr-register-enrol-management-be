@@ -238,6 +238,7 @@ public class InYearChangeNotificationHookTests
         var sent = Assert.Single(_sent);
         Assert.Equal("InYearWithdrawn", sent.TemplateKey);
         Assert.Equal("1 May 2026", sent.Personalisation["valid_to"]);
+        Assert.Equal("england@example.test", sent.Personalisation["regulator_email"]);
         Assert.False(sent.Personalisation.ContainsKey("valid_from"));
         Assert.DoesNotContain(_sent, s => s.TemplateKey == "InYearApproved");
     }
