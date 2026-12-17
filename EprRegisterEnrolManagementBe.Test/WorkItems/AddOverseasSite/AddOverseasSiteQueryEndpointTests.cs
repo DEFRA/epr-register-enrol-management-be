@@ -530,7 +530,7 @@ public sealed class AddOverseasSiteQueryEndpointTests(MongoIntegrationFixture fi
 
     // ------------------------- RA-884: whilst a query is open -------------------------
 
-    // AC10/AC11-12: queried before it was duly made, the item is duly made with the query still open, and the
+    // AC10: queried before it was duly made, the item is duly made with the query still open, and the
     // response then lands in assessment as for a query raised after duly making.
     [Fact]
     public async Task A_queried_item_is_duly_made_with_the_query_left_open_and_its_response_lands_in_assessment()

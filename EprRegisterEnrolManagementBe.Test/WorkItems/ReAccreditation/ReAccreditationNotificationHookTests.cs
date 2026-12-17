@@ -257,7 +257,7 @@ public class ReAccreditationNotificationHookTests
         Assert.Equal("9 October 2025", captured["date"]);
     }
 
-    // RA-884 Q18: duly making whilst queried sends the operator the normal DulyMade email.
+    // RA-884 AC10: duly making whilst queried sends the operator the normal DulyMade email.
     [Fact]
     public async Task OnActionAppliedAsync_sends_DulyMade_for_a_duly_make_whilst_queried()
     {

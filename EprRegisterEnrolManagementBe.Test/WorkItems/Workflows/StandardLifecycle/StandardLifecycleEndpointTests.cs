@@ -677,7 +677,7 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         );
     }
 
-    // RA-884 Q15/Q19: the operator answered before the decision was submitted,
+    // RA-884 AC07: the operator answered before the decision was submitted,
     // so the item is in 'updated': a normal determination, with the Continue
     // review hop recorded and no close.
     [Theory]

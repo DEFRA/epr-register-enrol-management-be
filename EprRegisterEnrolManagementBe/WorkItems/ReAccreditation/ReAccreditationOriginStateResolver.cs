@@ -39,17 +39,19 @@ internal sealed class ReAccreditationOriginStateResolver : IWorkItemOriginStateR
         ArgumentNullException.ThrowIfNull(workItem);
         ArgumentNullException.ThrowIfNull(template);
 
-        // Abstain for every state other than the waypoint and (RA-884)
-        // 'queried', so the engine falls back to the item's own state and
-        // this resolver stays invisible outside the cases it exists for.
-        // The type half of this check is now redundant with the engine's own
-        // TypeId scoping, but is kept as defence in depth: this method is
-        // public and exercised directly by unit tests.
+        // Defence in depth: the engine already scopes resolvers by TypeId, but
+        // this method is public and exercised directly by unit tests, so it
+        // abstains for another type itself.
         if (!string.Equals(workItem.TypeId, ReAccreditationType.Id, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
+        // StandardQueriedOrigin.ResolveReportedOriginStateId returns null for
+        // any state other than 'updated' and 'queried', so the engine falls
+        // back to the item's own state and this resolver stays invisible
+        // outside the cases it exists for.
+        //
         // For 'updated', null when the originating state cannot be determined
         // (an item whose frozen snapshot predates the continue-review-during-*
         // transitions). Abstaining makes the engine fall back to 'updated'

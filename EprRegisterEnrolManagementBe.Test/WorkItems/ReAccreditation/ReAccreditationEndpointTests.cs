@@ -4915,7 +4915,7 @@ public class ReAccreditationEndpointTests
     }
 
     /// <summary>
-    /// RA-884 Q19 (AC07), D1: the operator answers the query while the decision
+    /// RA-884 AC07 (reply race), D1: the operator answers the query while the decision
     /// is being made (here, while the accreditation number is minted). The
     /// determination's write finds the item no longer queried, so it closes
     /// nothing; the decision is made again from <c>updated</c> as a normal

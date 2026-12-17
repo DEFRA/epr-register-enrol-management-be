@@ -78,7 +78,7 @@ internal interface IStandardLogDecisionService
 ///   engine like <c>submit-for-decision</c>, when it lands in assessment or
 ///   <c>awaiting-decision</c>; a query raised before duly making is refused.
 ///   The query was answered, so this is a normal determination (the
-///   reply-race case, RA-884 Q19): no close, no flag, no close push. A
+///   reply-race case, RA-884 AC07): no close, no flag, no close push. A
 ///   response to a query raised after duly making skips <c>updated</c>
 ///   (<c>resume-during-duly-made</c> lands in assessment), so that race is
 ///   decided from assessment, again as a normal determination.</item>
@@ -127,7 +127,7 @@ internal sealed class StandardLogDecisionService(
 
         // RA-884: another writer moved the item on between this pass's read
         // and its write, so nothing was written; decided once more from where
-        // it now is. Q19: the operator answered the query, so from 'updated'
+        // it now is. AC07: the operator answered the query, so from 'updated'
         // (or assessment, after resume-during-duly-made), as a normal
         // determination. A double-submit from 'updated': the
         // other call determined it, so a replay.
@@ -338,7 +338,7 @@ internal sealed class StandardLogDecisionService(
     }
 
     /// <summary>
-    /// RA-884 Q15/Q19: an item in the 'updated' waypoint (the operator has
+    /// RA-884 AC07 (reply race): an item in the 'updated' waypoint (the operator has
     /// answered the query) may be determined when Continue review would carry
     /// it into assessment or 'awaiting-decision'; it takes that hop first.
     /// Null (refused) otherwise, including for a query raised before duly
