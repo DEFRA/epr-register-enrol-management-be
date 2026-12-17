@@ -49,13 +49,20 @@ internal static class ReAccreditationLifecycleTestServices
         IWorkItemService engine,
         IWorkItemRegistry registry,
         IReAccreditationApprovalService approvalService,
-        IReAccreditationRefusalService refusalService
+        IReAccreditationRefusalService refusalService,
+        IOperatorBackendPushAdapter? pushAdapter = null,
+        IWorkItemAuditAppender? auditAppender = null
     ) =>
         new StandardLogDecisionService(
             persistence,
             engine,
             registry,
             Strategies(approvalService, refusalService),
+            new StandardDecisionPush(
+                pushAdapter ?? NSubstitute.Substitute.For<IOperatorBackendPushAdapter>(),
+                auditAppender ?? NSubstitute.Substitute.For<IWorkItemAuditAppender>(),
+                NullLogger<StandardDecisionPush>.Instance
+            ),
             NullLogger<StandardLogDecisionService>.Instance
         );
 

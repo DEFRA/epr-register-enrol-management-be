@@ -27,7 +27,7 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 ///
 /// Registered after <see cref="ReAccreditationAssessmentStartedSnapshotMigration"/>,
 /// which adds <c>query-during-assessment</c> from <c>assessment-started</c>
-/// as caller-invocable, so this is the one that sets the final version.
+/// as caller-invocable, so this one's v19 form wins.
 /// </summary>
 internal sealed class ReAccreditationQueryNotCallerInvocableSnapshotMigration(
     ILogger<ReAccreditationQueryNotCallerInvocableSnapshotMigration> logger)

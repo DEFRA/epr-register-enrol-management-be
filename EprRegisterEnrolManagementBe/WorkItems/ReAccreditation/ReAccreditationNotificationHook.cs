@@ -5,6 +5,7 @@ using EprRegisterEnrolManagementBe.Config;
 using EprRegisterEnrolManagementBe.Notifications;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Models;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -154,6 +155,10 @@ internal sealed class ReAccreditationNotificationHook(
         // audit descriptions ("Application marked duly made email sent/failed")
         // come out identical to the ones it replaces.
         ["duly-make"] = ("DulyMade", "Application marked duly made"),
+        // RA-884: duly made whilst a query is open sends the same email. The
+        // determination's close of an open query (close-query-for-determination)
+        // is deliberately absent: it sends no email (AC09).
+        [StandardWorkflow.DulyMakeWhilstQueriedActionId] = ("DulyMade", "Application marked duly made"),
         // RA-527: the Decision email goes with the outcome, at step 2
         // (confirm applicant contact), never at the step 1 determination.
         [ReAccreditationType.ConfirmContactApprovedActionId] = ("Decision", "Decision recorded: approved"),

@@ -34,6 +34,12 @@ internal interface IStandardConfirmContactService
 ///   <item><b>Every check that could refuse the write</b>:
 ///   <see cref="StandardConfirmContactGuard"/>, then the type's own
 ///   (<see cref="IStandardDeterminationSteps.CheckConfirmContact"/>).</item>
+///   <item>RA-884: <b>the query close, if undelivered</b>. A determination
+///   made whilst queried closed the query in its own write and then pushed
+///   the close; if that push never landed it is pushed again here
+///   (<see cref="StandardDecisionPush.DeliverQueryCloseAsync"/>), and the
+///   step is abandoned, with only the <c>status-push-failed</c> entry
+///   written, while it still fails.</item>
 ///   <item><b>Pre-commit operator-journey push</b> through
 ///   <see cref="StandardDecisionPush"/> (the decision push, with its larger
 ///   retry pipeline). If it cannot be delivered the step is abandoned —
@@ -107,12 +113,38 @@ internal sealed class StandardConfirmContactService(
 
         // The checks passed, so the item is in one of the two pending states.
         var step = StandardConfirmContactGuard.ForPendingState(workItem!.StateId)!;
+        var template = WorkItemEngineRules.ResolveTemplate(workItem, registry);
+
+        // RA-884 D1: the operator journey refuses the outcome while its query
+        // is still open, so a close by the determination that it has not been
+        // told of is pushed first, and nothing goes further until it lands.
+        if (
+            StandardQueriedOrigin.UndeliveredQueryClose(workItem) is { } close
+            && (
+                await decisionPush.DeliverQueryCloseAsync(
+                    workItem,
+                    close,
+                    template,
+                    strategy!.OperatorJourneyPush,
+                    user,
+                    cancellationToken
+                )
+            ).Failed
+        )
+        {
+            return WorkItemActionResult.Failure(
+                WorkItemActionFailureCode.UpstreamNotificationFailed,
+                "Applicant contact could not be confirmed because the operator journey could not be told "
+                    + "the query is closed. No change was made; try again shortly."
+            );
+        }
+
         var appliedAt = _timeProvider.GetUtcNow();
         // Read before the push, which carries it: the write commits only if the item still holds it.
         var stampedEffectiveDate = StandardEffectiveDate.ReadStamped(workItem);
         var delivery = await decisionPush.PushAsync(
             workItem,
-            WorkItemEngineRules.ResolveTemplate(workItem, registry),
+            template,
             strategy!.OperatorJourneyPush,
             step,
             new StandardDecisionPush.PushDetails(

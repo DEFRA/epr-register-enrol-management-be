@@ -62,7 +62,13 @@ internal sealed class TonnageBandUpgradeType : IWorkItemType
     // Kept in step with management-fe's upgrade-tonnage-band/module.js.
     public string DisplayName => "Upgrade tonnage";
 
-    public string TemplateVersion => "v1";
+    /// <summary>
+    /// RA-884: v2 declares the Standard workflow's duly make whilst queried and query close for a
+    /// determination. A tonnage band upgrade cannot be queried, so neither is reachable; the bump keeps the
+    /// version in step with the rules, and
+    /// <see cref="TonnageBandUpgradeQueryDeterminationSnapshotMigration"/> brings v1 snapshots onto them.
+    /// </summary>
+    public string TemplateVersion => "v2";
 
     public string? Category => WorkItemCategories.InYearChange;
 

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Models;
+using EprRegisterEnrolManagementBe.WorkItems.Workflows.StandardLifecycle;
 using MongoDB.Bson;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
@@ -237,7 +238,10 @@ internal sealed class ReAccreditationResumeService(
             .OrderByDescending(entry => entry.CreatedAt)
             .FirstOrDefault(entry => entry.Details.GetValueOrDefault("actionId") is not null);
 
-        var queryActionId = queryEntry?.Details.GetValueOrDefault("actionId");
+        // RA-884: read as the query now stands, so one raised before duly
+        // making on an application duly made since resumes via
+        // resume-during-duly-made.
+        var queryActionId = StandardQueriedOrigin.EffectiveQueryActionId(workItem, queryEntry);
 
         if (queryActionId is null
             || !s_resumeActionByQueryAction.TryGetValue(queryActionId, out var resumeActionId))

@@ -272,6 +272,8 @@ public class ReAccreditationStatusPushHookTests
     [InlineData("submit-for-decision", "awaiting-decision", "assessment-in-progress")]
     [InlineData("confirm-contact-rejected", "rejected", "rejected-pending-contact")]
     [InlineData("confirm-contact-approved", "approved", "approved-pending-contact")]
+    // RA-884: the query close a determination takes is pushed by the decision service, before commit.
+    [InlineData("close-query-for-determination", "awaiting-decision", "queried")]
     public async Task OnActionAppliedAsync_ignores_the_decision_actions(
         string actionId, string toStateId, string fromStateId)
     {

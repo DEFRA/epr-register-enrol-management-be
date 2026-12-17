@@ -44,7 +44,7 @@ public sealed class TonnageBandUpgradeSubmissionEndpointTests(MongoIntegrationFi
         var stored = await factory.Persistence.GetByIdAsync(body.GetProperty("id").GetGuid(), Ct);
         Assert.NotNull(stored);
         Assert.Equal(TonnageBandUpgradeType.Id, stored!.TypeId);
-        Assert.Equal("v1", stored.TemplateVersion);
+        Assert.Equal("v2", stored.TemplateVersion);
         Assert.False(stored.Payload.Contains("site"));
         // The operator paid for it, so it keeps the operator's payment reference.
         Assert.Equal(TonnageBandUpgradeSubmissions.PaymentReference, stored.Payload["paymentReference"].AsString);

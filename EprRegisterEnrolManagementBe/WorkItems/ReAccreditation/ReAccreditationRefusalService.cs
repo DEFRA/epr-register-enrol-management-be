@@ -11,7 +11,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// <see cref="RecordRefusedDeterminationAsync"/> (step 1, the determination)
 /// moves the item from <c>awaiting-decision</c> to the non-terminal
 /// <c>rejected-pending-contact</c> and records the determination. Nothing is
-/// applied.
+/// applied. RA-884: from <c>queried</c>, the same write first closes the open
+/// query (<see cref="StandardQueriedOrigin.CloseForDetermination"/>).
 ///
 /// <see cref="RefuseAsync"/> (step 2, "confirm applicant contact") applies
 /// the outcome: it checks the item against
@@ -46,8 +47,10 @@ internal sealed class ReAccreditationRefusalService(
         Guid workItemId,
         ClaimsPrincipal user,
         CancellationToken cancellationToken = default
-    ) =>
-        WriteAsync(
+    )
+    {
+        var now = _timeProvider.GetUtcNow();
+        return WriteAsync(
             workItemId,
             user,
             new WriteStep(
@@ -55,19 +58,27 @@ internal sealed class ReAccreditationRefusalService(
                 ReAccreditationType.MakeDeterminationRejectedDisplayName,
                 ReAccreditationType.RejectedPendingContactStateId
             ),
-            workItem => ValidateStepOneTarget(workItemId, workItem),
+            // RA-884 D1: a queried item's open query is closed in this same write.
+            workItem =>
+                StandardQueriedOrigin.CloseForDetermination(workItem, registry, user, now.UtcDateTime)
+                ?? ValidateStepOneTarget(workItemId, workItem),
             (workItem, now) =>
+            {
+                var details = new Dictionary<string, string?> { ["outcome"] = ReAccreditationType.RejectedStateId };
+                StandardQueriedOrigin.FlagQueryOpen(workItem, details);
                 StandardLifecycleAudit.Append(
                     workItem,
                     "determination-made",
                     "Determination made: Refused",
                     user,
                     now.UtcDateTime,
-                    new() { ["outcome"] = ReAccreditationType.RejectedStateId }
-                ),
-            _timeProvider.GetUtcNow(),
+                    details
+                );
+            },
+            now,
             cancellationToken
         );
+    }
 
     public Task<WorkItemActionResult> RefuseAsync(
         Guid workItemId,
