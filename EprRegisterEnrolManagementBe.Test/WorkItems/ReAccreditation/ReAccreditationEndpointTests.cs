@@ -4745,6 +4745,75 @@ public class ReAccreditationEndpointTests
     }
 
     /// <summary>
+    /// RA-884 AC10: an application queried before it was duly made is duly made
+    /// whilst the query is open. It stays queried, now with a duly made origin,
+    /// the operator gets the normal DulyMade email, and the query stays open:
+    /// the operator's response is still taken, landing it in assessment as for
+    /// a query raised after duly making.
+    /// </summary>
+    [Fact]
+    public async Task Duly_make_whilst_queried_keeps_the_query_open_and_sends_the_duly_made_email()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
+        pushAdapter
+            .PushQueryRaisedAsync(default, default, default!, default!, cancellationToken)
+            .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
+        var notifyClient = Substitute.For<INotifyClient>();
+        notifyClient
+            .SendEmailAsync(default!, default!, default!, default!, default, cancellationToken)
+            .ReturnsForAnyArgs(NotifySendResult.Success("msg-id"));
+        await using var factory = new ReAccreditationFactory(
+            _fixture,
+            pushAdapter: pushAdapter,
+            notifyClient: notifyClient
+        );
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        var seeded = BuildDulyMakeCandidate(id, TenantClientId);
+        seeded.Payload["operatorEmail"] = "operator@example.com";
+        await factory.SeedAsync(seeded, cancellationToken);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsJsonAsync($"/work-items/re-accreditation/{id}/query", QueryBody(), cancellationToken))
+                .StatusCode
+        );
+        var queried = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
+        Assert.Equal("submitted", queried.GetProperty("originStateId").GetString());
+        notifyClient.ClearReceivedCalls();
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/duly-make",
+            new { paymentDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-10).ToString("yyyy-MM-dd") },
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var dulyMade = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
+        Assert.Equal("queried", dulyMade.GetProperty("stateId").GetString());
+        Assert.Equal("duly-made", dulyMade.GetProperty("originStateId").GetString());
+        await notifyClient
+            .Received(1)
+            .SendEmailAsync(
+                "DulyMade",
+                "operator@example.com",
+                Arg.Any<Dictionary<string, string>>(),
+                Arg.Any<string>(),
+                Arg.Any<string?>(),
+                Arg.Any<CancellationToken>()
+            );
+
+        var reply = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/resume-from-query",
+            ResumeBody(),
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, reply.StatusCode);
+        Assert.Equal("assessment-in-progress", (await factory.Persistence.GetByIdAsync(id, cancellationToken))!.StateId);
+    }
+
+    /// <summary>
     /// RA-884 AC01/AC06/AC08/AC09, D1: an application queried during assessment
     /// is determined whilst the query is open. The close and the determination
     /// are committed first, in one write; only then is the operator journey told
