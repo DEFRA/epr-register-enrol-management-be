@@ -268,7 +268,8 @@ internal static class NotifyTemplateContract
                 "site_address",
                 "material",
                 "valid_to",
-                "regulator_email"
+                "regulator_email",
+                "regulator_name"
             ),
             ["InYearRegulatorSubmission"] = Set(
                 "organisation_name",

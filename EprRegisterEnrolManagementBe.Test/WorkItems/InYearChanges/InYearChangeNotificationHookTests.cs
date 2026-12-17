@@ -239,6 +239,7 @@ public class InYearChangeNotificationHookTests
         Assert.Equal("InYearWithdrawn", sent.TemplateKey);
         Assert.Equal("1 May 2026", sent.Personalisation["valid_to"]);
         Assert.Equal("england@example.test", sent.Personalisation["regulator_email"]);
+        Assert.Equal("Environment Agency (EA)", sent.Personalisation["regulator_name"]);
         Assert.False(sent.Personalisation.ContainsKey("valid_from"));
         Assert.DoesNotContain(_sent, s => s.TemplateKey == "InYearApproved");
     }
@@ -473,6 +474,7 @@ public class InYearChangeNotificationHookTests
         {
             { "InYearDulyMade", "duly-make" },
             { "InYearApproved", "confirm-contact-approved" },
+            { "InYearWithdrawn", "confirm-contact-approved" },
             { "InYearRefused", "confirm-contact-rejected" },
             { "InYearSlaExtended", "sla-extend" },
             { "InYearQueryResponse", "resume-during-assessment" },
@@ -486,7 +488,9 @@ public class InYearChangeNotificationHookTests
     [MemberData(nameof(Events))]
     public async Task Each_email_supplies_exactly_its_templates_placeholders(string templateKey, string? actionId)
     {
-        var item = Item(tweak: p => p["currentQuery"] = FreshQueryTestData.CurrentQuery());
+        // Only a withdraw-ORS item's approval sends the Withdrawn email.
+        var typeId = templateKey == "InYearWithdrawn" ? "withdraw-overseas-site" : "add-overseas-site";
+        var item = Item(typeId, tweak: p => p["currentQuery"] = FreshQueryTestData.CurrentQuery());
         item.SlaClock = new WorkItemSlaClock { StartedAt = item.SubmittedAt };
         item.AssignedToName = "Bob Officer";
         var sut = BuildSut();

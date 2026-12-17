@@ -575,6 +575,7 @@ internal sealed class InYearChangeNotificationHook(
         personalisation["regulator_email"] = RegulatorEmail(payload);
         if (withdraws)
         {
+            personalisation["regulator_name"] = RegulatorName(payload);
             return personalisation;
         }
 
