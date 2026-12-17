@@ -28,6 +28,15 @@ namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 /// case is planned before anything is written, so an abort means no writes at all. Finding no case
 /// is not an error: the organisation may have no case in an environment.</para>
 ///
+/// <para><strong>Removal.</strong> A one-off: RA-923 tracks deleting this class, its registration in
+/// <c>ReAccreditationModule</c> and <see cref="NoOpHostedLifecycleService"/> (once RA-764's migration is
+/// gone too), together with the operator backend's twin.</para>
+///
+/// <para><strong>Rollout order.</strong> Apply the operator backend's RA-883 correction first, then this
+/// one. A draft that is still holding the old address in the backend and is submitted after this has run
+/// would create a new case that copies the old address. If the order cannot be kept, leave this flag on
+/// and restart the service after the backend's apply, until the dry run finds nothing to correct.</para>
+///
 /// <para><strong>Gates</strong> (keys mirroring the operator backend's RA-883 migration), all
 /// required before a single write:</para>
 /// <list type="number">
@@ -101,9 +110,10 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(
+            logger.LogError(
                 ex,
-                "RA-883 organisation address correction failed; continuing startup. Will retry on next boot."
+                "RA-883 organisation address correction failed; continuing startup. Some cases may be "
+                    + "corrected and others not: re-run the dry run to see which. Will retry on next boot."
             );
         }
     }
@@ -179,7 +189,8 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
         return apply ? confirmedBy : null;
     }
 
-    // By the organisation's number, and by either address (to find a case with no number at all).
+    // By the organisation's number, and by either address or postcode (to find a case with no number at
+    // all). The postcodes catch an address that differs from the exact text only by stray spaces.
     private static async Task<IReadOnlyList<WorkItem>> FindCandidatesAsync(
         IWorkItemPersistence persistence,
         CancellationToken cancellationToken
@@ -192,6 +203,8 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
                 (OperatorOrgNumberField, OrganisationNumber),
                 (AddressField, OldAddress),
                 (AddressField, NewAddress),
+                (PostcodeField, OldPostcode),
+                (PostcodeField, NewPostcode),
             }
         )
         {
@@ -304,20 +317,32 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
 
     private void LogDryRun(List<Correction> toCorrect)
     {
-        foreach (var item in toCorrect.Select(correction => correction.Item))
+        foreach (var correction in toCorrect)
         {
+            var item = correction.Item;
             logger.LogInformation(
                 "RA-883 DRY RUN would correct work item {WorkItemId} ({ApplicationReference}, "
-                    + "accreditation year {Year}): \"{From}\" -> \"{To}\"",
+                    + "accreditation year {Year}): {Change}",
                 item.Id,
                 ReadString(item.Payload, "applicationReference"),
                 item.Payload.TryGetValue("accreditationYear", out var year) ? year.ToString() : "?",
-                OldAddress,
-                NewAddress
+                Describe(correction)
             );
         }
 
         logger.LogInformation("RA-883 DRY RUN complete. Would correct: {Count}.", toCorrect.Count);
+    }
+
+    // The stored values and what is written, so a reviewer can tell which field changes.
+    private static string Describe(Correction correction)
+    {
+        var address = correction.Address == Held.Old
+            ? $"address \"{correction.StoredAddress}\" -> \"{NewAddress}\""
+            : "address unchanged";
+        var postcode = correction.Postcode == Held.Old
+            ? $"postcode \"{correction.StoredPostcode}\" -> \"{NewPostcode}\""
+            : "postcode unchanged";
+        return $"{address}, {postcode}";
     }
 
     private async Task CorrectAsync(
@@ -334,10 +359,9 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
             {
                 corrected++;
                 logger.LogInformation(
-                    "RA-883 APPLIED: work item {WorkItemId}: \"{From}\" -> \"{To}\". Spot check confirmed by {ConfirmedBy}",
+                    "RA-883 APPLIED: work item {WorkItemId}: {Change}. Spot check confirmed by {ConfirmedBy}",
                     correction.Item.Id,
-                    OldAddress,
-                    NewAddress,
+                    Describe(correction),
                     confirmedBy
                 );
             }
@@ -388,7 +412,7 @@ internal sealed class ReAccreditationOrganisationAddressCorrectionMigration(
             )
         )
         {
-            logger.LogWarning(
+            logger.LogError(
                 "RA-883 work item {WorkItemId} no longer holds the postcode it was planned from; the address was corrected, the postcode was not.",
                 correction.Item.Id
             );

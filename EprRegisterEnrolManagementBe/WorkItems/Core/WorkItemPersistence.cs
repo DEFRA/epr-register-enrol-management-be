@@ -214,9 +214,11 @@ public interface IWorkItemPersistence
     /// <para>
     /// <strong>Bypasses the audit log deliberately</strong>: RA-764 requires the
     /// rename to leave Application history untouched. Temporary: it exists only
-    /// for <c>ReAccreditationOrganisationNameCorrectionMigration</c> and is
-    /// removed with it. It must not be used anywhere else; every other payload
-    /// change goes through the engine or a module service, which audit it.
+    /// for <c>ReAccreditationOrganisationNameCorrectionMigration</c> (RA-764) and
+    /// <c>ReAccreditationOrganisationAddressCorrectionMigration</c> (RA-883), and
+    /// is removed only once both are gone. It must not be used anywhere else;
+    /// every other payload change goes through the engine or a module service,
+    /// which audit it.
     /// </para>
     /// </summary>
     Task<bool> CompareAndSetPayloadFieldAsync(
@@ -1170,8 +1172,9 @@ public sealed class WorkItemPersistence
 
     // The same dotted-path / operator guard as the other payload-field methods,
     // for FindByPayloadFieldAsync and CompareAndSetPayloadFieldAsync. Both
-    // came with RA-764; FindByPayloadFieldAsync (and so this guard) stays when
-    // RA-764 goes, because the accreditation number correction uses it.
+    // came with RA-764. FindByPayloadFieldAsync (and so this guard) stays when
+    // they go, because the accreditation number correction uses it;
+    // CompareAndSetPayloadFieldAsync goes once RA-764 and RA-883 are both gone.
     private static void ThrowIfNotSinglePayloadField(string fieldName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldName);

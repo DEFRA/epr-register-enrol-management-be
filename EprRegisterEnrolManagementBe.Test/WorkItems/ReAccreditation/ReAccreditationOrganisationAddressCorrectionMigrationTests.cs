@@ -132,6 +132,21 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
     private async Task<string?> AddressOfAsync(WorkItem item) =>
         (await ReloadAsync(item)).Payload["companyRegisteredAddress"].AsString;
 
+    // Everything that matters about each case: its version and its whole payload.
+    private async Task<List<(Guid Id, int Version, string Payload)>> StateOfAsync(
+        params WorkItem[] items
+    )
+    {
+        var state = new List<(Guid, int, string)>();
+        foreach (var item in items)
+        {
+            var current = await ReloadAsync(item);
+            state.Add((current.Id, current.Version, current.Payload.ToJson()));
+        }
+
+        return state;
+    }
+
     private bool Logged(LogLevel level, string fragment) =>
         _logger.Records.Any(r =>
             r.Level == level && r.Message.Contains(fragment, StringComparison.Ordinal)
@@ -292,13 +307,13 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
     public async Task Aborts_without_writing_when_a_case_holds_another_address()
     {
         var good = await SeedAsync();
-        await SeedAsync(address: "1 Somewhere Else, Leeds, LS1 1AA", accreditationYear: 2026);
+        var other = await SeedAsync(address: "1 Somewhere Else, Leeds, LS1 1AA", accreditationYear: 2026);
+        var before = await StateOfAsync(good, other);
 
         var result = await NewMigration().ApplyAsync(_persistence, Ct);
 
         Assert.Equal(Migration.RunResult.Aborted, result);
-        Assert.Equal(OldAddress, await AddressOfAsync(good));
-        Assert.Equal(0, (await ReloadAsync(good)).Version);
+        Assert.Equal(before, await StateOfAsync(good, other));
         Assert.True(Logged(LogLevel.Error, "1 Somewhere Else"));
         Assert.True(Logged(LogLevel.Error, "nothing written"));
     }
@@ -307,11 +322,12 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
     public async Task Aborts_without_writing_when_a_case_holds_the_old_address_with_another_postcode()
     {
         var target = await SeedAsync(postcode: "LS1 1AA");
+        var before = await StateOfAsync(target);
 
         var result = await NewMigration().ApplyAsync(_persistence, Ct);
 
         Assert.Equal(Migration.RunResult.Aborted, result);
-        Assert.Equal(OldAddress, await AddressOfAsync(target));
+        Assert.Equal(before, await StateOfAsync(target));
         Assert.True(Logged(LogLevel.Error, "LS1 1AA"));
     }
 
@@ -320,12 +336,51 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
     {
         var good = await SeedAsync();
         // Whose it is cannot be told, so the run stops for a person to look.
-        await SeedAsync(orgNumber: null, accreditationYear: 2026);
+        var unattributable = await SeedAsync(orgNumber: null, accreditationYear: 2026);
+        var before = await StateOfAsync(good, unattributable);
 
         var result = await NewMigration().ApplyAsync(_persistence, Ct);
 
         Assert.Equal(Migration.RunResult.Aborted, result);
-        Assert.Equal(OldAddress, await AddressOfAsync(good));
+        Assert.Equal(before, await StateOfAsync(good, unattributable));
+        Assert.True(Logged(LogLevel.Error, "no usable operatorOrgNumber"));
+    }
+
+    [Fact]
+    public async Task Aborts_without_writing_when_a_case_holds_the_new_address_but_no_organisation_number()
+    {
+        var good = await SeedAsync();
+        var unattributable = await SeedAsync(
+            address: NewAddress,
+            postcode: NewPostcode,
+            orgNumber: null,
+            accreditationYear: 2026
+        );
+        var before = await StateOfAsync(good, unattributable);
+
+        var result = await NewMigration().ApplyAsync(_persistence, Ct);
+
+        Assert.Equal(Migration.RunResult.Aborted, result);
+        Assert.Equal(before, await StateOfAsync(good, unattributable));
+        Assert.True(Logged(LogLevel.Error, "no usable operatorOrgNumber"));
+    }
+
+    [Fact]
+    public async Task Aborts_without_writing_when_a_case_with_no_number_holds_the_old_address_with_stray_spaces()
+    {
+        var good = await SeedAsync();
+        // Not the exact text, so only its postcode finds it.
+        var spaced = await SeedAsync(
+            address: "71-75 Shelton Street,  Covent Garden, LONDON, London, WC2H 9JQ",
+            orgNumber: null,
+            accreditationYear: 2026
+        );
+        var before = await StateOfAsync(good, spaced);
+
+        var result = await NewMigration().ApplyAsync(_persistence, Ct);
+
+        Assert.Equal(Migration.RunResult.Aborted, result);
+        Assert.Equal(before, await StateOfAsync(good, spaced));
         Assert.True(Logged(LogLevel.Error, "no usable operatorOrgNumber"));
     }
 
@@ -378,13 +433,23 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
     [Fact]
     public async Task A_case_whose_postcode_changed_after_planning_is_reported_after_its_address_was_corrected()
     {
-        await SeedAsync();
+        var target = await SeedAsync();
+        var persistence = PersistenceWhereWritesMiss(Migration.PostcodeField);
 
-        var result = await NewMigration()
-            .ApplyAsync(PersistenceWhereWritesMiss(Migration.PostcodeField), Ct);
+        var result = await NewMigration().ApplyAsync(persistence, Ct);
 
         Assert.Equal(Migration.RunResult.Applied, result);
-        Assert.True(Logged(LogLevel.Warning, "no longer holds the postcode"));
+        await persistence
+            .Received(1)
+            .CompareAndSetPayloadFieldAsync(
+                target.Id,
+                Migration.AddressField,
+                OldAddress,
+                NewAddress,
+                Arg.Any<CancellationToken>()
+            );
+        Assert.True(Logged(LogLevel.Error, "no longer holds the postcode"));
+        Assert.True(Logged(LogLevel.Error, target.Id.ToString()));
         Assert.True(Logged(LogLevel.Information, "Corrected: 0 of 1"));
     }
 
@@ -422,7 +487,7 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
 
         await migration.StartedAsync(Ct);
 
-        Assert.True(Logged(LogLevel.Warning, "continuing startup"));
+        Assert.True(Logged(LogLevel.Error, "continuing startup"));
     }
 
     [Fact]
@@ -430,16 +495,17 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
     {
         var good = await SeedAsync();
         // A string "500038" is not the whole number the register sends, so it attributes nothing.
-        await SeedAsync(
+        var textual = await SeedAsync(
             orgNumber: null,
             accreditationYear: 2026,
             customise: payload => payload["operatorOrgNumber"] = "500038"
         );
+        var before = await StateOfAsync(good, textual);
 
         var result = await NewMigration().ApplyAsync(_persistence, Ct);
 
         Assert.Equal(Migration.RunResult.Aborted, result);
-        Assert.Equal(OldAddress, await AddressOfAsync(good));
+        Assert.Equal(before, await StateOfAsync(good, textual));
         Assert.True(Logged(LogLevel.Error, "no usable operatorOrgNumber"));
     }
 
@@ -463,12 +529,13 @@ public sealed class ReAccreditationOrganisationAddressCorrectionMigrationTests :
     public async Task Aborts_without_writing_when_a_case_holds_a_postcode_but_no_address()
     {
         var good = await SeedAsync();
-        await SeedAsync(address: null, postcode: OldPostcode, accreditationYear: 2026);
+        var postcodeOnly = await SeedAsync(address: null, postcode: OldPostcode, accreditationYear: 2026);
+        var before = await StateOfAsync(good, postcodeOnly);
 
         var result = await NewMigration().ApplyAsync(_persistence, Ct);
 
         Assert.Equal(Migration.RunResult.Aborted, result);
-        Assert.Equal(OldAddress, await AddressOfAsync(good));
+        Assert.Equal(before, await StateOfAsync(good, postcodeOnly));
         Assert.True(Logged(LogLevel.Error, "but no address"));
     }
 
