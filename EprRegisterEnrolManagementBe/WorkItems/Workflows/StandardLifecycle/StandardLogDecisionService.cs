@@ -78,12 +78,17 @@ internal interface IStandardLogDecisionService
 ///   engine like <c>submit-for-decision</c>, when it lands in assessment or
 ///   <c>awaiting-decision</c>; a query raised before duly making is refused.
 ///   The query was answered, so this is a normal determination (the
-///   reply-race case, RA-884 Q19): no close, no flag, no close push.</item>
+///   reply-race case, RA-884 Q19): no close, no flag, no close push. A
+///   response to a query raised after duly making skips <c>updated</c>
+///   (<c>resume-during-duly-made</c> lands in assessment), so that race is
+///   decided from assessment, again as a normal determination.</item>
 /// </list>
 /// A replay of a recorded determination writes and pushes nothing. If the
 /// operator answers the query between this call's read and its write, the
-/// write finds the item in <c>updated</c> and refuses, and the call is decided
-/// once more from there. Likewise when the Continue review hop out of
+/// write finds the item no longer queried and refuses, and the call is decided
+/// once more from where the response left it: <c>updated</c>, or, for a query
+/// raised after duly making, assessment (<c>resume-during-duly-made</c> skips
+/// <c>updated</c>). Likewise when the Continue review hop out of
 /// <c>updated</c> is refused because another writer (a double-submit, say)
 /// has already moved the item on: decided once more, it replays.
 /// </summary>
@@ -122,8 +127,9 @@ internal sealed class StandardLogDecisionService(
 
         // RA-884: another writer moved the item on between this pass's read
         // and its write, so nothing was written; decided once more from where
-        // it now is. Q19: the operator answered the query, so from 'updated',
-        // as a normal determination. A double-submit from 'updated': the
+        // it now is. Q19: the operator answered the query, so from 'updated'
+        // (or assessment, after resume-during-duly-made), as a normal
+        // determination. A double-submit from 'updated': the
         // other call determined it, so a replay.
         var pass = await DecideAsync(workItemId, outcome, effectiveDate, user, cancellationToken);
         return pass.LostRace
@@ -134,7 +140,7 @@ internal sealed class StandardLogDecisionService(
     /// <summary>
     /// One pass's result, and whether it lost a race with another writer, so
     /// nothing was written: its write found the query it was to close already
-    /// answered (the item had moved from <c>queried</c> to <c>updated</c>), or
+    /// answered (the item had left <c>queried</c>), or
     /// its Continue review hop was refused because the item had left
     /// <c>updated</c>.
     /// </summary>
@@ -479,8 +485,9 @@ internal sealed class StandardLogDecisionService(
     /// the operator journey is told, through the decision pipeline and its
     /// retry budget. The determination stands whatever the push does: a close
     /// it was not told of is pushed again by confirm contact before the outcome.
-    /// A write that found the query already answered (the item moved to
-    /// <c>updated</c>) wrote nothing, and the call is decided again from there.
+    /// A write that found the query already answered (the item has left
+    /// <c>queried</c>, for <c>updated</c> or, after <c>resume-during-duly-made</c>,
+    /// assessment) wrote nothing, and the call is decided again from there.
     /// </summary>
     private async Task<Pass> AfterCloseAsync(
         Hops hops,
@@ -493,7 +500,7 @@ internal sealed class StandardLogDecisionService(
         if (!result.IsSuccess)
         {
             var current = await persistence.GetByIdAsync(hops.WorkItem.Id, cancellationToken);
-            return pass with { LostRace = current is not null && Is(current.StateId, StandardUpdatedOrigin.StateId) };
+            return pass with { LostRace = current is not null && !Is(current.StateId, StandardQueryActions.QueriedStateId) };
         }
 
         if (result.IsIdempotentReplay || StandardQueriedOrigin.UndeliveredQueryClose(result.WorkItem!) is not { } close)

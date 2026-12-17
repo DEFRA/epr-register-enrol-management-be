@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
@@ -14,6 +15,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using NSubstitute;
 
@@ -730,7 +732,60 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         Assert.Equal("updated", (await factory.Persistence.GetByIdAsync(id, ct))!.StateId);
     }
 
+    // RA-884 reply race: queried after it was duly made, the operator answers
+    // while the decision is being made. That reply (resume-during-duly-made)
+    // skips 'updated' and lands straight in assessment, so the write that was
+    // to close the query finds none open; the decision is made again from
+    // there as a normal determination: no close, no queryOpen flag, no close push.
+    [Fact]
+    public async Task A_determination_racing_a_reply_that_resumes_into_assessment_is_a_normal_determination()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pushAdapter = PushAdapterReturning(OperatorBackendPushResult.Success());
+        await using var factory = new LifecycleFactory(fixture, pushAdapter);
+        using var client = factory.CreateClient();
+        var id = await factory.SeedQueriedAsync(TestTypes.Pushed, "duly-made", "query-during-duly-made", ct);
+        WorkItemActionResult? reply = null;
+        factory.Race.BeforeApproval(async () =>
+            reply = await factory
+                .Services.GetRequiredService<IWorkItemService>()
+                .ApplyActionAsync(id, "resume-during-duly-made", Operator(), CancellationToken.None)
+        );
+
+        var response = await PostDecisionAsync(client, id, "approved", ct);
+
+        Assert.True(reply!.IsSuccess);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var decided = await factory.Persistence.GetByIdAsync(id, ct);
+        Assert.Equal("approved-pending-contact", decided!.StateId);
+        Assert.Equal(
+            [
+                "query-during-duly-made",
+                "resume-during-duly-made",
+                "submit-for-decision",
+                "make-determination-approved",
+            ],
+            decided.AuditLog.Where(a => a.Action == "action-applied").Select(a => a.Details["actionId"])
+        );
+        Assert.False(
+            decided.AuditLog.Single(a => a.Action == "determination-made").Details.ContainsKey("queryOpen")
+        );
+        Assert.DoesNotContain(pushAdapter.ReceivedCalls(), IsDecisionPush);
+    }
+
     // -------------------------------- helpers --------------------------------
+
+    /// <summary>The operator, as the operator backend's resume reaches the engine.</summary>
+    private static ClaimsPrincipal Operator() =>
+        new(
+            new ClaimsIdentity(
+                [
+                    new Claim("client_id", TenantClientId),
+                    new Claim("user:id", "operator-1"),
+                ],
+                "test"
+            )
+        );
 
     private static WorkItemAuditEntry Resumed(string resumeActionId) =>
         new()
@@ -887,11 +942,77 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
             );
     }
 
-    private sealed class PushedTestStrategy(StandardDeterminationWrites determinations) : IStandardLifecycleStrategy
+    /// <summary>
+    /// Something another writer does while a decision is being made: run once,
+    /// as the approval is prepared (after the decision's read, before its write).
+    /// </summary>
+    private sealed class DeterminationRace
+    {
+        private Func<Task>? _beforeApproval;
+
+        public void BeforeApproval(Func<Task> race) => _beforeApproval = race;
+
+        public Task RunOnceAsync() => Interlocked.Exchange(ref _beforeApproval, null)?.Invoke() ?? Task.CompletedTask;
+    }
+
+    /// <summary>The type's determination steps, with <see cref="DeterminationRace"/> run before an approval.</summary>
+    private sealed class RacingDeterminations(IStandardDeterminationSteps inner, DeterminationRace race)
+        : IStandardDeterminationSteps
+    {
+        public async Task<StandardApprovalPreparation> PrepareApprovalAsync(
+            WorkItem workItem,
+            CancellationToken cancellationToken
+        )
+        {
+            await race.RunOnceAsync();
+            return await inner.PrepareApprovalAsync(workItem, cancellationToken);
+        }
+
+        public Task<WorkItemActionResult> RecordRefusedDeterminationAsync(
+            Guid workItemId,
+            DateOnly? effectiveDate,
+            ClaimsPrincipal user,
+            CancellationToken cancellationToken
+        ) => inner.RecordRefusedDeterminationAsync(workItemId, effectiveDate, user, cancellationToken);
+
+        public WorkItemActionResult? CheckConfirmContact(
+            Guid workItemId,
+            WorkItem workItem,
+            StandardConfirmContactStep step,
+            ILogger? logger
+        ) => inner.CheckConfirmContact(workItemId, workItem, step, logger);
+
+        public Task<WorkItemActionResult> ApproveAsync(
+            Guid workItemId,
+            ClaimsPrincipal user,
+            DateTimeOffset appliedAt,
+            DateOnly? pushedEffectiveDate,
+            IReadOnlyDictionary<Guid, string> interimSiteNumbers,
+            CancellationToken cancellationToken
+        ) =>
+            inner.ApproveAsync(
+                workItemId,
+                user,
+                appliedAt,
+                pushedEffectiveDate,
+                interimSiteNumbers,
+                cancellationToken
+            );
+
+        public Task<WorkItemActionResult> RefuseAsync(
+            Guid workItemId,
+            ClaimsPrincipal user,
+            DateTimeOffset appliedAt,
+            CancellationToken cancellationToken
+        ) => inner.RefuseAsync(workItemId, user, appliedAt, cancellationToken);
+    }
+
+    private sealed class PushedTestStrategy(StandardDeterminationWrites determinations, DeterminationRace race)
+        : IStandardLifecycleStrategy
     {
         public IWorkItemType Type => TestTypes.Pushed;
         public IOperatorJourneyPush? OperatorJourneyPush { get; } = new FakeAdapterPush();
-        public IStandardDeterminationSteps Determinations => determinations;
+        public IStandardDeterminationSteps Determinations { get; } = new RacingDeterminations(determinations, race);
 
         public int? ReadChargePence(WorkItem workItem) =>
             workItem.Payload.TryGetValue("testChargePence", out var charge) ? charge.AsInt32 : null;
@@ -915,6 +1036,8 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
         private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName("stdlife");
 
         public IWorkItemPersistence Persistence => Services.GetRequiredService<IWorkItemPersistence>();
+
+        public DeterminationRace Race { get; } = new();
 
         public async Task<Guid> SeedAsync(
             IWorkItemType type,
@@ -999,6 +1122,7 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
                 services.AddSingleton(pushAdapter);
                 services.RemoveAll<IAccreditationNumberAdapter>();
                 services.AddSingleton(numberAdapter ?? Substitute.For<IAccreditationNumberAdapter>());
+                services.AddSingleton(Race);
                 if (notifyClient is not null)
                 {
                     services.RemoveAll<INotifyClient>();
