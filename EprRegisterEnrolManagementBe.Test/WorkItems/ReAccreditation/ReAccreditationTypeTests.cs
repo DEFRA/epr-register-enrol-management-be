@@ -18,7 +18,7 @@ public class ReAccreditationTypeTests
         // states and removed reject. RA-527 follow-up: v18 added the
         // 'assessment-started' state, so starting a case keeps it "Duly made".
         // RA-000: v19 made the query-during-* transitions not caller-invocable.
-        Assert.Equal("v19", _type.TemplateVersion);
+        Assert.Equal("v20", _type.TemplateVersion);
         Assert.Equal("submitted", _type.InitialState.Id);
     }
 

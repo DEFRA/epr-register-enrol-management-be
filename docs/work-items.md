@@ -356,7 +356,7 @@ type is configured. Every setting is code, not runtime data:
 | Required fields for one site | `RequiredSiteSubmissionFields(site)` (RA-667) | `RequiredSubmissionFields` | the default | the default | the default | the default | `ChargedRequiredFields` when the site is `selected` (a "New approved ORS", charged £328.00), otherwise the uncharged fields | the default (unused) |
 | Submission payload check (non-split submit path only) | `ValidateSubmissionPayload(payload)` (RA-497) | `null` (no check) | the default | not called (split: `SubmissionPayload.Validate` checks it) | not called (split) | not called (split) | not called (split) | its own: the required fields, `accreditationYear`, `chargePence` and `tonnageBand` |
 | Workflow | `Workflow` | a bespoke workflow built from the type's own `InitialState`, `States` and `Transitions` | `StandardWorkflow.Definition` | `StandardWorkflow.WithdrawNotCallerInvocable("standard-add-overseas-site")`: the Standard workflow with every `withdraw*` declaration `CallerInvocable: false` | the same rules under `standard-update-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-withdraw-overseas-site` (`StandardWorkflow.WithdrawNotCallerInvocable`) | the same rules under `standard-add-new-overseas-site` | the same rules under `standard-upgrade-tonnage-band` |
-| Template version | `TemplateVersion` | — (required) | `v19` | `v3` | `v1` | `v1` | `v1` | `v1` |
+| Template version | `TemplateVersion` | — (required) | `v20` | `v4` | `v3` | `v2` | `v2` | `v2` |
 
 - **Required submission fields** leave out `paymentReference` only for a type
   that is never charged. Its submission may leave `paymentReference` out, and its work
@@ -493,6 +493,38 @@ type is configured. Every setting is code, not runtime data:
   items determined before RA-854. `POST /work-items/re-accreditation/{id}/change-valid-from`
   corrects it while contact is pending. An item with no `accreditationYear` is checked
   and defaulted against `Accreditation:CurrentYear`; a malformed one is still refused.
+- **Whilst a query is open (RA-884).** A `queried` item reports the stage its
+  open query was raised from as `originStateId` (`StandardQueriedOrigin`, from
+  the latest move onto `queried`): `submitted` until it is duly made, then
+  that stage, or `duly-made` once duly made whilst queried. `POST .../duly-make`
+  accepts a queried item whose origin is `submitted`: the self-loop
+  `duly-make-during-query` (`queried` → `queried`, the query stays open)
+  stamps the payment date and starts the SLA clock as `duly-make` does, and
+  sends the DulyMade email (re-accreditation). The operator's later response
+  then resumes via `resume-during-duly-made` (`StandardQueriedOrigin.EffectiveQueryActionId`).
+  `POST .../decision` accepts a queried item whose origin is past duly making
+  (otherwise 409). The type's step 1 write closes the query and records the
+  determination in one write: `close-query-for-determination` ("Query closed
+  by determination", `queried` → `awaiting-decision`), then
+  `make-determination-*` and `determination-made` with `queryOpen: "true"`,
+  landing in pending contact (`StandardQueriedOrigin.CloseForDetermination`).
+  A response that reaches this service afterwards is a 409 (the item is no
+  longer queried). Only then is the close pushed to the operator journey, as a
+  decision push (`queried` → `awaiting-decision`, its retry budget, the close
+  entry's time as `occurredAt`), recorded as `status-push-sent`/`-skipped` or
+  `status-push-failed`. A failed push leaves the determination recorded:
+  confirm contact pushes the undelivered close again before the outcome, and
+  is a 500 with nothing else written while it still fails, because the
+  operator journey refuses the outcome while its query is open. A replay of
+  the decision writes and pushes nothing. No email is sent for the close and
+  `StandardStatusPushHook` does not push it. `POST .../decision` also accepts
+  an item in `updated` whose Continue review lands in assessment or
+  `awaiting-decision`: it applies that `continue-review-during-*` hop first
+  (through the engine, its own write) and records a normal determination (no
+  close, no flag, no close push), so a call that fails part way is finished by
+  replaying it. If the operator answers the query between a decision's read
+  and its write, the write closes nothing and the decision is made again from
+  `updated`.
 - **Standard-workflow lifecycle (RA-495).** Duly make, make determination and
   confirm applicant contact are shared services
   (`WorkItems/Workflows/StandardLifecycle`) behind type-less routes:
@@ -629,7 +661,10 @@ type is configured. Every setting is code, not runtime data:
 accreditation to a higher tonnage band during the year. Type id
 `upgrade-tonnage-band` (management-fe's `tonnage-band-upgrade` filter maps to
 it), display name "Upgrade tonnage", category `in-year-change`, code `TON`
-(`IYC-TON-{yyyy}-{seq:D4}`, a series of its own), template `v1`, workflow
+(`IYC-TON-{yyyy}-{seq:D4}`, a series of its own), template `v2` (RA-884: v1
+plus the Standard workflow's duly make whilst queried and query close for a
+determination, unreachable as it is never queried; its snapshot migration
+brings v1 items onto them), workflow
 `standard-upgrade-tonnage-band` (`StandardWorkflow.WithdrawNotCallerInvocable`).
 
 **Submission contract.** The operator backend posts one request as
@@ -1405,9 +1440,10 @@ registration line" promise. All files live under
 | File | Role |
 | --- | --- |
 | `ReAccreditationType.cs` | Re-accreditation's case type configuration (RA-739): label "Re-accreditation", no category, not split per site (its single work item still gets a submission reference), and the Standard workflow (`WorkItems/Workflows/StandardWorkflow.cs`, shared so other types can reference it). That workflow declares the states (`submitted`, `duly-made`, `assessment-started` (RA-527 follow-up: started, still displayed "Duly made"), `assessment-in-progress`, `awaiting-decision`, `queried`, `updated`, `approved-pending-contact` / `rejected-pending-contact` (RA-527: determined, applicant not yet contacted), terminal `approved` / `rejected` / `withdrawn`) and the transitions between them. `duly-make`, `submit-for-decision`, `make-determination-approved` / `-rejected`, `confirm-contact-approved` / `-rejected`, `query-during-*` (RA-000), `resume-during-*`, `continue-review-during-*` and the moving `sla-extend` (below) are declared `CallerInvocable: false` — each is reachable only through the module service that resolves it server-side. Template version v19 (RA-000): the five `query-during-*` declarations (`-duly-making` from `submitted`, `-duly-made` from `duly-made`, `-assessment` from `assessment-in-progress` and `assessment-started`, `-decision` from `awaiting-decision`) are not caller-invocable, so only `ReAccreditationQueryService` (`POST /work-items/re-accreditation/{id}/query`) applies them, with its self-assign, `currentQuery` stamp and `application-queried` audit entry; the generic action endpoint returns `400` for them and they are not in `availableActions`. Since v18 (RA-527 follow-up): `start-assessment` targets `duly-made` → `assessment-started`, the only transition into that state, so starting a case keeps it "Duly made" on both sides. Its four exits reuse existing action ids with a second from-state: `submit-for-decision` → `awaiting-decision` (a second declaration, reached only through `/decision`), `query-during-assessment` → `queried`, `withdraw-during-assessment` → `withdrawn`, and `sla-extend` → `assessment-in-progress` — a real move, unlike the `assessment-in-progress` and `queried` self-loops, which `SlaService` applies in the same write as the deadline change (resolving the template via `WorkItemEngineRules.ResolveTemplate`), so the case becomes "Updated". Only the deadline change (`POST /work-items/{id}/sla/extend`) applies that move: `POST /work-items/{id}/sla/override` (no Case Management UI or caller since RA-572) only rewrites the clock, never changes state and never pushes, so an override on a started case leaves it "Duly made". Deliberately left so while override is retired; if it is ever reinstated, it should apply the same move. |
-| `ReAccreditationLifecycleStrategy.cs` | Re-accreditation's opt-in to the Standard-workflow lifecycle, registered once with `AddStandardLifecycle`; its status push hook (`StandardStatusPushHook`) pushes each applied transition's target state to the operator journey, except a *move* (self-loops are never excluded) onto `queried`, `withdrawn`, either pending-contact state or (RA-527 follow-up) `assessment-started`, plus the decision actions whose push is owned by the confirm-contact service. A start therefore pushes nothing and writes no `status-push-*` entry, so the operator stays DulyMade; a deadline change from `assessment-started` pushes `assessment-in-progress` (Updated). |
+| `ReAccreditationLifecycleStrategy.cs` | Re-accreditation's opt-in to the Standard-workflow lifecycle, registered once with `AddStandardLifecycle`; its status push hook (`StandardStatusPushHook`) pushes each applied transition's target state to the operator journey, except a *move* (self-loops are never excluded) onto `queried`, `withdrawn`, either pending-contact state or (RA-527 follow-up) `assessment-started`, plus the decision actions whose push is owned by the confirm-contact service and (RA-884) `close-query-for-determination`, which the log-decision service pushes. A start therefore pushes nothing and writes no `status-push-*` entry, so the operator stays DulyMade; a deadline change from `assessment-started` pushes `assessment-in-progress` (Updated). |
 | `ReAccreditationAssessmentStartedSnapshotMigration.cs` | v18 snapshot migration, registered straight before the v19 one. Adds `assessment-started` (after `duly-made`) to every re-accreditation case's frozen snapshot, retargets `start-assessment` and adds the four exits. Writes only `TemplateSnapshot` and `TemplateVersion` — it never moves a case, so a case already in `assessment-in-progress` stays "Updated" — and skips an item whose snapshot already matches. |
-| `ReAccreditationQueryNotCallerInvocableSnapshotMigration.cs` | v19 snapshot migration (RA-000), registered last of the snapshot migrations so it sets the final version. Sets `CallerInvocable: false` on every `query-during-*` declaration in each case's frozen snapshot, so the generic action endpoint (which checks the item's own snapshot) rejects them for cases submitted before v19 too. Writes only `TemplateSnapshot` and `TemplateVersion` and skips an item with no caller-invocable `query-during-*` declaration. The v18 migration treats the v19 form of its `query-during-assessment` declaration as already present, so the two never undo each other. |
+| `ReAccreditationQueryDeterminationSnapshotMigration.cs` | v20 snapshot migration (RA-884), registered last of the snapshot migrations so it sets the final version. Adds `duly-make-during-query` and `close-query-for-determination` (both `CallerInvocable: false`) to each case's frozen snapshot (`StandardQueryDeterminationSnapshotMigrationBase`, shared with add-ORS v4, ORS update v3, new ORS v2, ORS withdrawal v2 and tonnage band upgrade v2). |
+| `ReAccreditationQueryNotCallerInvocableSnapshotMigration.cs` | v19 snapshot migration (RA-000). Sets `CallerInvocable: false` on every `query-during-*` declaration in each case's frozen snapshot, so the generic action endpoint (which checks the item's own snapshot) rejects them for cases submitted before v19 too. Writes only `TemplateSnapshot` and `TemplateVersion` and skips an item with no caller-invocable `query-during-*` declaration. The v18 migration treats the v19 form of its `query-during-assessment` declaration as already present, so the two never undo each other. |
 | `ReAccreditationFreshQuery.cs` | RA-000: checks `payload.currentQuery` is complete and was stamped inside the time window of the `query-during-*` transition a post-action hook is handling: `raisedAt`, non-empty `sections` and a non-null `reason` are present, and `raisedAt` lies between the item's previous `action-applied` entry (or `SubmittedAt`) and this transition's own. `currentQuery` is never cleared, so a stale stamp is always older than the `resume-during-*` that took the item out of `queried`. A window is not proof the stamp came from the request being handled, and it has two known gaps: (a) overlapping queries on one item — the stamp is an unversioned payload write that does not check state and the transition is applied after it, so both requests' stamps can land in the window and the winning transition pushes and emails whichever was written last (this race predates RA-000); (b) clock skew — the lower bound is a `CreatedAt` another pod may have written, so if that pod's clock runs ahead a genuine query fails the check and the item ends `queried` with nothing pushed or emailed, recorded only by the Error log and `query-push-failed` / `notification-failed`. `ReAccreditationQueryPushHook` and the Queried email in `ReAccreditationNotificationHook` both use it: without a fresh query (or with an unreadable payload) they send nothing, log at Error and record `query-push-failed` / `notification-failed` with a `reason`. |
 | `Models/ReAccreditationPayload.cs` | Module's interpretation of the free-form `WorkItem.Payload` (organisation name, registration number, materials handled, previous accreditation year, compliance issues reported). |
 | `IReAccreditationDecisionService.cs` / `ReAccreditationDecisionService.cs` | Module-scoped service object showing where type-specific business logic lives. Pure recommendation function (`approve` / `reject` / `more-info-needed`) over the payload. |

@@ -36,7 +36,7 @@ public sealed class UpdateOverseasSiteTypeTests
         Assert.True(type.DefaultSiteSelected);
         Assert.DoesNotContain(SubmissionPayload.PaymentReferenceField, type.RequiredSubmissionFields);
         // RA-856: v2 adds the regulator query.
-        Assert.Equal("v2", type.TemplateVersion);
+        Assert.Equal("v3", type.TemplateVersion);
         Assert.Equal("submitted", type.InitialState.Id);
     }
 

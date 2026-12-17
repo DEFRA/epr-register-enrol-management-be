@@ -257,6 +257,45 @@ public class ReAccreditationNotificationHookTests
         Assert.Equal("9 October 2025", captured["date"]);
     }
 
+    // RA-884 AC10: duly making whilst queried sends the operator the normal DulyMade email.
+    [Fact]
+    public async Task OnActionAppliedAsync_sends_DulyMade_for_a_duly_make_whilst_queried()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var notifyClient = Substitute.For<INotifyClient>();
+        var auditAppender = Substitute.For<IWorkItemAuditAppender>();
+        notifyClient
+            .SendEmailAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<Dictionary<string, string>>(),
+                Arg.Any<string>(),
+                Arg.Any<string?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(NotifySendResult.Success("msg"));
+        var sut = BuildSut(notifyClient, auditAppender);
+
+        await sut.OnActionAppliedAsync(
+            BuildWorkItem(stateId: "queried"),
+            "duly-make-during-query",
+            fromStateId: "queried",
+            s_user,
+            ct
+        );
+
+        await notifyClient
+            .Received(1)
+            .SendEmailAsync(
+                "DulyMade",
+                "op@example.com",
+                Arg.Any<Dictionary<string, string>>(),
+                ApplicationReference,
+                Arg.Any<string?>(),
+                ct
+            );
+    }
+
     [Fact]
     public async Task OnActionAppliedAsync_populates_DulyMade_SubmissionDate_and_regulatorEmail()
     {
@@ -676,6 +715,9 @@ public class ReAccreditationNotificationHookTests
     // RA-527 follow-up: a deadline change on a started case moves it to
     // Updated, still with no email.
     [InlineData("sla-extend", "assessment-started")]
+    // RA-884 AC09: a determination whilst queried closes the query with no
+    // email of its own (in particular no regulator QueryResponse email).
+    [InlineData("close-query-for-determination", "queried")]
     public async Task OnActionAppliedAsync_removed_templates_do_not_call_notify_client(
         string actionId, string fromStateId = "assessment-in-progress")
     {

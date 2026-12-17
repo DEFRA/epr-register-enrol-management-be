@@ -29,7 +29,7 @@ public sealed class TonnageBandUpgradeTypeTests
         Assert.Contains("nation", type.RequiredSubmissionFields);
         Assert.Contains("accreditationApplicationId", type.RequiredSubmissionFields);
         Assert.Contains("accreditationReference", type.RequiredSubmissionFields);
-        Assert.Equal("v1", type.TemplateVersion);
+        Assert.Equal("v2", type.TemplateVersion);
         Assert.Equal("submitted", type.InitialState.Id);
     }
 

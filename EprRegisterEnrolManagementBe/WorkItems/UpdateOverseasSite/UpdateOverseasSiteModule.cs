@@ -33,6 +33,8 @@ internal sealed class UpdateOverseasSiteModule : IWorkItemModule
         // RA-658: in-year change emails (a no-op unless Notify is enabled).
         services.AddInYearChangeNotifications(configuration);
         services.AddSingleton<IWorkItemMigration, UpdateOverseasSiteQuerySnapshotMigration>();
+        // RA-884 (v3): registered last, so it sets the final version.
+        services.AddSingleton<IWorkItemMigration, UpdateOverseasSiteQueryDeterminationSnapshotMigration>();
         services.AddOverseasSiteQuery(UpdateOverseasSiteType.Id, storesResponseSeparately: true);
         // RA-863: demo data, run only in Development with WorkItems:SeedOnStartup.
         services.AddSingleton<IWorkItemSeeder>(new InYearChangeSeeder(UpdateOverseasSiteType.Id));

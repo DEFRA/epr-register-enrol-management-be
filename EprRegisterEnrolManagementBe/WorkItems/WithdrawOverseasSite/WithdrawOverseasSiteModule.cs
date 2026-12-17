@@ -25,6 +25,8 @@ internal sealed class WithdrawOverseasSiteModule : IWorkItemModule
         services.AddInYearChangeNotifications(configuration);
         // RA-863: demo data, run only in Development with WorkItems:SeedOnStartup.
         services.AddSingleton<IWorkItemSeeder>(new InYearChangeSeeder(WithdrawOverseasSiteType.Id));
+        // RA-884 (v2): the Standard workflow gained the duly make whilst queried and the query close.
+        services.AddSingleton<IWorkItemMigration, WithdrawOverseasSiteQueryDeterminationSnapshotMigration>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder endpoints) { }

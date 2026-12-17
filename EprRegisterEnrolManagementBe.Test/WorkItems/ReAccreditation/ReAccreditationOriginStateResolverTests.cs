@@ -47,9 +47,8 @@ public class ReAccreditationOriginStateResolverTests
     [InlineData("duly-made")]
     [InlineData("assessment-in-progress")]
     [InlineData("awaiting-decision")]
-    [InlineData("queried")]
     [InlineData("approved")]
-    public void Abstains_for_any_state_other_than_the_waypoint(string stateId)
+    public void Abstains_for_any_state_other_than_the_waypoints(string stateId)
     {
         var workItem = BuildUpdatedWorkItem("resume-during-assessment");
         workItem.StateId = stateId;
@@ -58,6 +57,37 @@ public class ReAccreditationOriginStateResolverTests
             new ReAccreditationOriginStateResolver().ResolveOriginStateId(workItem, s_template)
         );
     }
+
+    /// <summary>
+    /// RA-884: a queried application reports the stage its open query was
+    /// raised from, so the frontend offers Duly make (not yet duly made) or
+    /// Make determination (duly made or later) whilst the query is open.
+    /// </summary>
+    [Theory]
+    [InlineData("query-during-duly-making", "submitted")]
+    [InlineData("query-during-duly-made", "duly-made")]
+    [InlineData("query-during-assessment", "assessment-started")]
+    [InlineData("query-during-assessment", "assessment-in-progress")]
+    [InlineData("query-during-decision", "awaiting-decision")]
+    public void Reports_the_state_an_open_query_was_raised_from(string queryActionId, string originStateId) =>
+        Assert.Equal(
+            originStateId,
+            new ReAccreditationOriginStateResolver().ResolveOriginStateId(
+                Queried(ReAccreditationType.Id, originStateId, queryActionId),
+                s_template
+            )
+        );
+
+    /// <summary>RA-884 AC10: duly made whilst queried, the open query's origin is duly made.</summary>
+    [Fact]
+    public void Reports_duly_made_for_an_open_query_once_duly_made_whilst_queried() =>
+        Assert.Equal(
+            "duly-made",
+            new ReAccreditationOriginStateResolver().ResolveOriginStateId(
+                Queried(ReAccreditationType.Id, "submitted", "query-during-duly-making", dulyMadeWhilstQueried: true),
+                s_template
+            )
+        );
 
     [Fact]
     public void Abstains_for_a_work_item_of_another_type()
@@ -124,6 +154,37 @@ public class ReAccreditationOriginStateResolverTests
         Assert.Equal("submitted", resolved);
     }
 
+/// <summary>
+    /// RA-884: a queried item, moved onto <c>queried</c> from
+    /// <paramref name="originStateId"/>, and duly made whilst queried when
+    /// <paramref name="dulyMadeWhilstQueried"/>.
+    /// </summary>
+    internal static WorkItem Queried(string typeId, string originStateId, string queryActionId, bool dulyMadeWhilstQueried = false)
+    {
+        var item = new WorkItem { TypeId = typeId, StateId = "queried", SubmittedBy = "test-client" };
+        item.AuditLog.Add(Applied(queryActionId, originStateId, "queried", DateTime.UtcNow.AddHours(-2)));
+        if (dulyMadeWhilstQueried)
+        {
+            item.AuditLog.Add(Applied("duly-make-during-query", "queried", "queried", DateTime.UtcNow.AddHours(-1)));
+        }
+
+        return item;
+    }
+
+    private static WorkItemAuditEntry Applied(string actionId, string fromStateId, string toStateId, DateTime at) =>
+        new()
+        {
+            Action = "action-applied",
+            ActionDisplayName = "Action applied",
+            CreatedAt = at,
+            Details = new Dictionary<string, string?>
+            {
+                ["actionId"] = actionId,
+                ["fromStateId"] = fromStateId,
+                ["toStateId"] = toStateId,
+            },
+        };
+    
     private static WorkItem BuildUpdatedWorkItem(string? resumeActionId)
     {
         var workItem = new WorkItem

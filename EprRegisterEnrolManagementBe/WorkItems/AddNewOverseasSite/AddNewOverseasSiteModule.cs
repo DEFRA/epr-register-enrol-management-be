@@ -36,6 +36,8 @@ internal sealed class AddNewOverseasSiteModule : IWorkItemModule
         // RA-863: demo data, run only in Development with WorkItems:SeedOnStartup.
         services.AddSingleton<IWorkItemSeeder>(new InYearChangeSeeder(AddNewOverseasSiteType.Id));
         services.AddOverseasSiteQuery(AddNewOverseasSiteType.Id);
+        // RA-884 (v2): the duly make whilst queried and the query close for a determination.
+        services.AddSingleton<IWorkItemMigration, AddNewOverseasSiteQueryDeterminationSnapshotMigration>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder endpoints) =>

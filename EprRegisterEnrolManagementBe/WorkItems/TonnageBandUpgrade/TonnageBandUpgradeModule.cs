@@ -8,7 +8,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
 /// the framework's <c>POST /work-items</c> (one work item per request; the
 /// type checks its own payload), and its work items are duly made, paid by
 /// card, determined and closed through the shared Standard-lifecycle routes.
-/// It has no endpoints, no query and, being new, no snapshot migrations.
+/// It has no endpoints and no query; its one snapshot migration (RA-884, v2)
+/// keeps it in step with the Standard workflow.
 /// </summary>
 internal sealed class TonnageBandUpgradeModule : IWorkItemModule
 {
@@ -21,6 +22,8 @@ internal sealed class TonnageBandUpgradeModule : IWorkItemModule
         services.AddStandardLifecycle<TonnageBandUpgradeLifecycleStrategy>();
         // Demo data, run only in Development with WorkItems:SeedOnStartup.
         services.AddSingleton<IWorkItemSeeder, TonnageBandUpgradeSeeder>();
+        // RA-884 (v2): the Standard workflow gained the duly make whilst queried and the query close.
+        services.AddSingleton<IWorkItemMigration, TonnageBandUpgradeQueryDeterminationSnapshotMigration>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder endpoints) { }

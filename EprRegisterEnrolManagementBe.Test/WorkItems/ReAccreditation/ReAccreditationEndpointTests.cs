@@ -4745,6 +4745,328 @@ public class ReAccreditationEndpointTests
     }
 
     /// <summary>
+    /// RA-884 AC10: an application queried before it was duly made is duly made
+    /// whilst the query is open. It stays queried, now with a duly made origin,
+    /// the operator gets the normal DulyMade email, and the query stays open:
+    /// the operator's response is still taken, landing it in assessment as for
+    /// a query raised after duly making.
+    /// </summary>
+    [Fact]
+    public async Task Duly_make_whilst_queried_keeps_the_query_open_and_sends_the_duly_made_email()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
+        pushAdapter
+            .PushQueryRaisedAsync(default, default, default!, default!, cancellationToken)
+            .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
+        var notifyClient = Substitute.For<INotifyClient>();
+        notifyClient
+            .SendEmailAsync(default!, default!, default!, default!, default, cancellationToken)
+            .ReturnsForAnyArgs(NotifySendResult.Success("msg-id"));
+        await using var factory = new ReAccreditationFactory(
+            _fixture,
+            pushAdapter: pushAdapter,
+            notifyClient: notifyClient
+        );
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        var seeded = BuildDulyMakeCandidate(id, TenantClientId);
+        seeded.Payload["operatorEmail"] = "operator@example.com";
+        await factory.SeedAsync(seeded, cancellationToken);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsJsonAsync($"/work-items/re-accreditation/{id}/query", QueryBody(), cancellationToken))
+                .StatusCode
+        );
+        var queried = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
+        Assert.Equal("submitted", queried.GetProperty("originStateId").GetString());
+        notifyClient.ClearReceivedCalls();
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/duly-make",
+            new { paymentDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-10).ToString("yyyy-MM-dd") },
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var dulyMade = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
+        Assert.Equal("queried", dulyMade.GetProperty("stateId").GetString());
+        Assert.Equal("duly-made", dulyMade.GetProperty("originStateId").GetString());
+        await notifyClient
+            .Received(1)
+            .SendEmailAsync(
+                "DulyMade",
+                "operator@example.com",
+                Arg.Any<Dictionary<string, string>>(),
+                Arg.Any<string>(),
+                Arg.Any<string?>(),
+                Arg.Any<CancellationToken>()
+            );
+
+        var reply = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/resume-from-query",
+            ResumeBody(),
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, reply.StatusCode);
+        Assert.Equal("assessment-in-progress", (await factory.Persistence.GetByIdAsync(id, cancellationToken))!.StateId);
+    }
+
+    /// <summary>
+    /// RA-884 AC01/AC06/AC08/AC09, D1: an application queried during assessment
+    /// is determined whilst the query is open. The close and the determination
+    /// are committed first, in one write; only then is the operator journey told
+    /// (AwaitingDecision), so a response that reaches this service while that push
+    /// is in flight is already refused. The history records the close and that
+    /// the query was open, and no email is sent for any of it (in particular no
+    /// QueryResponse).
+    /// </summary>
+    [Fact]
+    public async Task Decision_whilst_queried_closes_the_query_sends_no_email_and_refuses_a_later_response()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
+        pushAdapter
+            .PushQueryRaisedAsync(default, default, default!, default!, cancellationToken)
+            .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
+        var notifyClient = Substitute.For<INotifyClient>();
+        notifyClient
+            .SendEmailAsync(default!, default!, default!, default!, default, cancellationToken)
+            .ReturnsForAnyArgs(NotifySendResult.Success("msg-id"));
+        await using var factory = new ReAccreditationFactory(
+            _fixture,
+            pushAdapter: pushAdapter,
+            notifyClient: notifyClient
+        );
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        var seeded = BuildAssessmentInProgress(id, TenantClientId);
+        seeded.Payload["operatorEmail"] = "operator@example.com";
+        seeded.Payload["applicationReference"] = "RA-123456789";
+        await factory.SeedAsync(seeded, cancellationToken);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsJsonAsync($"/work-items/re-accreditation/{id}/query", QueryBody(), cancellationToken))
+                .StatusCode
+        );
+        var queried = await client.GetFromJsonAsync<JsonElement>($"/work-items/{id}", cancellationToken);
+        Assert.Equal("assessment-in-progress", queried.GetProperty("originStateId").GetString());
+        notifyClient.ClearReceivedCalls();
+        string? stateWhenClosePushed = null;
+        HttpStatusCode? replyWhilstClosePushed = null;
+        pushAdapter
+            .PushStatusChangedAsync(
+                OperatorBackendStatusRoute.AccreditationApplication,
+                OperatorBackendPushPipeline.Decision,
+                Arg.Is<OperatorJourneyStatusChange>(c => c.ActionId == "close-query-for-determination"),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(async _ =>
+            {
+                stateWhenClosePushed = (await factory.Persistence.GetByIdAsync(id, CancellationToken.None))!.StateId;
+                replyWhilstClosePushed = (
+                    await client.PostAsJsonAsync($"/work-items/re-accreditation/{id}/resume-from-query", ResumeBody())
+                ).StatusCode;
+                return OperatorBackendPushResult.Success();
+            });
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var persisted = await factory.Persistence.GetByIdAsync(id, cancellationToken);
+        Assert.Equal("approved-pending-contact", persisted!.StateId);
+        var applied = persisted
+            .AuditLog.Where(e => e.Action == "action-applied")
+            .Select(e => e.Details.GetValueOrDefault("actionId"))
+            .ToList();
+        Assert.Equal(
+            ["query-during-assessment", "close-query-for-determination", "make-determination-approved"],
+            applied
+        );
+        var determination = Assert.Single(persisted.AuditLog, a => a.Action == "determination-made");
+        Assert.Equal("true", determination.Details["queryOpen"]);
+        Assert.Equal("approved-pending-contact", stateWhenClosePushed);
+        Assert.Equal(HttpStatusCode.Conflict, replyWhilstClosePushed);
+        var close = (OperatorJourneyStatusChange)
+            Assert.Single(
+                pushAdapter.ReceivedCalls(),
+                c => c.GetMethodInfo().Name == nameof(IOperatorBackendPushAdapter.PushStatusChangedAsync)
+            ).GetArguments()[2]!;
+        Assert.Equal("awaiting-decision", close.ToStateId);
+        Assert.Equal("close-query-for-determination", close.ActionId);
+        await notifyClient
+            .DidNotReceiveWithAnyArgs()
+            .SendEmailAsync(default!, default!, default!, default!, default, cancellationToken);
+
+        var reply = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/resume-from-query",
+            ResumeBody(),
+            cancellationToken
+        );
+        Assert.Equal(HttpStatusCode.Conflict, reply.StatusCode);
+        await notifyClient
+            .DidNotReceiveWithAnyArgs()
+            .SendEmailAsync(default!, default!, default!, default!, default, cancellationToken);
+    }
+
+    /// <summary>
+    /// RA-884 AC07 (reply race), D1: the operator answers the query while the decision
+    /// is being made (here, while the accreditation number is minted). The
+    /// determination's write finds the item no longer queried, so it closes
+    /// nothing; the decision is made again from <c>updated</c> as a normal
+    /// determination: the Continue review hop, no close, no <c>queryOpen</c>
+    /// flag and no close push.
+    /// </summary>
+    [Fact]
+    public async Task Decision_whilst_queried_that_races_the_operators_response_is_a_normal_determination()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
+        pushAdapter
+            .PushQueryRaisedAsync(default, default, default!, default!, cancellationToken)
+            .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
+        HttpClient? client = null;
+        var id = Guid.NewGuid();
+        var mints = 0;
+        HttpStatusCode? reply = null;
+        var numberAdapter = Substitute.For<IAccreditationNumberAdapter>();
+        numberAdapter
+            .GenerateOrUpdateAccreditationNumberAsync(Arg.Any<AccreditationNumberRequest>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                if (Interlocked.Increment(ref mints) == 1)
+                {
+                    reply = (
+                        await client!.PostAsJsonAsync($"/work-items/re-accreditation/{id}/resume-from-query", ResumeBody())
+                    ).StatusCode;
+                }
+                return AccreditationNumberResult.Success("A25ER5000270036WO");
+            });
+        await using var factory = new ReAccreditationFactory(
+            _fixture,
+            pushAdapter: pushAdapter,
+            numberAdapter: numberAdapter
+        );
+        client = factory.CreateClient();
+        await factory.SeedAsync(BuildAssessmentInProgress(id, TenantClientId), cancellationToken);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsJsonAsync($"/work-items/re-accreditation/{id}/query", QueryBody(), cancellationToken))
+                .StatusCode
+        );
+
+        var response = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, reply);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var persisted = await factory.Persistence.GetByIdAsync(id, cancellationToken);
+        Assert.Equal("approved-pending-contact", persisted!.StateId);
+        var applied = persisted
+            .AuditLog.Where(e => e.Action == "action-applied")
+            .Select(e => e.Details.GetValueOrDefault("actionId"))
+            .ToList();
+        Assert.Equal(
+            [
+                "query-during-assessment",
+                "resume-during-assessment",
+                "continue-review-during-assessment",
+                "submit-for-decision",
+                "make-determination-approved",
+            ],
+            applied
+        );
+        Assert.False(
+            persisted.AuditLog.Single(a => a.Action == "determination-made").Details.ContainsKey("queryOpen")
+        );
+        Assert.DoesNotContain(
+            pushAdapter.ReceivedCalls(),
+            c =>
+                c.GetMethodInfo().Name == nameof(IOperatorBackendPushAdapter.PushStatusChangedAsync)
+                && ((OperatorJourneyStatusChange)c.GetArguments()[2]!).ActionId == "close-query-for-determination"
+        );
+    }
+
+    /// <summary>
+    /// RA-884: a double-submit of a decision on an <c>updated</c> item. The
+    /// second call lands in full while the first is minting, so the first's
+    /// Continue review hop finds the item already determined and is refused.
+    /// The first call is decided once more from there, so it replays the
+    /// recorded determination rather than failing.
+    /// </summary>
+    [Fact]
+    public async Task A_double_submitted_decision_from_updated_replays_rather_than_failing()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pushAdapter = DecisionPushAdapterReturning(OperatorBackendPushResult.Success());
+        pushAdapter
+            .PushQueryRaisedAsync(default, default, default!, default!, cancellationToken)
+            .ReturnsForAnyArgs(OperatorBackendPushResult.Success());
+        HttpClient? client = null;
+        var id = Guid.NewGuid();
+        var mints = 0;
+        HttpStatusCode? second = null;
+        var numberAdapter = Substitute.For<IAccreditationNumberAdapter>();
+        numberAdapter
+            .GenerateOrUpdateAccreditationNumberAsync(Arg.Any<AccreditationNumberRequest>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                if (Interlocked.Increment(ref mints) == 1)
+                {
+                    second = (
+                        await client!.PostAsJsonAsync(
+                            $"/work-items/re-accreditation/{id}/decision",
+                            new { outcome = "approved", effectiveDate = "2027-03-01" }
+                        )
+                    ).StatusCode;
+                }
+                return AccreditationNumberResult.Success("A25ER5000270036WO");
+            });
+        await using var factory = new ReAccreditationFactory(
+            _fixture,
+            pushAdapter: pushAdapter,
+            numberAdapter: numberAdapter
+        );
+        client = factory.CreateClient();
+        await factory.SeedAsync(BuildAssessmentInProgress(id, TenantClientId), cancellationToken);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsJsonAsync($"/work-items/re-accreditation/{id}/query", QueryBody(), cancellationToken))
+                .StatusCode
+        );
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (
+                await client.PostAsJsonAsync(
+                    $"/work-items/re-accreditation/{id}/resume-from-query",
+                    ResumeBody(),
+                    cancellationToken
+                )
+            ).StatusCode
+        );
+
+        var first = await client.PostAsJsonAsync(
+            $"/work-items/re-accreditation/{id}/decision",
+            new { outcome = "approved", effectiveDate = "2027-03-01" },
+            cancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.OK, second);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var persisted = await factory.Persistence.GetByIdAsync(id, cancellationToken);
+        Assert.Equal("approved-pending-contact", persisted!.StateId);
+        Assert.Single(persisted.AuditLog, a => a.Action == "determination-made");
+    }
+
+    /// <summary>
     /// RA-527: step 1 never talks to the operator journey, so an approval
     /// still lands while it is down.
     /// </summary>
