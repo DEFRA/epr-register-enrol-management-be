@@ -212,6 +212,35 @@ public class InYearChangeNotificationHookTests
         Assert.Equal("england@example.test", p["regulator_email"]);
     }
 
+    // RA-884: duly made whilst a query is open is a queried -> queried self-loop
+    // with its own action id. The operator gets the same email as a duly make.
+    [Theory]
+    [InlineData("add-overseas-site")]
+    [InlineData("add-new-overseas-site")]
+    [InlineData("update-overseas-site")]
+    [InlineData("withdraw-overseas-site")]
+    public async Task Duly_made_whilst_queried_sends_the_duly_made_email(string typeId)
+    {
+        var item = Item(typeId);
+        item.StateId = "queried";
+
+        await Apply(item, "duly-make-during-query", fromState: "queried");
+
+        var sent = Assert.Single(_sent);
+        Assert.Equal("InYearDulyMade", sent.TemplateKey);
+        Assert.Equal("operator@example.com", sent.Recipient);
+        Assert.Equal("Olive Operator", sent.Personalisation["contactName"]);
+        Assert.Equal("IYC-ORS-1", sent.Personalisation["reference"]);
+        Assert.Equal("1 February 2026", sent.Personalisation["submission_date"]);
+        Assert.Equal("Site One", sent.Personalisation["site_name"]);
+        Assert.Equal($"Display {typeId}", sent.Personalisation["application_type"]);
+        Assert.Equal("Environment Agency (EA)", sent.Personalisation["regulator_name"]);
+        Assert.Equal("england@example.test", sent.Personalisation["regulator_email"]);
+        var recorded = Assert.Single(_recorded);
+        Assert.Equal("notification-sent", recorded.Action);
+        Assert.Equal("duly-make-during-query", recorded.Details["lifecycleEvent"]);
+    }
+
     [Theory]
     [InlineData("add-overseas-site")]
     [InlineData("add-new-overseas-site")]
@@ -385,6 +414,8 @@ public class InYearChangeNotificationHookTests
         var item = Item(typeId);
 
         await Apply(sut, item, "duly-make");
+        // RA-884: re-accreditation's hook sends its own DulyMade for this action.
+        await Apply(sut, item, "duly-make-during-query", fromState: "queried");
         await sut.OnSubmittedAsync(item, s_user, TestContext.Current.CancellationToken);
         await sut.OnAssignmentChangedAsync(item, WorkItemAssignmentChange.Assigned, s_user, TestContext.Current.CancellationToken);
 

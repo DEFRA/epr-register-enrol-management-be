@@ -222,6 +222,9 @@ internal sealed class InYearChangeNotificationHook(
         switch (actionId)
         {
             case "duly-make":
+            // RA-884: duly made whilst a query is open (queried -> queried)
+            // sends the same email.
+            case StandardWorkflow.DulyMakeWhilstQueriedActionId:
                 await SendPerItemAsync(
                     workItem,
                     InYearNotificationTemplates.DulyMade,
