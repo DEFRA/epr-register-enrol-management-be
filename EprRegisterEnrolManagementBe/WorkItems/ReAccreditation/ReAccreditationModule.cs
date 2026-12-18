@@ -230,6 +230,10 @@ internal sealed class ReAccreditationModule : IWorkItemModule
         // it runs in StartedAsync, after TestOrganisationFixtureHostedService
         // has reset the e2e fixtures; see the class remarks. No audit entry.
         services.AddHostedService<ReAccreditationOrganisationNameCorrectionMigration>();
+
+        // RA-883: one-off correction of organisation 500038's registered address on its cases. Off by
+        // default; Enabled alone is a dry run (logs, writes nothing) - see the class comment.
+        services.AddHostedService<ReAccreditationOrganisationAddressCorrectionMigration>();
         // RA-132: module-scoped approval service that owns the bespoke
         // approval workflow (id issuance, SLA clock stop, queued publishing).
         // RA-410 / RA-527 / RA-316: re-accreditation's own /decision,

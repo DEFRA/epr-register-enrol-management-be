@@ -1,5 +1,4 @@
 using EprRegisterEnrolManagementBe.WorkItems.Core;
-using Microsoft.Extensions.Hosting;
 using MongoDB.Bson;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
@@ -62,7 +61,7 @@ internal sealed class ReAccreditationOrganisationNameCorrectionMigration(
     IServiceProvider serviceProvider,
     IConfiguration configuration,
     ILogger<ReAccreditationOrganisationNameCorrectionMigration> logger
-) : IHostedLifecycleService
+) : NoOpHostedLifecycleService
 {
     public const string ConfigSection = "Migrations:Ra764OrganisationNameCorrection";
     public const string EnabledConfigKey = ConfigSection + ":Enabled";
@@ -118,11 +117,7 @@ internal sealed class ReAccreditationOrganisationNameCorrectionMigration(
 
     private bool IsEnabled => configuration.GetValue(EnabledConfigKey, false);
 
-    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public async Task StartedAsync(CancellationToken cancellationToken)
+    public override async Task StartedAsync(CancellationToken cancellationToken)
     {
         if (!IsEnabled)
         {
@@ -145,11 +140,6 @@ internal sealed class ReAccreditationOrganisationNameCorrectionMigration(
         }
     }
 
-    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     internal async Task<RunResult> ApplyAsync(
         IWorkItemPersistence persistence,
