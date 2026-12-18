@@ -170,7 +170,7 @@ public class InYearChangeNotificationHookTests
     private Task Apply(WorkItem item, string actionId, string fromState = "any") =>
         BuildSut().OnActionAppliedAsync(item, actionId, fromState, s_user, TestContext.Current.CancellationToken);
 
-    private Task Apply(InYearChangeNotificationHook sut, WorkItem item, string actionId, string fromState = "any") =>
+    private static Task Apply(InYearChangeNotificationHook sut, WorkItem item, string actionId, string fromState = "any") =>
         sut.OnActionAppliedAsync(item, actionId, fromState, s_user, TestContext.Current.CancellationToken);
 
     [Theory]

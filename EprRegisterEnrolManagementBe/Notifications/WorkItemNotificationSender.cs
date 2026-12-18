@@ -110,13 +110,16 @@ internal sealed class WorkItemNotificationSender(
 
         if (!notifyConfig.IsTriggerEnabled(templateKey))
         {
-            logger.LogInformation(
-                "Skipping {Description} notification for work item {WorkItemId} ({TemplateKey}): "
-                    + "trigger disabled via Notify:TriggersEnabled configuration.",
-                description,
-                workItemId,
-                templateKey
-            );
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(
+                    "Skipping {Description} notification for work item {WorkItemId} ({TemplateKey}): "
+                        + "trigger disabled via Notify:TriggersEnabled configuration.",
+                    description,
+                    workItemId,
+                    templateKey
+                );
+            }
             await AppendSkippedAsync(notification, "trigger-disabled", user, cancellationToken);
             return;
         }
@@ -129,6 +132,7 @@ internal sealed class WorkItemNotificationSender(
         catch (NotificationNotSentException ex)
         {
             logger.LogError(
+                ex,
                 "{TemplateKey} notification for work item {WorkItemId} not sent: {Reason}.",
                 templateKey,
                 workItemId,
@@ -152,13 +156,16 @@ internal sealed class WorkItemNotificationSender(
         var recipient = notification.ResolveRecipient();
         if (string.IsNullOrWhiteSpace(recipient))
         {
-            logger.LogInformation(
-                "Skipping {Description} notification for work item {WorkItemId} ({TemplateKey}): {Reason}.",
-                description,
-                workItemId,
-                templateKey,
-                notification.MissingRecipientReason
-            );
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(
+                    "Skipping {Description} notification for work item {WorkItemId} ({TemplateKey}): {Reason}.",
+                    description,
+                    workItemId,
+                    templateKey,
+                    notification.MissingRecipientReason
+                );
+            }
             await AppendSkippedAsync(notification, notification.MissingRecipientReason, user, cancellationToken);
             return;
         }
@@ -169,14 +176,17 @@ internal sealed class WorkItemNotificationSender(
         // off to the Notify client. Combined with the "Notify send starting"
         // entry log in GovukNotifyClient this makes a hanging Notify endpoint
         // diagnosable from logs alone.
-        logger.LogInformation(
-            "Sending {Description} notification for work item {WorkItemId} "
-                + "(template={TemplateKey}, reference={Reference})",
-            description,
-            workItemId,
-            templateKey,
-            reference
-        );
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "Sending {Description} notification for work item {WorkItemId} "
+                    + "(template={TemplateKey}, reference={Reference})",
+                description,
+                workItemId,
+                templateKey,
+                reference
+            );
+        }
 
         var stopwatch = Stopwatch.StartNew();
         // RA-211: region drives the reply-to mailbox (NotifyConfig.GetReplyToId);
@@ -191,14 +201,17 @@ internal sealed class WorkItemNotificationSender(
         );
         stopwatch.Stop();
 
-        logger.LogInformation(
-            "Notification dispatch completed for work item {WorkItemId} "
-                + "(template={TemplateKey}, success={NotifySuccess}, durationMs={NotifyDurationMs})",
-            workItemId,
-            templateKey,
-            result.IsSuccess,
-            stopwatch.ElapsedMilliseconds
-        );
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "Notification dispatch completed for work item {WorkItemId} "
+                    + "(template={TemplateKey}, success={NotifySuccess}, durationMs={NotifyDurationMs})",
+                workItemId,
+                templateKey,
+                result.IsSuccess,
+                stopwatch.ElapsedMilliseconds
+            );
+        }
 
         var details = BaseDetails(
             notification,
@@ -324,10 +337,11 @@ internal sealed class WorkItemNotificationSender(
                 user,
                 cancellationToken
             );
-            if (!appended)
+            var level = action == "notification-failed" ? LogLevel.Error : LogLevel.Warning;
+            if (!appended && logger.IsEnabled(level))
             {
                 logger.Log(
-                    action == "notification-failed" ? LogLevel.Error : LogLevel.Warning,
+                    level,
                     "{Action} audit entry could not be persisted for work item {WorkItemId} ({TemplateKey}).",
                     action,
                     workItemId,

@@ -104,6 +104,12 @@ internal sealed class InYearChangeNotificationHook(
     private const string ResumeActionPrefix = "resume-during-";
     private const string SubmittedEvent = "submitted";
 
+    // Placeholder names several templates share (NotifyTemplateContract).
+    private const string ApplicationTypeKey = "application_type";
+    private const string MaterialKey = "material";
+    private const string RegulatorNameKey = "regulator_name";
+    private const string RegulatorEmailKey = "regulator_email";
+
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     private static readonly Dictionary<string, string> s_descriptions = new()
@@ -301,7 +307,7 @@ internal sealed class InYearChangeNotificationHook(
             reference =>
             {
                 var personalisation = RegulatorBase(workItem, payload, reference);
-                personalisation["application_type"] = TypeName(workItem);
+                personalisation[ApplicationTypeKey] = TypeName(workItem);
                 personalisation["year"] = Year(payload);
                 personalisation["assignment_event"] = assignmentEvent;
                 personalisation["changed_by"] = changedBy;
@@ -446,7 +452,7 @@ internal sealed class InYearChangeNotificationHook(
             ["reference"] = reference,
             ["registration_number"] = payload.RegistrationNumber,
             ["accreditation_number"] = payload.AccreditationNumber,
-            ["material"] = payload.Material,
+            [MaterialKey] = payload.Material,
             ["work_item_link"] = WorkItemLink(workItem.Id),
         };
 
@@ -472,12 +478,12 @@ internal sealed class InYearChangeNotificationHook(
     )
     {
         var personalisation = OperatorBase(payload, reference);
-        personalisation["application_type"] = ApplicationTypes(items);
+        personalisation[ApplicationTypeKey] = ApplicationTypes(items);
         personalisation["year"] = Year(payload);
         personalisation["date"] = Today();
-        personalisation["material"] = payload.Material;
-        personalisation["regulator_name"] = RegulatorName(payload);
-        personalisation["regulator_email"] = RegulatorEmail(payload);
+        personalisation[MaterialKey] = payload.Material;
+        personalisation[RegulatorNameKey] = RegulatorName(payload);
+        personalisation[RegulatorEmailKey] = RegulatorEmail(payload);
         personalisation["site_details"] = SiteDetails(items);
         return personalisation;
     }
@@ -490,7 +496,7 @@ internal sealed class InYearChangeNotificationHook(
     )
     {
         var personalisation = RegulatorBase(workItem, payload, reference);
-        personalisation["application_type"] = ApplicationTypes(items);
+        personalisation[ApplicationTypeKey] = ApplicationTypes(items);
         personalisation["year"] = Year(payload);
         personalisation["date"] = Today();
         personalisation["site_details"] = SiteDetails(items);
@@ -515,30 +521,30 @@ internal sealed class InYearChangeNotificationHook(
         }
 
         var personalisation = OperatorBase(payload, reference);
-        personalisation["application_type"] = TypeName(workItem);
+        personalisation[ApplicationTypeKey] = TypeName(workItem);
         personalisation["year"] = Year(payload);
         personalisation["queried_date"] = InYearValidity.Format(UkCalendar.DateOf(raisedAt));
-        personalisation["regulator_name"] = RegulatorName(payload);
+        personalisation[RegulatorNameKey] = RegulatorName(payload);
         personalisation["portal_link"] = PortalLink();
-        personalisation["regulator_email"] = RegulatorEmail(payload);
+        personalisation[RegulatorEmailKey] = RegulatorEmail(payload);
         return personalisation;
     }
 
     private Dictionary<string, string> DulyMade(WorkItem workItem, InYearNotificationPayload payload, string reference)
     {
         var personalisation = OperatorBase(payload, reference);
-        personalisation["application_type"] = TypeName(workItem);
+        personalisation[ApplicationTypeKey] = TypeName(workItem);
         personalisation["year"] = Year(payload);
         personalisation["submission_date"] = InYearValidity.Format(UkCalendar.DateOf(workItem.SubmittedAt));
         personalisation["site_name"] = payload.SiteName;
         personalisation["site_address"] = payload.SiteAddress;
-        personalisation["material"] = payload.Material;
-        personalisation["regulator_name"] = RegulatorName(payload);
-        personalisation["regulator_email"] = RegulatorEmail(payload);
+        personalisation[MaterialKey] = payload.Material;
+        personalisation[RegulatorNameKey] = RegulatorName(payload);
+        personalisation[RegulatorEmailKey] = RegulatorEmail(payload);
         return personalisation;
     }
 
-    private Dictionary<string, string> SlaExtended(
+    private static Dictionary<string, string> SlaExtended(
         WorkItem workItem,
         InYearNotificationPayload payload,
         string reference
@@ -566,16 +572,16 @@ internal sealed class InYearChangeNotificationHook(
         var now = _timeProvider.GetUtcNow();
         var (validFrom, validTo) = InYearValidity.Of(workItem, payload, services.GetRequiredService<StandardLifecycleStrategies>().Find(workItem.TypeId), now);
         var personalisation = OperatorBase(payload, reference);
-        personalisation["application_type"] = TypeName(workItem);
+        personalisation[ApplicationTypeKey] = TypeName(workItem);
         personalisation["year"] = Year(payload);
         personalisation["site_name"] = payload.SiteName;
         personalisation["site_address"] = payload.SiteAddress;
-        personalisation["material"] = payload.Material;
+        personalisation[MaterialKey] = payload.Material;
         personalisation["valid_to"] = validTo;
-        personalisation["regulator_email"] = RegulatorEmail(payload);
+        personalisation[RegulatorEmailKey] = RegulatorEmail(payload);
         if (withdraws)
         {
-            personalisation["regulator_name"] = RegulatorName(payload);
+            personalisation[RegulatorNameKey] = RegulatorName(payload);
             return personalisation;
         }
 
@@ -590,14 +596,14 @@ internal sealed class InYearChangeNotificationHook(
     private Dictionary<string, string> Refused(WorkItem workItem, InYearNotificationPayload payload, string reference)
     {
         var personalisation = OperatorBase(payload, reference);
-        personalisation["application_type"] = TypeName(workItem);
+        personalisation[ApplicationTypeKey] = TypeName(workItem);
         personalisation["year"] = Year(payload);
         personalisation["site_name"] = payload.SiteName;
         personalisation["site_address"] = payload.SiteAddress;
-        personalisation["material"] = payload.Material;
+        personalisation[MaterialKey] = payload.Material;
         personalisation["portal_link"] = PortalLink();
-        personalisation["regulator_name"] = RegulatorName(payload);
-        personalisation["regulator_email"] = RegulatorEmail(payload);
+        personalisation[RegulatorNameKey] = RegulatorName(payload);
+        personalisation[RegulatorEmailKey] = RegulatorEmail(payload);
         return personalisation;
     }
 
