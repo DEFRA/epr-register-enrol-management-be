@@ -556,7 +556,7 @@ type is configured. Every setting is code, not runtime data:
   journey's change-request status route as its push target
   (`POST api/v1/accreditation-changes/case-management/{workItemId}/status`,
   same body, signing and retries as re-accreditation's route), no minting
-  (`StandardDeterminationWrites`), no emails, and the site's own charge
+  (`StandardDeterminationWrites`), the in-year change emails (RA-658), and the site's own charge
   (`payload.site.chargePence`). Its confirm-contact push also carries the
   `effectiveDate` (`yyyy-MM-dd`) the determination stamped on
   `payload.effectiveDate` (RA-495 AC6), which the operator journey grants the
@@ -573,8 +573,8 @@ type is configured. Every setting is code, not runtime data:
   `interimSiteNumber`, in the same write that moves the item to `approved`, so
   management-fe shows it once Granted and "-" before.
   The ORS withdrawal (`WithdrawOverseasSiteLifecycleStrategy`, RA-813) opts
-  in like add-ORS: same push route and status push hook, no minting, no email
-  (notifications for in-year decisions are RA-658), `TakesEffectiveDate` true so
+  in like add-ORS: same push route and status push hook, no minting, the in-year
+  change emails (RA-658, see "In-year change emails" below), `TakesEffectiveDate` true so
   the caseworker enters the date the ORS leaves the accreditation on approval
   (past or future, within the accreditation year, as add-ORS; RA-812 labels it
   the "Valid to date", `EffectiveDateLabel`). A refusal records
@@ -582,8 +582,8 @@ type is configured. Every setting is code, not runtime data:
   `UnchargedRequiredFields`, so, as for the ORS update, duly making takes no payment
   date and the SLA clock starts when it is duly made.
   The ORS update (`UpdateOverseasSiteLifecycleStrategy`, RA-682) opts in like
-  add-ORS (same push route and status push hook, no minting, no GOV.UK Notify
-  email, as add-ORS has none) with two differences (RA-782). The caseworker
+  add-ORS (same push route and status push hook, no minting, the in-year change
+  emails of RA-658) with two differences (RA-782). The caseworker
   enters no valid-from date (`TakesEffectiveDate` false): the decision records
   none (an `effectiveDate` sent with it is ignored)
   and `change-valid-from` gets `400 wrong-work-item-type`. An approval still
@@ -1280,6 +1280,52 @@ timeline without re-sorting.
   audit channel.
 - **Snapshot identity at write time.** `CreatedBy` / `CreatedByName` are
   not live foreign keys — the audit narrative survives directory changes.
+
+## In-year change emails (RA-658)
+
+`InYearChangeNotificationHook` (`WorkItems/InYearChanges`) sends the GOV.UK
+Notify emails of an in-year ORS change (add, new, update and withdraw ORS) and
+records each through `WorkItemNotificationSender`, which the re-accreditation
+hook also uses. It is registered by each of the four ORS modules
+(`AddInYearChangeNotifications`, once however many ask) and only while
+`Notify:Enabled` is on. The tonnage band upgrade shares the in-year category but
+has no emails, so the hook acts on the four ORS type ids only.
+
+| Event | Template key | To |
+|---|---|---|
+| Submitted | `InYearSubmitted` | the submitter (`submittedBy.email`) |
+| Submitted | `InYearRegulatorSubmission` | the nation's regulator mailbox |
+| `query-during-*` | `InYearQueried` | the submitter |
+| `resume-during-*` | `InYearQueryResponse` | the regulator mailbox |
+| `duly-make` | `InYearDulyMade` | the submitter |
+| `sla-extend` | `InYearSlaExtended` | the submitter |
+| `confirm-contact-approved`, add, new or update ORS | `InYearApproved` | the submitter |
+| `confirm-contact-approved`, withdraw ORS | `InYearWithdrawn` (instead of the approval) | the submitter |
+| `confirm-contact-rejected` | `InYearRefused` | the submitter |
+| assigned, reassigned, unassigned | `InYearOfficerAssignment` | the regulator mailbox |
+
+- The decision emails go with confirm contact, not the determination before it.
+- A submission of several sites is several work items. Its two submission
+  emails are sent once, for the first item by application reference, list every
+  site (`site_details`) and are recorded on every item of the submission.
+- Valid from and valid to: an approved add, new or update ORS shows its
+  effective date as valid from and 31 December of its accreditation year as
+  valid to; a withdrawal shows its effective date (the last day the ORS is
+  accredited) as valid to. Only the email says so: nothing stores that end date.
+- The templates are the ones in the Notify folders "Operator- ORS" and
+  "Regulator-ORS", keyed in `Notify:Templates` with a switch each in
+  `Notify:TriggersEnabled`. They ship switched **off**: turn each on per
+  environment once `NotifyLiveTemplateContractTests` passes against the live
+  template, because Notify rejects a send with a missing or a surplus
+  placeholder. `NotifyTemplateContract` holds the placeholder names the hook
+  sends.
+- `portal_link` is `OPERATOR_SERVICE_BASE_URL`; `work_item_link` is built from
+  `CASE_MANAGEMENT_BASE_URL`.
+- Every notification entry carries `templateKey`, `templateId`, `reference`,
+  `recipientRole` (`operator` or `regulator`), `lifecycleEvent` and `status`
+  (`accepted`, `failed` or `skipped`). A sent one adds `recipient`,
+  `providerMessageId`, `emailSubject` and `emailBody` (Notify's rendering of the
+  email); a failed one adds `errorMessage` or `reason`.
 
 ## Seeding
 

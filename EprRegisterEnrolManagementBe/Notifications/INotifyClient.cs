@@ -41,11 +41,21 @@ public interface INotifyClient
 public sealed record NotifySendResult(
     bool IsSuccess,
     string? ProviderMessageId,
-    string? ErrorMessage
+    string? ErrorMessage,
+    string? Subject = null,
+    string? Body = null
 )
 {
-    public static NotifySendResult Success(string? providerMessageId) =>
-        new(true, providerMessageId, null);
+    /// <summary>
+    /// RA-658: <paramref name="subject"/> and <paramref name="body"/> are the
+    /// rendered email Notify returns, kept so the audit entry can show what was
+    /// sent. They are null where nothing was rendered (the no-op client).
+    /// </summary>
+    public static NotifySendResult Success(
+        string? providerMessageId,
+        string? subject = null,
+        string? body = null
+    ) => new(true, providerMessageId, null, subject, body);
 
     public static NotifySendResult Failure(string errorMessage) => new(false, null, errorMessage);
 }

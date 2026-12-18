@@ -89,7 +89,12 @@ public sealed class UpdateOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
         Assert.Equal("submitted", untouched!.StateId);
         Assert.Null(untouched.SlaClock);
         Assert.False(untouched.Payload.Contains("paymentDate"));
-        Assert.DoesNotContain(untouched.AuditLog, a => a.Action != "work-item-submitted");
+        // The emails sent when it was submitted (RA-658) are recorded too; the
+        // refused request adds nothing.
+        Assert.DoesNotContain(
+            untouched.AuditLog,
+            a => a.Action != "work-item-submitted" && !a.Action.StartsWith("notification-", StringComparison.Ordinal)
+        );
     }
 
     // Any date sent is refused as not taken, before it is parsed, so the code

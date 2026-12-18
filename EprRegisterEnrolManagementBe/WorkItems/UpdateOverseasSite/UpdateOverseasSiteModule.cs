@@ -30,6 +30,8 @@ internal sealed class UpdateOverseasSiteModule : IWorkItemModule
     public void RegisterServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddStandardLifecycle<UpdateOverseasSiteLifecycleStrategy>();
+        // RA-658: in-year change emails (a no-op unless Notify is enabled).
+        services.AddInYearChangeNotifications(configuration);
         services.AddSingleton<IWorkItemMigration, UpdateOverseasSiteQuerySnapshotMigration>();
         // RA-884 (v3): registered last, so it sets the final version.
         services.AddSingleton<IWorkItemMigration, UpdateOverseasSiteQueryDeterminationSnapshotMigration>();

@@ -167,6 +167,142 @@ internal static class NotifyTemplateContract
                 "reference",
                 "work_item_link"
             ),
+
+            // RA-658: the in-year ORS change emails. The placeholder names are the
+            // recommended fixed names awaiting the product owner's confirmation (the
+            // Notify templates still carry the older spellings). Exact sets: Notify 400s
+            // on a surplus placeholder as readily as a missing one.
+            ["InYearSubmitted"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "date",
+                "regulator_name",
+                "regulator_email",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "site_details"
+            ),
+            ["InYearQueried"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "queried_date",
+                "regulator_name",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "portal_link",
+                "regulator_email"
+            ),
+            ["InYearDulyMade"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "submission_date",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "site_name",
+                "site_address",
+                "material",
+                "regulator_name",
+                "regulator_email"
+            ),
+            ["InYearSlaExtended"] = Set(
+                "organisation_name",
+                "contactName",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "sla_deadline"
+            ),
+            ["InYearApproved"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "material",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "decision_date",
+                "portal_link",
+                "site_name",
+                "site_id",
+                "site_address",
+                "country",
+                "valid_from",
+                "valid_to",
+                "regulator_email"
+            ),
+            ["InYearRefused"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "site_name",
+                "site_address",
+                "material",
+                "portal_link",
+                "regulator_name",
+                "regulator_email"
+            ),
+            ["InYearWithdrawn"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "site_name",
+                "site_address",
+                "material",
+                "valid_to",
+                "regulator_email",
+                "regulator_name"
+            ),
+            ["InYearRegulatorSubmission"] = Set(
+                "organisation_name",
+                "application_type",
+                "year",
+                "date",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "site_details",
+                "work_item_link"
+            ),
+            ["InYearQueryResponse"] = Set(
+                "organisation_name",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "work_item_link"
+            ),
+            ["InYearOfficerAssignment"] = Set(
+                "organisation_name",
+                "application_type",
+                "year",
+                "assignment_event",
+                "changed_by",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "work_item_link"
+            ),
         };
 
     /// <summary>
@@ -205,6 +341,16 @@ internal static class NotifyTemplateContract
             ["ApplicationWithdrawn"] = RequiredPlaceholders["ApplicationWithdrawn"],
             ["OfficerAssignment"] = RequiredPlaceholders["OfficerAssignment"],
             ["QueryResponse"] = RequiredPlaceholders["QueryResponse"],
+            ["InYearSubmitted"] = RequiredPlaceholders["InYearSubmitted"],
+            ["InYearQueried"] = RequiredPlaceholders["InYearQueried"],
+            ["InYearDulyMade"] = RequiredPlaceholders["InYearDulyMade"],
+            ["InYearSlaExtended"] = RequiredPlaceholders["InYearSlaExtended"],
+            ["InYearApproved"] = RequiredPlaceholders["InYearApproved"],
+            ["InYearRefused"] = RequiredPlaceholders["InYearRefused"],
+            ["InYearWithdrawn"] = RequiredPlaceholders["InYearWithdrawn"],
+            ["InYearRegulatorSubmission"] = RequiredPlaceholders["InYearRegulatorSubmission"],
+            ["InYearQueryResponse"] = RequiredPlaceholders["InYearQueryResponse"],
+            ["InYearOfficerAssignment"] = RequiredPlaceholders["InYearOfficerAssignment"],
         };
 
     private static IReadOnlySet<string> Set(params string[] keys) =>
