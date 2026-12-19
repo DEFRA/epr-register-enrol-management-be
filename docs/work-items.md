@@ -500,8 +500,9 @@ type is configured. Every setting is code, not runtime data:
   accepts a queried item whose origin is `submitted`: the self-loop
   `duly-make-during-query` (`queried` → `queried`, the query stays open)
   stamps the payment date and starts the SLA clock as `duly-make` does, and
-  sends the DulyMade email (re-accreditation). The operator's later response
-  then resumes via `resume-during-duly-made` (`StandardQueriedOrigin.EffectiveQueryActionId`).
+  sends the DulyMade email (re-accreditation) or `InYearDulyMade` (the four
+  in-year ORS types). The operator's later response then resumes via
+  `resume-during-duly-made` (`StandardQueriedOrigin.EffectiveQueryActionId`).
   `POST .../decision` accepts a queried item whose origin is past duly making
   (otherwise 409). The type's step 1 write closes the query and records the
   determination in one write: `close-query-for-determination` ("Query closed
@@ -1297,7 +1298,7 @@ has no emails, so the hook acts on the four ORS type ids only.
 | Submitted | `InYearRegulatorSubmission` | the nation's regulator mailbox |
 | `query-during-*` | `InYearQueried` | the submitter |
 | `resume-during-*` | `InYearQueryResponse` | the regulator mailbox |
-| `duly-make` | `InYearDulyMade` | the submitter |
+| `duly-make`, `duly-make-during-query` | `InYearDulyMade` | the submitter |
 | `sla-extend` | `InYearSlaExtended` | the submitter |
 | `confirm-contact-approved`, add, new or update ORS | `InYearApproved` | the submitter |
 | `confirm-contact-approved`, withdraw ORS | `InYearWithdrawn` (instead of the approval) | the submitter |
