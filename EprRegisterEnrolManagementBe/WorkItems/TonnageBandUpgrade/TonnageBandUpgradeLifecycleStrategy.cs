@@ -12,7 +12,8 @@ namespace EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
 ///   applies the new band when contact is confirmed (Granted).</item>
 ///   <item>Minting: none (<see cref="StandardDeterminationWrites"/>).</item>
 ///   <item>Notifications: the post-commit status push only
-///   (<see cref="StandardStatusPushHook"/>); no GOV.UK Notify email (RA-840).</item>
+///   (<see cref="StandardStatusPushHook"/>) and the GOV.UK Notify emails
+///   (<see cref="TonnageBandUpgradeNotificationHook"/>, RA-840).</item>
 ///   <item>Charge source: the request's own top-level <c>chargePence</c>
 ///   (there is no site), so duly making takes a payment date, or a card
 ///   payment's, as add-ORS does.</item>

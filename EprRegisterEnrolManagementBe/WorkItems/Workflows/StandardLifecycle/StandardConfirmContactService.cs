@@ -142,6 +142,7 @@ internal sealed class StandardConfirmContactService(
         var appliedAt = _timeProvider.GetUtcNow();
         // Read before the push, which carries it: the write commits only if the item still holds it.
         var stampedEffectiveDate = StandardEffectiveDate.ReadStamped(workItem);
+        var automaticEffectiveDate = strategy!.AutomaticEffectiveDate(workItem, step.Outcome, appliedAt);
         var delivery = await decisionPush.PushAsync(
             workItem,
             template,
@@ -150,7 +151,7 @@ internal sealed class StandardConfirmContactService(
             new StandardDecisionPush.PushDetails(
                 StandardWorkflow.ConfirmContactDisplayName,
                 appliedAt.UtcDateTime,
-                stampedEffectiveDate ?? strategy.AutomaticEffectiveDate(workItem, step.Outcome, appliedAt)
+                stampedEffectiveDate ?? automaticEffectiveDate
             ),
             user,
             cancellationToken
@@ -171,6 +172,7 @@ internal sealed class StandardConfirmContactService(
                     user,
                     appliedAt,
                     stampedEffectiveDate,
+                    stampedEffectiveDate is null ? automaticEffectiveDate : null,
                     delivery.Result.InterimSiteNumbers,
                     cancellationToken
                 )

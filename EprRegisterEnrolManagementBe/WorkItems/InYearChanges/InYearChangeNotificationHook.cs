@@ -77,7 +77,8 @@ internal static class InYearNotificationTemplates
 /// other event is per work item.
 ///
 /// It acts only on the four ORS change types. The tonnage band upgrade is also
-/// an in-year change but has no site and no emails yet.
+/// an in-year change but has no site; its emails are sent by
+/// <c>TonnageBandUpgradeNotificationHook</c> (RA-840).
 /// </summary>
 // The strategies are looked up when a decision email is built, not injected: the
 // strategies take services that take every post-action hook, this one included,
@@ -352,11 +353,6 @@ internal sealed class InYearChangeNotificationHook(
         );
     }
 
-    /// <summary>
-    /// The email as the sender takes it. A blank <paramref name="reference"/>
-    /// is a data defect: sending the internal id instead would show the reader
-    /// something they cannot quote back to us, so the email is not sent.
-    /// </summary>
     private WorkItemNotification Notification(
         WorkItem workItem,
         string templateKey,
@@ -365,34 +361,18 @@ internal sealed class InYearChangeNotificationHook(
         string? reference,
         IReadOnlyList<Guid>? alsoRecordOn,
         Func<Dictionary<string, string>> build
-    )
-    {
-        var payload = new InYearNotificationPayload(workItem.Payload);
-        var toOperator = recipientRole == NotificationRecipientRoles.Operator;
-        var nation = payload.NationText.Length > 0 ? payload.NationText : null;
-        return new WorkItemNotification(
-            workItem.Id,
+    ) =>
+        InYearWorkItemNotifications.Build(
+            workItem,
             templateKey,
             s_descriptions[templateKey],
             lifecycleEvent,
             recipientRole,
-            string.IsNullOrWhiteSpace(reference) ? null : reference,
-            Region: nation,
-            MissingRecipientReason: toOperator ? "missing-operator-email" : "missing-regulator-mailbox",
-            ResolveRecipient: toOperator ? () => payload.SubmitterEmail : () => RegulatorMailbox(payload),
-            BuildPersonalisation: () =>
-            {
-                if (string.IsNullOrWhiteSpace(reference))
-                {
-                    throw new NotificationNotSentException("payload has no applicationReference");
-                }
-
-                return build();
-            },
-            ExtraDetails: new Dictionary<string, string?> { ["nation"] = nation },
-            AlsoRecordOn: alsoRecordOn
+            reference,
+            alsoRecordOn,
+            build,
+            RegulatorMailbox
         );
-    }
 
     private string? RegulatorMailbox(InYearNotificationPayload payload) =>
         settings.RegulatorMailbox(payload.Nation);

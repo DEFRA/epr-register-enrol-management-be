@@ -60,12 +60,15 @@ internal interface IStandardDeterminationSteps
     /// holds it. <paramref name="interimSiteNumbers"/> are the numbers the operator journey's grant gave the
     /// interim sites the item adds (<see cref="Integrations.OperatorBackend.OperatorBackendPushResult.InterimSiteNumbers"/>),
     /// empty when it numbered none.
+    /// <paramref name="approvalDate"/> is the date an approval takes effect when the type takes none from the
+    /// caseworker (RA-840), recorded on the <c>applicant-contacted</c> entry; null otherwise.
     /// </summary>
     Task<WorkItemActionResult> ApproveAsync(
         Guid workItemId,
         ClaimsPrincipal user,
         DateTimeOffset appliedAt,
         DateOnly? pushedEffectiveDate,
+        DateOnly? approvalDate,
         IReadOnlyDictionary<Guid, string> interimSiteNumbers,
         CancellationToken cancellationToken
     );
