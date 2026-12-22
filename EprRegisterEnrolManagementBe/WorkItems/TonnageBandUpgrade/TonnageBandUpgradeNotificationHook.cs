@@ -143,7 +143,7 @@ internal sealed class TonnageBandUpgradeNotificationHook(
                     TonnageNotificationTemplates.SlaExtended,
                     actionId,
                     NotificationRecipientRoles.Operator,
-                    reference => SlaExtended(workItem, payload, reference),
+                    reference => InYearWorkItemNotifications.SlaExtended(workItem, payload, reference),
                     user,
                     cancellationToken
                 );
@@ -206,7 +206,7 @@ internal sealed class TonnageBandUpgradeNotificationHook(
             NotificationRecipientRoles.Regulator,
             reference =>
             {
-                var personalisation = RegulatorBase(workItem, payload, reference);
+                var personalisation = InYearWorkItemNotifications.RegulatorBase(payload, reference, settings.WorkItemLink(workItem.Id));
                 personalisation[ApplicationTypeKey] = TypeName;
                 personalisation["year"] = Year(payload);
                 personalisation["assignment_event"] = assignmentEvent;
@@ -238,10 +238,8 @@ internal sealed class TonnageBandUpgradeNotificationHook(
         return sender.SendAsync(
             InYearWorkItemNotifications.Build(
                 workItem,
-                templateKey,
-                s_descriptions[templateKey],
+                new InYearWorkItemNotifications.InYearEmail(templateKey, s_descriptions[templateKey], recipientRole),
                 lifecycleEvent,
-                recipientRole,
                 reference,
                 alsoRecordOn: null,
                 () => personalise(reference!),
@@ -259,31 +257,6 @@ internal sealed class TonnageBandUpgradeNotificationHook(
     // ---- missing placeholder and a surplus one alike: each returns exactly
     // ---- the placeholders of its template (NotifyTemplateContract).
 
-    private static Dictionary<string, string> OperatorBase(InYearNotificationPayload payload, string reference) =>
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["organisation_name"] = payload.OrganisationName,
-            ["contactName"] = payload.ContactName,
-            ["reference"] = reference,
-            ["registration_number"] = payload.RegistrationNumber,
-            ["accreditation_number"] = payload.AccreditationNumber,
-        };
-
-    private Dictionary<string, string> RegulatorBase(
-        WorkItem workItem,
-        InYearNotificationPayload payload,
-        string reference
-    ) =>
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["organisation_name"] = payload.OrganisationName,
-            ["reference"] = reference,
-            ["registration_number"] = payload.RegistrationNumber,
-            ["accreditation_number"] = payload.AccreditationNumber,
-            [MaterialKey] = payload.Material,
-            ["work_item_link"] = settings.WorkItemLink(workItem.Id),
-        };
-
     private static string Year(InYearNotificationPayload payload) =>
         payload.AccreditationYear?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
 
@@ -295,7 +268,7 @@ internal sealed class TonnageBandUpgradeNotificationHook(
 
     private Dictionary<string, string> OperatorSubmission(InYearNotificationPayload payload, string reference)
     {
-        var personalisation = OperatorBase(payload, reference);
+        var personalisation = InYearWorkItemNotifications.OperatorBase(payload, reference);
         personalisation[ApplicationTypeKey] = TypeName;
         personalisation["year"] = Year(payload);
         personalisation["date"] = Today();
@@ -314,7 +287,7 @@ internal sealed class TonnageBandUpgradeNotificationHook(
         string reference
     )
     {
-        var personalisation = RegulatorBase(workItem, payload, reference);
+        var personalisation = InYearWorkItemNotifications.RegulatorBase(payload, reference, settings.WorkItemLink(workItem.Id));
         personalisation[ApplicationTypeKey] = TypeName;
         personalisation["year"] = Year(payload);
         personalisation["date"] = Today();
@@ -323,7 +296,7 @@ internal sealed class TonnageBandUpgradeNotificationHook(
 
     private Dictionary<string, string> DulyMade(WorkItem workItem, InYearNotificationPayload payload, string reference)
     {
-        var personalisation = OperatorBase(payload, reference);
+        var personalisation = InYearWorkItemNotifications.OperatorBase(payload, reference);
         personalisation[ApplicationTypeKey] = TypeName;
         personalisation["year"] = Year(payload);
         personalisation["submission_date"] = InYearValidity.Format(UkCalendar.DateOf(workItem.SubmittedAt));
@@ -333,28 +306,10 @@ internal sealed class TonnageBandUpgradeNotificationHook(
         return personalisation;
     }
 
-    private static Dictionary<string, string> SlaExtended(
-        WorkItem workItem,
-        InYearNotificationPayload payload,
-        string reference
-    )
-    {
-        // The new deadline is the point of the email: without one there is
-        // nothing to tell the operator.
-        if (WorkItemEndpoints.ComputeSlaDueDate(workItem.SlaClock) is not { } dueAt)
-        {
-            throw new NotificationNotSentException("the work item has no SLA deadline");
-        }
-
-        var personalisation = OperatorBase(payload, reference);
-        personalisation["sla_deadline"] = InYearValidity.Format(UkCalendar.DateOf(dueAt));
-        return personalisation;
-    }
-
     /// <summary>The approval and the refusal email carry the same placeholders.</summary>
     private Dictionary<string, string> Decision(InYearNotificationPayload payload, string reference)
     {
-        var personalisation = OperatorBase(payload, reference);
+        var personalisation = InYearWorkItemNotifications.OperatorBase(payload, reference);
         personalisation[ApplicationTypeKey] = TypeName;
         personalisation["year"] = Year(payload);
         personalisation[MaterialKey] = payload.Material;

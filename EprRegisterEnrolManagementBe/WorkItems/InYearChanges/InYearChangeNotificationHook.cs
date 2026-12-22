@@ -199,7 +199,7 @@ internal sealed class InYearChangeNotificationHook(
                 InYearNotificationTemplates.QueryResponse,
                 actionId,
                 NotificationRecipientRoles.Regulator,
-                reference => RegulatorBase(workItem, payload, reference),
+                reference => InYearWorkItemNotifications.RegulatorBase(payload, reference, WorkItemLink(workItem.Id)),
                 user,
                 cancellationToken
             );
@@ -242,7 +242,7 @@ internal sealed class InYearChangeNotificationHook(
                     InYearNotificationTemplates.SlaExtended,
                     actionId,
                     NotificationRecipientRoles.Operator,
-                    reference => SlaExtended(workItem, payload, reference),
+                    reference => InYearWorkItemNotifications.SlaExtended(workItem, payload, reference),
                     user,
                     cancellationToken
                 );
@@ -310,7 +310,7 @@ internal sealed class InYearChangeNotificationHook(
             NotificationRecipientRoles.Regulator,
             reference =>
             {
-                var personalisation = RegulatorBase(workItem, payload, reference);
+                var personalisation = InYearWorkItemNotifications.RegulatorBase(payload, reference, WorkItemLink(workItem.Id));
                 personalisation[ApplicationTypeKey] = TypeName(workItem);
                 personalisation["year"] = Year(payload);
                 personalisation["assignment_event"] = assignmentEvent;
@@ -364,10 +364,8 @@ internal sealed class InYearChangeNotificationHook(
     ) =>
         InYearWorkItemNotifications.Build(
             workItem,
-            templateKey,
-            s_descriptions[templateKey],
+            new InYearWorkItemNotifications.InYearEmail(templateKey, s_descriptions[templateKey], recipientRole),
             lifecycleEvent,
-            recipientRole,
             reference,
             alsoRecordOn,
             build,
@@ -414,31 +412,6 @@ internal sealed class InYearChangeNotificationHook(
     // ---- missing placeholder and a surplus one alike: each returns exactly
     // ---- the placeholders of its template (NotifyTemplateContract).
 
-    private static Dictionary<string, string> OperatorBase(InYearNotificationPayload payload, string reference) =>
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["organisation_name"] = payload.OrganisationName,
-            ["contactName"] = payload.ContactName,
-            ["reference"] = reference,
-            ["registration_number"] = payload.RegistrationNumber,
-            ["accreditation_number"] = payload.AccreditationNumber,
-        };
-
-    private Dictionary<string, string> RegulatorBase(
-        WorkItem workItem,
-        InYearNotificationPayload payload,
-        string reference
-    ) =>
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["organisation_name"] = payload.OrganisationName,
-            ["reference"] = reference,
-            ["registration_number"] = payload.RegistrationNumber,
-            ["accreditation_number"] = payload.AccreditationNumber,
-            [MaterialKey] = payload.Material,
-            ["work_item_link"] = WorkItemLink(workItem.Id),
-        };
-
     private static string Year(InYearNotificationPayload payload) =>
         payload.AccreditationYear?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
 
@@ -460,7 +433,7 @@ internal sealed class InYearChangeNotificationHook(
         IReadOnlyList<WorkItem> items
     )
     {
-        var personalisation = OperatorBase(payload, reference);
+        var personalisation = InYearWorkItemNotifications.OperatorBase(payload, reference);
         personalisation[ApplicationTypeKey] = ApplicationTypes(items);
         personalisation["year"] = Year(payload);
         personalisation["date"] = Today();
@@ -478,7 +451,7 @@ internal sealed class InYearChangeNotificationHook(
         IReadOnlyList<WorkItem> items
     )
     {
-        var personalisation = RegulatorBase(workItem, payload, reference);
+        var personalisation = InYearWorkItemNotifications.RegulatorBase(payload, reference, WorkItemLink(workItem.Id));
         personalisation[ApplicationTypeKey] = ApplicationTypes(items);
         personalisation["year"] = Year(payload);
         personalisation["date"] = Today();
@@ -503,7 +476,7 @@ internal sealed class InYearChangeNotificationHook(
             throw new NotificationNotSentException(reason);
         }
 
-        var personalisation = OperatorBase(payload, reference);
+        var personalisation = InYearWorkItemNotifications.OperatorBase(payload, reference);
         personalisation[ApplicationTypeKey] = TypeName(workItem);
         personalisation["year"] = Year(payload);
         personalisation["queried_date"] = InYearValidity.Format(UkCalendar.DateOf(raisedAt));
@@ -515,7 +488,7 @@ internal sealed class InYearChangeNotificationHook(
 
     private Dictionary<string, string> DulyMade(WorkItem workItem, InYearNotificationPayload payload, string reference)
     {
-        var personalisation = OperatorBase(payload, reference);
+        var personalisation = InYearWorkItemNotifications.OperatorBase(payload, reference);
         personalisation[ApplicationTypeKey] = TypeName(workItem);
         personalisation["year"] = Year(payload);
         personalisation["submission_date"] = InYearValidity.Format(UkCalendar.DateOf(workItem.SubmittedAt));
@@ -524,24 +497,6 @@ internal sealed class InYearChangeNotificationHook(
         personalisation[MaterialKey] = payload.Material;
         personalisation[RegulatorNameKey] = RegulatorName(payload);
         personalisation[RegulatorEmailKey] = RegulatorEmail(payload);
-        return personalisation;
-    }
-
-    private static Dictionary<string, string> SlaExtended(
-        WorkItem workItem,
-        InYearNotificationPayload payload,
-        string reference
-    )
-    {
-        // The new deadline is the point of the email: without one there is
-        // nothing to tell the operator.
-        if (WorkItemEndpoints.ComputeSlaDueDate(workItem.SlaClock) is not { } dueAt)
-        {
-            throw new NotificationNotSentException("the work item has no SLA deadline");
-        }
-
-        var personalisation = OperatorBase(payload, reference);
-        personalisation["sla_deadline"] = InYearValidity.Format(UkCalendar.DateOf(dueAt));
         return personalisation;
     }
 
@@ -554,7 +509,7 @@ internal sealed class InYearChangeNotificationHook(
     {
         var now = _timeProvider.GetUtcNow();
         var (validFrom, validTo) = InYearValidity.Of(workItem, payload, services.GetRequiredService<StandardLifecycleStrategies>().Find(workItem.TypeId), now);
-        var personalisation = OperatorBase(payload, reference);
+        var personalisation = InYearWorkItemNotifications.OperatorBase(payload, reference);
         personalisation[ApplicationTypeKey] = TypeName(workItem);
         personalisation["year"] = Year(payload);
         personalisation["site_name"] = payload.SiteName;
@@ -578,7 +533,7 @@ internal sealed class InYearChangeNotificationHook(
 
     private Dictionary<string, string> Refused(WorkItem workItem, InYearNotificationPayload payload, string reference)
     {
-        var personalisation = OperatorBase(payload, reference);
+        var personalisation = InYearWorkItemNotifications.OperatorBase(payload, reference);
         personalisation[ApplicationTypeKey] = TypeName(workItem);
         personalisation["year"] = Year(payload);
         personalisation["site_name"] = payload.SiteName;

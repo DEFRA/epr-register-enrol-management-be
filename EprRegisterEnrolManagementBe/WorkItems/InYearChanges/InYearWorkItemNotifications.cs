@@ -9,6 +9,52 @@ namespace EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 /// </summary>
 internal static class InYearWorkItemNotifications
 {
+    /// <summary>Which email goes to whom: its template key, audit description and recipient role.</summary>
+    internal readonly record struct InYearEmail(string TemplateKey, string Description, string RecipientRole);
+
+    internal static Dictionary<string, string> OperatorBase(InYearNotificationPayload payload, string reference) =>
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["organisation_name"] = payload.OrganisationName,
+            ["contactName"] = payload.ContactName,
+            ["reference"] = reference,
+            ["registration_number"] = payload.RegistrationNumber,
+            ["accreditation_number"] = payload.AccreditationNumber,
+        };
+
+    internal static Dictionary<string, string> RegulatorBase(
+        InYearNotificationPayload payload,
+        string reference,
+        string workItemLink
+    ) =>
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["organisation_name"] = payload.OrganisationName,
+            ["reference"] = reference,
+            ["registration_number"] = payload.RegistrationNumber,
+            ["accreditation_number"] = payload.AccreditationNumber,
+            ["material"] = payload.Material,
+            ["work_item_link"] = workItemLink,
+        };
+
+    internal static Dictionary<string, string> SlaExtended(
+        WorkItem workItem,
+        InYearNotificationPayload payload,
+        string reference
+    )
+    {
+        // The new deadline is the point of the email: without one there is
+        // nothing to tell the operator.
+        if (WorkItemEndpoints.ComputeSlaDueDate(workItem.SlaClock) is not { } dueAt)
+        {
+            throw new NotificationNotSentException("the work item has no SLA deadline");
+        }
+
+        var personalisation = OperatorBase(payload, reference);
+        personalisation["sla_deadline"] = InYearValidity.Format(UkCalendar.DateOf(dueAt));
+        return personalisation;
+    }
+
     /// <summary>
     /// The email as <see cref="WorkItemNotificationSender"/> takes it. A blank
     /// <paramref name="reference"/> is a data defect: sending the internal id
@@ -18,10 +64,8 @@ internal static class InYearWorkItemNotifications
     /// <param name="regulatorMailbox">The regulator's shared mailbox for the item's nation, or null when none is set.</param>
     internal static WorkItemNotification Build(
         WorkItem workItem,
-        string templateKey,
-        string description,
+        InYearEmail email,
         string lifecycleEvent,
-        string recipientRole,
         string? reference,
         IReadOnlyList<Guid>? alsoRecordOn,
         Func<Dictionary<string, string>> build,
@@ -29,6 +73,7 @@ internal static class InYearWorkItemNotifications
     )
     {
         var payload = new InYearNotificationPayload(workItem.Payload);
+        var (templateKey, description, recipientRole) = email;
         var toOperator = recipientRole == NotificationRecipientRoles.Operator;
         var nation = payload.NationText.Length > 0 ? payload.NationText : null;
         return new WorkItemNotification(
