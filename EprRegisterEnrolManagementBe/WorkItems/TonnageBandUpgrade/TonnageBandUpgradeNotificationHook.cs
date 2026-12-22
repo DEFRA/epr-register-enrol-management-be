@@ -221,7 +221,7 @@ internal sealed class TonnageBandUpgradeNotificationHook(
     private static bool IsTonnageUpgrade(WorkItem workItem) =>
         string.Equals(workItem.TypeId, TonnageBandUpgradeType.Id, StringComparison.OrdinalIgnoreCase);
 
-    private static string TypeName => new TonnageBandUpgradeType().DisplayName;
+    private static readonly string TypeName = new TonnageBandUpgradeType().DisplayName;
 
     private Task SendAsync(
         WorkItem workItem,
