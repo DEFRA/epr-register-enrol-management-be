@@ -136,8 +136,19 @@ internal static class AddOverseasSiteResumeRules
 
     public const string ConditionsOfExport = "conditionsOfExport";
 
-    /// <summary>The Basel/OECD code slots an ORS has (<c>code1</c> to <c>code3</c>).</summary>
-    public const int MaxBaselCodes = 3;
+    /// <summary>
+    /// RA-935: the slots an ORS holds its Basel/OECD codes in, in order (management-fe reads them there).
+    /// <see cref="AddOverseasSiteResumeValidator.AddedOrsAnswerInvalidMessage"/> spells their count out ("one to
+    /// three"); a validator test pins the two together.
+    /// </summary>
+    public static readonly IReadOnlyList<string> BaselCodeSlots = ["code1", "code2", "code3"];
+
+    /// <summary>The most Basel/OECD codes an ORS can hold: one per <see cref="BaselCodeSlots"/> slot.</summary>
+    public static int MaxBaselCodes => BaselCodeSlots.Count;
+
+    /// <summary>The codes in a comma-joined value, in order; an empty entry (a stray comma) is dropped.</summary>
+    public static string[] SplitCodes(string? value) =>
+        (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>The longest value accepted for any field.</summary>
     public const int MaxValueLength = 4000;
@@ -268,16 +279,18 @@ internal static class AddOverseasSiteResumeValidator
     private static bool IsValidAddedOrsAnswer(string field, string? value) =>
         field switch
         {
-            AddOverseasSiteResumeRules.BaselCodes => SplitCodes(value) is { Length: > 0 and <= AddOverseasSiteResumeRules.MaxBaselCodes },
-            AddOverseasSiteResumeRules.OperationCodes => SplitCodes(value) is { Length: > 0 },
+            AddOverseasSiteResumeRules.BaselCodes => WellFormedCodes(value) is { Length: > 0 } codes
+                && codes.Length <= AddOverseasSiteResumeRules.MaxBaselCodes,
+            AddOverseasSiteResumeRules.OperationCodes => WellFormedCodes(value) is { Length: > 0 },
             AddOverseasSiteResumeRules.ConditionsOfExport => value is "true" or "false",
             _ => true,
         };
 
-    private static string[]? SplitCodes(string? value)
+    // The codes, or null when one is blank or a stray comma was dropped (the codes no longer join back to the value).
+    private static string[]? WellFormedCodes(string? value)
     {
-        var codes = (value ?? string.Empty).Split(',');
-        return codes.Any(string.IsNullOrWhiteSpace) ? null : codes;
+        var codes = AddOverseasSiteResumeRules.SplitCodes(value);
+        return codes.Any(string.IsNullOrWhiteSpace) || string.Join(',', codes) != value ? null : codes;
     }
 
     private static string? ValidateInterimSites(IReadOnlyList<AddOverseasSiteInterimSiteChange> interimSites)
@@ -788,11 +801,6 @@ internal sealed class AddOverseasSiteResumeService(
         return applied;
     }
 
-    private const string OperationCodesField = AddOverseasSiteResumeRules.OperationCodes;
-
-    // RA-935: an ORS holds its Basel/OECD codes in slots code1 to code3, management-fe reads them there.
-    private static readonly string[] s_baselCodeSlots = ["code1", "code2", "code3"];
-
     /// <summary>
     /// A field's value as a response carries it. The wire key (and the audit/latest-response key) stays as the
     /// operator backend sends it; the payload holds some fields under another key or shape (see <see cref="Write"/>).
@@ -801,7 +809,7 @@ internal sealed class AddOverseasSiteResumeService(
     {
         switch (field)
         {
-            case OperationCodesField:
+            case AddOverseasSiteResumeRules.OperationCodes:
                 return ReadCodes(target);
             case AddOverseasSiteResumeRules.BaselCodes:
                 return ReadBaselCodes(target);
@@ -820,21 +828,21 @@ internal sealed class AddOverseasSiteResumeService(
         {
             // RA-856 AC02B: an interim site's recycling operations are sent as one comma-joined value but held as a
             // list; RA-935: an ORS's too.
-            case OperationCodesField:
-                target[field] = SplitToArray(value);
+            case AddOverseasSiteResumeRules.OperationCodes:
+                target[field] = new BsonArray(AddOverseasSiteResumeRules.SplitCodes(value).Select(c => (BsonValue)c));
                 return;
             // RA-935: the codes fill the slots in order; a slot left over is cleared, so none of the old codes remain.
             case AddOverseasSiteResumeRules.BaselCodes:
-                var codes = (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries);
-                for (var i = 0; i < s_baselCodeSlots.Length; i++)
+                var codes = AddOverseasSiteResumeRules.SplitCodes(value);
+                for (var i = 0; i < AddOverseasSiteResumeRules.BaselCodeSlots.Count; i++)
                 {
                     if (i < codes.Length)
                     {
-                        target[s_baselCodeSlots[i]] = codes[i];
+                        target[AddOverseasSiteResumeRules.BaselCodeSlots[i]] = codes[i];
                     }
                     else
                     {
-                        target.Remove(s_baselCodeSlots[i]);
+                        target.Remove(AddOverseasSiteResumeRules.BaselCodeSlots[i]);
                     }
                 }
 
@@ -855,13 +863,12 @@ internal sealed class AddOverseasSiteResumeService(
         }
     }
 
-    private static BsonArray SplitToArray(string? value) =>
-        new((value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(c => (BsonValue)c));
-
     // RA-935: the ORS's Basel/OECD codes comma-joined in slot order (null when it holds none).
     private static string? ReadBaselCodes(BsonDocument document)
     {
-        var codes = s_baselCodeSlots.Select(slot => ReadString(document, slot)).Where(c => !string.IsNullOrWhiteSpace(c));
+        var codes = AddOverseasSiteResumeRules
+            .BaselCodeSlots.Select(slot => ReadString(document, slot))
+            .Where(c => !string.IsNullOrWhiteSpace(c));
         var joined = string.Join(',', codes);
         return joined.Length > 0 ? joined : null;
     }
@@ -869,7 +876,7 @@ internal sealed class AddOverseasSiteResumeService(
     // A site's operation codes as the comma-joined, sorted value a response carries (null when it holds none: RA-935,
     // an empty list too, as an ORS imported without them holds).
     private static string? ReadCodes(BsonDocument document) =>
-        document.TryGetValue(OperationCodesField, out var codes) && codes is BsonArray { Count: > 0 } list
+        document.TryGetValue(AddOverseasSiteResumeRules.OperationCodes, out var codes) && codes is BsonArray { Count: > 0 } list
             ? string.Join(',', list.Where(c => c.IsString).Select(c => c.AsString).Order(StringComparer.Ordinal))
             : null;
 

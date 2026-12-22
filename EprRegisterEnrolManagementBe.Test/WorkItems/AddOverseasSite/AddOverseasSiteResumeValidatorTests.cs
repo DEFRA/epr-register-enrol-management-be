@@ -208,6 +208,18 @@ public sealed class AddOverseasSiteResumeValidatorTests
             AddOverseasSiteResumeValidator.Validate(Request(site: new() { [field] = value }), acceptsAddedOrsAnswers: true)
         );
 
+    // RA-935: the message spells the Basel slot count out, so a change to the slots must change it too.
+    [Fact]
+    public void The_added_ORS_answer_message_states_the_Basel_slot_count()
+    {
+        Assert.Equal(3, AddOverseasSiteResumeRules.MaxBaselCodes);
+        Assert.StartsWith(
+            "site.baselCodes must be one to three codes,",
+            AddOverseasSiteResumeValidator.AddedOrsAnswerInvalidMessage,
+            StringComparison.Ordinal
+        );
+    }
+
     [Theory]
     [InlineData("country")]
     [InlineData("latitude")]

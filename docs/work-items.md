@@ -787,9 +787,10 @@ change something (a changed value, a new BES file or a removed one) and is valid
 `addressLine1`, `addressLine2`, `townOrCity`, `stateOrRegion`,
 `postcode`, `contactName`, `contactEmail`, `contactPhone` and
 `rejectedLoadsArrangements`; interim site changes to the same without
-`rejectedLoadsArrangements`. Any other key (country, coordinates, operation
-codes, `orsId`) is a `400`, so a locked field cannot be overwritten. RA-935:
-the ORS update route (`update-overseas-site`) also accepts `baselCodes` (one to
+`rejectedLoadsArrangements`. Any other key (country, coordinates, `orsId`, and
+operation codes except on the ORS update route, RA-935) is a `400`, so a locked
+field cannot be overwritten. RA-935: the ORS update route
+(`update-overseas-site`) also accepts `baselCodes` (one to
 three codes, comma-joined in order, held in `code1`..`code3`, a slot left over
 cleared), `operationCodes` (comma-joined, held as a list) and
 `conditionsOfExport` (`"true"`/`"false"`, held as a boolean), which an approved
