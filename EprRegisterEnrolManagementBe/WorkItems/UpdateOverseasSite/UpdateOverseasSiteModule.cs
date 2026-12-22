@@ -40,6 +40,11 @@ internal sealed class UpdateOverseasSiteModule : IWorkItemModule
         services.AddSingleton<IWorkItemSeeder>(new InYearChangeSeeder(UpdateOverseasSiteType.Id));
     }
 
+    // RA-935: an approved ORS's update may add the Basel codes, operations and conditions of export it holds none of.
     public void MapEndpoints(IEndpointRouteBuilder endpoints) =>
-        endpoints.MapOverseasSiteResumeFromQuery(UpdateOverseasSiteType.Id, "ResumeUpdateOverseasSiteFromQuery");
+        endpoints.MapOverseasSiteResumeFromQuery(
+            UpdateOverseasSiteType.Id,
+            "ResumeUpdateOverseasSiteFromQuery",
+            acceptsAddedOrsAnswers: true
+        );
 }

@@ -101,7 +101,10 @@ internal static class AddOverseasSiteResumeRules
         "contactPhone",
     ];
 
-    /// <summary>The ORS fields (country, coordinates, operations and the rest are locked).</summary>
+    /// <summary>
+    /// The ORS fields (country, coordinates, operations and the rest are locked; RA-935: an ORS update's route also
+    /// accepts <see cref="AddedOrsAnswerFields"/>).
+    /// </summary>
     public static readonly IReadOnlySet<string> SiteFields = new HashSet<string>(
         [.. s_interimSiteFields, "rejectedLoadsArrangements"],
         StringComparer.Ordinal
@@ -115,6 +118,26 @@ internal static class AddOverseasSiteResumeRules
         [.. s_interimSiteFields, "country", "operationCodes"],
         StringComparer.Ordinal
     );
+
+    /// <summary>
+    /// RA-935: the ORS's Basel/OECD codes (comma-joined, in order, at most <see cref="MaxBaselCodes"/>), recycling
+    /// operations (comma-joined, sorted) and conditions of export (<c>true</c> or <c>false</c>), which an approved
+    /// ORS's update may add while the ORS holds none (the operator backend decides which). Accepted only on a route
+    /// that opts in (<see cref="AddOverseasSiteEndpoints.MapOverseasSiteResumeFromQuery"/>); locked on any other.
+    /// </summary>
+    public static readonly IReadOnlySet<string> AddedOrsAnswerFields = new HashSet<string>(
+        [BaselCodes, OperationCodes, ConditionsOfExport],
+        StringComparer.Ordinal
+    );
+
+    public const string BaselCodes = "baselCodes";
+
+    public const string OperationCodes = "operationCodes";
+
+    public const string ConditionsOfExport = "conditionsOfExport";
+
+    /// <summary>The Basel/OECD code slots an ORS has (<c>code1</c> to <c>code3</c>).</summary>
+    public const int MaxBaselCodes = 3;
 
     /// <summary>The longest value accepted for any field.</summary>
     public const int MaxValueLength = 4000;
@@ -144,8 +167,15 @@ internal static class AddOverseasSiteResumeValidator
     public const string FieldTooLongMessage = "a changed value is too long";
     public const string BesFileIncompleteMessage = "each besEvidenceFiles entry needs a fileId, filename and s3Key";
     public const string RemovedBesFileIdInvalidMessage = "each removedBesFileIds entry must be a non-blank fileId";
+    public const string AddedOrsAnswerInvalidMessage =
+        "site.baselCodes must be one to three codes, site.operationCodes at least one code (each comma-joined) and site.conditionsOfExport true or false";
 
-    public static string? Validate(AddOverseasSiteResumeRequest? request)
+    /// <param name="request">The body.</param>
+    /// <param name="acceptsAddedOrsAnswers">
+    /// RA-935: whether the route accepts <see cref="AddOverseasSiteResumeRules.AddedOrsAnswerFields"/> (an ORS
+    /// update's); otherwise they are locked like any other field outside <see cref="AddOverseasSiteResumeRules.SiteFields"/>.
+    /// </param>
+    public static string? Validate(AddOverseasSiteResumeRequest? request, bool acceptsAddedOrsAnswers = false)
     {
         if (request?.ResponderContactDetails is not { } responder
             || string.IsNullOrWhiteSpace(responder.FullName)
@@ -157,10 +187,20 @@ internal static class AddOverseasSiteResumeValidator
         }
 
         var site = request.Site ?? [];
-        if (site.Keys.Any(k => !AddOverseasSiteResumeRules.SiteFields.Contains(k)))
+        if (
+            site.Keys.Any(k =>
+                !AddOverseasSiteResumeRules.SiteFields.Contains(k)
+                && !(acceptsAddedOrsAnswers && AddOverseasSiteResumeRules.AddedOrsAnswerFields.Contains(k))
+            )
+        )
         {
             // Deliberately does not echo the offending key: unvalidated client input.
             return UnknownSiteFieldMessage;
+        }
+
+        if (site.Any(kv => !IsValidAddedOrsAnswer(kv.Key, kv.Value)))
+        {
+            return AddedOrsAnswerInvalidMessage;
         }
 
         var interimSites = request.InterimSites ?? [];
@@ -222,6 +262,23 @@ internal static class AddOverseasSiteResumeValidator
         )
         && d.OperationCodes is { Count: > 0 } codes
         && codes.All(c => !string.IsNullOrWhiteSpace(c) && c.Length <= AddOverseasSiteResumeRules.MaxValueLength);
+
+    // RA-935: an added answer is a value the ORS can hold (none can be cleared: each is required); any other field is
+    // checked elsewhere. Codes are comma-joined, none blank.
+    private static bool IsValidAddedOrsAnswer(string field, string? value) =>
+        field switch
+        {
+            AddOverseasSiteResumeRules.BaselCodes => SplitCodes(value) is { Length: > 0 and <= AddOverseasSiteResumeRules.MaxBaselCodes },
+            AddOverseasSiteResumeRules.OperationCodes => SplitCodes(value) is { Length: > 0 },
+            AddOverseasSiteResumeRules.ConditionsOfExport => value is "true" or "false",
+            _ => true,
+        };
+
+    private static string[]? SplitCodes(string? value)
+    {
+        var codes = (value ?? string.Empty).Split(',');
+        return codes.Any(string.IsNullOrWhiteSpace) ? null : codes;
+    }
 
     private static string? ValidateInterimSites(IReadOnlyList<AddOverseasSiteInterimSiteChange> interimSites)
     {
@@ -718,55 +775,102 @@ internal sealed class AddOverseasSiteResumeService(
         var applied = new Dictionary<string, FieldChange>(StringComparer.Ordinal);
         foreach (var (field, value) in changes ?? [])
         {
-            // The wire key (and the audit/latest-response key) stays as the
-            // operator backend sends it; the payload uses the submitted key.
-            var payloadKey = PayloadKey(field);
-            var isCodes = string.Equals(field, OperationCodesField, StringComparison.Ordinal);
-            var previous = ReadPrevious(target, field, payloadKey, isCodes);
+            var previous = ReadPrevious(target, field);
             if (string.Equals(previous, value, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            // RA-856 AC02B: an interim site's recycling operations are sent as one comma-joined value but held as a list.
-            target[payloadKey] = ToPayloadValue(value, isCodes);
-            if (payloadKey != field)
-            {
-                target.Remove(field);
-            }
-
+            Write(target, field, value);
             applied[field] = new FieldChange(previous, value);
         }
 
         return applied;
     }
 
-    private const string OperationCodesField = "operationCodes";
+    private const string OperationCodesField = AddOverseasSiteResumeRules.OperationCodes;
 
-    private static string? ReadPrevious(BsonDocument target, string field, string payloadKey, bool isCodes)
+    // RA-935: an ORS holds its Basel/OECD codes in slots code1 to code3, management-fe reads them there.
+    private static readonly string[] s_baselCodeSlots = ["code1", "code2", "code3"];
+
+    /// <summary>
+    /// A field's value as a response carries it. The wire key (and the audit/latest-response key) stays as the
+    /// operator backend sends it; the payload holds some fields under another key or shape (see <see cref="Write"/>).
+    /// </summary>
+    private static string? ReadPrevious(BsonDocument target, string field)
     {
-        if (isCodes)
+        switch (field)
         {
-            return ReadCodes(target);
+            case OperationCodesField:
+                return ReadCodes(target);
+            case AddOverseasSiteResumeRules.BaselCodes:
+                return ReadBaselCodes(target);
+            case AddOverseasSiteResumeRules.ConditionsOfExport:
+                return target.TryGetValue(field, out var flag) && flag.IsBoolean ? (flag.AsBoolean ? "true" : "false") : null;
+            default:
+                var payloadKey = PayloadKey(field);
+                return ReadString(target, payloadKey) ?? (payloadKey == field ? null : ReadString(target, field));
         }
-
-        return ReadString(target, payloadKey) ?? (payloadKey == field ? null : ReadString(target, field));
     }
 
-    private static BsonValue ToPayloadValue(string? value, bool isCodes)
+    /// <summary>Sets a field's value as the payload holds it.</summary>
+    private static void Write(BsonDocument target, string field, string? value)
     {
-        if (isCodes)
+        switch (field)
         {
-            return new BsonArray((value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(c => (BsonValue)c));
-        }
+            // RA-856 AC02B: an interim site's recycling operations are sent as one comma-joined value but held as a
+            // list; RA-935: an ORS's too.
+            case OperationCodesField:
+                target[field] = SplitToArray(value);
+                return;
+            // RA-935: the codes fill the slots in order; a slot left over is cleared, so none of the old codes remain.
+            case AddOverseasSiteResumeRules.BaselCodes:
+                var codes = (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries);
+                for (var i = 0; i < s_baselCodeSlots.Length; i++)
+                {
+                    if (i < codes.Length)
+                    {
+                        target[s_baselCodeSlots[i]] = codes[i];
+                    }
+                    else
+                    {
+                        target.Remove(s_baselCodeSlots[i]);
+                    }
+                }
 
-        return value is null ? BsonNull.Value : new BsonString(value);
+                return;
+            // RA-935: held as a flag (the validator lets only "true" or "false" through).
+            case AddOverseasSiteResumeRules.ConditionsOfExport:
+                target[field] = value is null ? BsonNull.Value : new BsonBoolean(value == "true");
+                return;
+            default:
+                var payloadKey = PayloadKey(field);
+                target[payloadKey] = value is null ? BsonNull.Value : new BsonString(value);
+                if (payloadKey != field)
+                {
+                    target.Remove(field);
+                }
+
+                return;
+        }
     }
 
-    // An interim site's operation codes as the comma-joined, sorted value a response carries (null when it holds none).
+    private static BsonArray SplitToArray(string? value) =>
+        new((value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(c => (BsonValue)c));
+
+    // RA-935: the ORS's Basel/OECD codes comma-joined in slot order (null when it holds none).
+    private static string? ReadBaselCodes(BsonDocument document)
+    {
+        var codes = s_baselCodeSlots.Select(slot => ReadString(document, slot)).Where(c => !string.IsNullOrWhiteSpace(c));
+        var joined = string.Join(',', codes);
+        return joined.Length > 0 ? joined : null;
+    }
+
+    // A site's operation codes as the comma-joined, sorted value a response carries (null when it holds none: RA-935,
+    // an empty list too, as an ORS imported without them holds).
     private static string? ReadCodes(BsonDocument document) =>
-        document.TryGetValue(OperationCodesField, out var codes) && codes.IsBsonArray
-            ? string.Join(',', codes.AsBsonArray.Where(c => c.IsString).Select(c => c.AsString).Order(StringComparer.Ordinal))
+        document.TryGetValue(OperationCodesField, out var codes) && codes is BsonArray { Count: > 0 } list
+            ? string.Join(',', list.Where(c => c.IsString).Select(c => c.AsString).Order(StringComparer.Ordinal))
             : null;
 
     private static string? ReadString(BsonDocument document, string key) =>

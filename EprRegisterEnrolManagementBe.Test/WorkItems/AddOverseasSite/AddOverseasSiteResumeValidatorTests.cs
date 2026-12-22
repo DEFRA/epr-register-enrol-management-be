@@ -185,11 +185,54 @@ public sealed class AddOverseasSiteResumeValidatorTests
     [InlineData("latitude")]
     [InlineData("orsId")]
     [InlineData("operationCodes")]
+    [InlineData("baselCodes")]
+    [InlineData("conditionsOfExport")]
     [InlineData("chargePence")]
     public void A_locked_or_unknown_site_field_is_refused(string field) =>
         Assert.Equal(
             AddOverseasSiteResumeValidator.UnknownSiteFieldMessage,
             AddOverseasSiteResumeValidator.Validate(Request(site: new() { [field] = "x" }))
+        );
+
+    // RA-935: an approved ORS's update may add the Basel codes, recycling operations and conditions of export the ORS
+    // holds none of, so its route accepts them; country and the rest stay locked there too.
+    [Theory]
+    [InlineData("baselCodes", "B3011")]
+    [InlineData("baselCodes", "B3011,GB040,B1010")]
+    [InlineData("operationCodes", "R3")]
+    [InlineData("operationCodes", "R3,R4")]
+    [InlineData("conditionsOfExport", "true")]
+    [InlineData("conditionsOfExport", "false")]
+    public void An_added_ORS_answer_is_valid_where_the_route_accepts_them(string field, string value) =>
+        Assert.Null(
+            AddOverseasSiteResumeValidator.Validate(Request(site: new() { [field] = value }), acceptsAddedOrsAnswers: true)
+        );
+
+    [Theory]
+    [InlineData("country")]
+    [InlineData("latitude")]
+    [InlineData("chargePence")]
+    public void A_locked_site_field_stays_refused_where_added_answers_are_accepted(string field) =>
+        Assert.Equal(
+            AddOverseasSiteResumeValidator.UnknownSiteFieldMessage,
+            AddOverseasSiteResumeValidator.Validate(Request(site: new() { [field] = "x" }), acceptsAddedOrsAnswers: true)
+        );
+
+    [Theory]
+    [InlineData("baselCodes", null)]
+    [InlineData("baselCodes", "")]
+    [InlineData("baselCodes", "B3011, ")]
+    [InlineData("baselCodes", "B3011,GB040,B1010,B1020")]
+    [InlineData("operationCodes", null)]
+    [InlineData("operationCodes", " ")]
+    [InlineData("operationCodes", "R3,,R4")]
+    [InlineData("conditionsOfExport", null)]
+    [InlineData("conditionsOfExport", "yes")]
+    [InlineData("conditionsOfExport", "True")]
+    public void An_added_ORS_answer_must_be_a_value_it_can_hold(string field, string? value) =>
+        Assert.Equal(
+            AddOverseasSiteResumeValidator.AddedOrsAnswerInvalidMessage,
+            AddOverseasSiteResumeValidator.Validate(Request(site: new() { [field] = value }), acceptsAddedOrsAnswers: true)
         );
 
     // RA-856 AC02B: an interim site's country and operations are no longer locked; its rejected loads never apply.
