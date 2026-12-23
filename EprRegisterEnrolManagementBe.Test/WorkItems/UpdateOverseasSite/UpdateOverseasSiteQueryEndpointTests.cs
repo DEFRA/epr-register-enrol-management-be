@@ -340,18 +340,23 @@ public sealed class UpdateOverseasSiteQueryEndpointTests(MongoIntegrationFixture
     }
 
     // RA-935: the values each is recorded as changing from are read as the update leaves the ORS: its Basel codes from
-    // its code slots, its operations from their list and its conditions of export from their flag.
+    // its code slots, its operations from their list and its conditions of export from their flag. As the operator
+    // backend sends it, the ORS holds none of them and the update's proposed details carry the answers it adds.
+    // Management-be validates only the shape of these fields, as for the others: the operator backend, which offers
+    // them only while the ORS holds none, is the only guard against overwriting a value the ORS holds.
     [Fact]
     public async Task An_added_answer_is_recorded_against_the_value_the_update_leaves_the_ORS_with()
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
         var body = UpdateOverseasSiteSubmissions.Body("update-query-added-from", siteCount: 1);
+        body["payload"]!["material"] = "Steel";
         var submittedSite = body["payload"]!["sites"]![0]!.AsObject();
-        submittedSite["code1"] = "B3011";
-        submittedSite["operationCodes"] = new JsonArray("R4", "R3");
-        submittedSite["conditionsOfExport"] = false;
-        submittedSite["proposed"]!["code2"] = "GB040";
+        submittedSite["operationCodes"] = new JsonArray();
+        var proposed = submittedSite["proposed"]!.AsObject();
+        proposed["code1"] = "B3011";
+        proposed["operationCodes"] = new JsonArray("R4", "R3");
+        proposed["conditionsOfExport"] = false;
         var id = await SubmitBodyAsync(client, body);
         Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
         await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
@@ -373,7 +378,7 @@ public sealed class UpdateOverseasSiteQueryEndpointTests(MongoIntegrationFixture
         var changes = (await factory.Persistence.GetByIdAsync(id, Ct))!
             .Payload["latestQueryResponse"]["siteChanges"]
             .AsBsonDocument;
-        Assert.Equal("B3011,GB040", changes["baselCodes"]["from"].AsString);
+        Assert.Equal("B3011", changes["baselCodes"]["from"].AsString);
         Assert.Equal("B1010", changes["baselCodes"]["to"].AsString);
         // The same operations, sorted: no change.
         Assert.False(changes.Contains("operationCodes"));
