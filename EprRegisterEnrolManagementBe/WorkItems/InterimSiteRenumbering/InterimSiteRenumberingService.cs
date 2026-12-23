@@ -28,8 +28,9 @@ public interface IInterimSiteRenumberingService
 ///   wherever the item holds it: the <c>interimSites</c> list and the <c>interimSite</c> mirror, under
 ///   <c>payload.site</c> (an in-year item) or <c>payload.overseasSites.sites[]</c> (a re-accreditation item).</item>
 ///   <item>A site already holding its new number is left alone, so a resend changes nothing. A requested site not on
-///   the work item at all is <c>site-not-held</c>, and a site holding some other number is a conflict: either way
-///   nothing on that work item is written, and the backend hands it to a person rather than counting it as done.</item>
+///   the work item at all is left alone too and named in the outcome's <c>notHeldSiteIds</c>: work items are
+///   snapshots, so an item not holding a site the ORS has now is normal and does not stop the others being written. A
+///   site holding some other number is a conflict, and nothing on that work item is written.</item>
 ///   <item>Each work item is written in one guarded update: the new numbers, one
 ///   <c>interim-site-numbers-renumbered</c> audit entry and a version bump, only while every position still holds the
 ///   id and number that were read. If another write lands first, the work item is read and planned again, up to
@@ -67,8 +68,8 @@ internal sealed class InterimSiteRenumberingService(
         string StoredNumber
     );
 
-    /// <param name="NotHeld">Set when a requested interim site is not on the work item at all; nothing is then written.</param>
-    private sealed record Plan(IReadOnlyList<PositionChange> Changes, string? Conflict, string? NotHeld = null);
+    /// <param name="NotHeldSiteIds">The requested interim sites the work item does not hold, left alone.</param>
+    private sealed record Plan(IReadOnlyList<PositionChange> Changes, string? Conflict, IReadOnlyList<string> NotHeldSiteIds);
 
     public async Task<IReadOnlyList<InterimSiteRenumberingOutcome>> RenumberAsync(
         InterimSiteRenumberingRequest request,
@@ -163,20 +164,22 @@ internal sealed class InterimSiteRenumberingService(
     )
     {
         var plan = PlanFor(item, workItemRequest.Sites!);
-        if (plan.NotHeld is not null)
-        {
-            return new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.SiteNotHeld, plan.NotHeld);
-        }
         if (plan.Conflict is not null)
         {
             return new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.Conflict, plan.Conflict);
         }
         if (plan.Changes.Count == 0)
         {
-            return new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.Unchanged);
+            return new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.Unchanged)
+            {
+                NotHeldSiteIds = plan.NotHeldSiteIds,
+            };
         }
         return await WriteAsync(item, plan, request, user, cancellationToken)
             ? new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.Updated)
+            {
+                NotHeldSiteIds = plan.NotHeldSiteIds,
+            }
             : null;
     }
 
@@ -218,11 +221,10 @@ internal sealed class InterimSiteRenumberingService(
     private static Plan PlanFor(WorkItem item, IReadOnlyList<InterimSiteRenumberingSite> sites)
     {
         var held = HeldInterimSites(item.Payload);
-        var notHeld = sites.Where(s => !held.Exists(h => SiteIdOf(h.Interim) == s.SiteId)).Select(s => s.SiteId).ToList();
-        if (notHeld.Count > 0)
-        {
-            return new Plan([], null, $"Interim site(s) {string.Join(", ", notHeld)} are not on work item {item.Id}.");
-        }
+        var notHeld = sites
+            .Where(s => !held.Exists(h => SiteIdOf(h.Interim) == s.SiteId))
+            .Select(s => s.SiteId!)
+            .ToList();
 
         var changes = new List<PositionChange>();
         foreach (var site in sites)
@@ -238,7 +240,8 @@ internal sealed class InterimSiteRenumberingService(
                 {
                     return new Plan(
                         [],
-                        $"Interim site {site.SiteId} on work item {item.Id} holds '{current}', not '{site.FromSiteNumber}' or '{site.ToSiteNumber}'."
+                        $"Interim site {site.SiteId} on work item {item.Id} holds '{current}', not '{site.FromSiteNumber}' or '{site.ToSiteNumber}'.",
+                        notHeld
                     );
                 }
                 changes.Add(
@@ -254,7 +257,7 @@ internal sealed class InterimSiteRenumberingService(
                 );
             }
         }
-        return new Plan(changes, null);
+        return new Plan(changes, null, notHeld);
     }
 
     private static bool SameNumber(string? a, string? b) =>

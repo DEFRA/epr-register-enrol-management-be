@@ -1132,11 +1132,14 @@ An interim site id is only unique within one application, so it is only looked f
 on the work items named. Outcomes: `updated`; `unchanged` (every site already on
 its new number, so a resend changes nothing); `skipped-closed` (the item is in a
 terminal state and `InterimSiteRenumbering:IncludeClosed` is off; default on);
-`not-found`; `conflict` (a site holds neither number, or the item kept changing over
-three version-guarded attempts); and `site-not-held` (a requested site is not on
-the item at all, so the backend's record and the item disagree). For the last three
-nothing is written on that item, and the answer is `409`
-`interim-site-renumbering-not-settled` with each item's outcome; otherwise `200`.
+`not-found`; and `conflict` (a site holds neither number, or the item kept changing
+over three version-guarded attempts). For those two nothing is written on that
+item, and the answer is `409` `interim-site-renumbering-not-settled` with each
+item's outcome; otherwise `200`. A requested site the item does not hold at all is
+left alone, the held ones are still written, and its id is listed in the outcome's
+`notHeldSiteIds` for the backend to log: work items are snapshots and the backend
+sends an ORS's current interim sites to every item that covered it, so a site added
+or removed since, or on an ORS the item never selected, is expected.
 Each item that changes is written in one update guarded on its version and on each
 position still holding the id and number read there (`CorrectPayloadPathsAsync`),
 with one `interim-site-numbers-renumbered` audit entry ("Interim site numbers
