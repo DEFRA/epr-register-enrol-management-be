@@ -77,7 +77,7 @@ for (const method of MUTATING_METHODS) {
 }
 
 const SHOWN = 50;
-const THREE_DIGITS = /^[0-9]{3}$/;
+const THREE_DIGITS = /^\d{3}$/;
 const isLegacyNumber = (number) =>
     typeof number === "string" && !THREE_DIGITS.test(number);
 const legacyNumber = { $type: "string", $not: THREE_DIGITS };

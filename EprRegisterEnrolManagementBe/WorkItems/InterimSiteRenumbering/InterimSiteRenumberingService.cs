@@ -54,6 +54,7 @@ internal sealed class InterimSiteRenumberingService(
     public const int MaxAttempts = 3;
 
     private const string SingleSitePath = "payload.site";
+    private const string SiteIdField = "siteId";
 
     /// <summary>One position on the work item that holds a requested interim site, and what it changes to.</summary>
     private sealed record PositionChange(
@@ -83,17 +84,21 @@ internal sealed class InterimSiteRenumberingService(
             outcomes.Add(await RenumberOneAsync(workItem, request, user, cancellationToken));
         }
 
-        logger.LogInformation(
-            "Interim site renumbering {RequestId}: {Updated} work items updated, {Unchanged} unchanged, {Skipped} closed and skipped, {NotSettled} not settled.",
-            request.RequestId,
-            outcomes.Count(o => o.Outcome == InterimSiteRenumberingOutcomes.Updated),
-            outcomes.Count(o => o.Outcome == InterimSiteRenumberingOutcomes.Unchanged),
-            outcomes.Count(o => o.Outcome == InterimSiteRenumberingOutcomes.SkippedClosed),
-            outcomes.Count(o => !InterimSiteRenumberingOutcomes.IsSettled(o.Outcome))
-        );
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "Interim site renumbering {RequestId}: {Updated} work items updated, {Unchanged} unchanged, {Skipped} closed and skipped, {NotSettled} not settled.",
+                request.RequestId,
+                outcomes.Count(o => o.Outcome == InterimSiteRenumberingOutcomes.Updated),
+                outcomes.Count(o => o.Outcome == InterimSiteRenumberingOutcomes.Unchanged),
+                outcomes.Count(o => o.Outcome == InterimSiteRenumberingOutcomes.SkippedClosed),
+                outcomes.Count(o => !InterimSiteRenumberingOutcomes.IsSettled(o.Outcome))
+            );
+        }
         return outcomes;
     }
 
+    // Read, decide and write, again on a fresh read if another write landed first.
     private async Task<InterimSiteRenumberingOutcome> RenumberOneAsync(
         InterimSiteRenumberingWorkItem workItemRequest,
         InterimSiteRenumberingRequest request,
@@ -107,37 +112,17 @@ internal sealed class InterimSiteRenumberingService(
             var item = await persistence.GetByIdAsync(id, cancellationToken);
             if (item is null)
             {
-                return new InterimSiteRenumberingOutcome(id, InterimSiteRenumberingOutcomes.NotFound, $"No work item exists with id '{id}'.");
+                return new InterimSiteRenumberingOutcome(
+                    id,
+                    InterimSiteRenumberingOutcomes.NotFound,
+                    $"No work item exists with id '{id}'."
+                );
             }
-            if (!options.Value.IncludeClosed)
+            var outcome =
+                ClosedOutcome(item) ?? await TryRenumberAsync(item, workItemRequest, request, user, cancellationToken);
+            if (outcome is not null)
             {
-                var closed = IsClosed(item);
-                if (closed is null)
-                {
-                    return new InterimSiteRenumberingOutcome(
-                        id,
-                        InterimSiteRenumberingOutcomes.Conflict,
-                        $"Work item {id} has no known template, so whether it is closed cannot be told."
-                    );
-                }
-                if (closed.Value)
-                {
-                    return new InterimSiteRenumberingOutcome(id, InterimSiteRenumberingOutcomes.SkippedClosed);
-                }
-            }
-
-            var plan = PlanFor(item, workItemRequest.Sites!);
-            if (plan.Conflict is not null)
-            {
-                return new InterimSiteRenumberingOutcome(id, InterimSiteRenumberingOutcomes.Conflict, plan.Conflict);
-            }
-            if (plan.Changes.Count == 0)
-            {
-                return new InterimSiteRenumberingOutcome(id, InterimSiteRenumberingOutcomes.Unchanged);
-            }
-            if (await WriteAsync(item, plan, request, user, cancellationToken))
-            {
-                return new InterimSiteRenumberingOutcome(id, InterimSiteRenumberingOutcomes.Updated);
+                return outcome;
             }
         }
 
@@ -146,6 +131,48 @@ internal sealed class InterimSiteRenumberingService(
             InterimSiteRenumberingOutcomes.Conflict,
             $"Work item {id} kept changing while it was being renumbered."
         );
+    }
+
+    // With closed work items excluded: skipped when closed, a conflict when that cannot be told; otherwise null.
+    private InterimSiteRenumberingOutcome? ClosedOutcome(WorkItem item)
+    {
+        if (options.Value.IncludeClosed)
+        {
+            return null;
+        }
+        return IsClosed(item) switch
+        {
+            null => new InterimSiteRenumberingOutcome(
+                item.Id,
+                InterimSiteRenumberingOutcomes.Conflict,
+                $"Work item {item.Id} has no known template, so whether it is closed cannot be told."
+            ),
+            true => new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.SkippedClosed),
+            false => null,
+        };
+    }
+
+    // The outcome for the work item as read, or null when another write landed before this one, to read it again.
+    private async Task<InterimSiteRenumberingOutcome?> TryRenumberAsync(
+        WorkItem item,
+        InterimSiteRenumberingWorkItem workItemRequest,
+        InterimSiteRenumberingRequest request,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken
+    )
+    {
+        var plan = PlanFor(item, workItemRequest.Sites!);
+        if (plan.Conflict is not null)
+        {
+            return new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.Conflict, plan.Conflict);
+        }
+        if (plan.Changes.Count == 0)
+        {
+            return new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.Unchanged);
+        }
+        return await WriteAsync(item, plan, request, user, cancellationToken)
+            ? new InterimSiteRenumberingOutcome(item.Id, InterimSiteRenumberingOutcomes.Updated)
+            : null;
     }
 
     // Null when the item's template is unknown: terminality is then unknown, which is not the same as open.
@@ -210,7 +237,7 @@ internal sealed class InterimSiteRenumberingService(
                         current!,
                         site.ToSiteNumber!,
                         interim.TryGetValue("siteName", out var name) && name.IsString ? name.AsString : null,
-                        interim["siteId"],
+                        interim[SiteIdField],
                         current!
                     )
                 );
@@ -268,9 +295,9 @@ internal sealed class InterimSiteRenumberingService(
     }
 
     private static bool HasSiteId(BsonDocument interim) =>
-        interim.TryGetValue("siteId", out var siteId) && !siteId.IsBsonNull;
+        interim.TryGetValue(SiteIdField, out var siteId) && !siteId.IsBsonNull;
 
-    private static string SiteIdOf(BsonDocument interim) => interim["siteId"].ToString()!;
+    private static string SiteIdOf(BsonDocument interim) => interim[SiteIdField].ToString()!;
 
     private static string Index(int i) => i.ToString(CultureInfo.InvariantCulture);
 
@@ -296,7 +323,7 @@ internal sealed class InterimSiteRenumberingService(
         for (var i = 0; i < sites.Count; i++)
         {
             var prefix = $"sites.{Index(i)}.";
-            details[prefix + "siteId"] = sites[i].SiteId;
+            details[prefix + SiteIdField] = sites[i].SiteId;
             details[prefix + "siteName"] = sites[i].SiteName;
             details[prefix + "from"] = sites[i].From;
             details[prefix + "to"] = sites[i].To;

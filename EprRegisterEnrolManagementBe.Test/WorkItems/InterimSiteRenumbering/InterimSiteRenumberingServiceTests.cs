@@ -145,7 +145,7 @@ public sealed class InterimSiteRenumberingServiceTests
         Assert.Contains("cannot be told", outcome.Detail);
         await _persistence
             .DidNotReceiveWithAnyArgs()
-            .CorrectPayloadPathsAsync(default, default, default!, default!, default!, default);
+            .CorrectPayloadPathsAsync(default, default, default!, default!, default!, TestContext.Current.CancellationToken);
     }
 
     [Fact]
