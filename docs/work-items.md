@@ -1027,11 +1027,14 @@ these and nothing else:
 
 From `GET /work-items` it gets a projected item, `{ id, typeId, stateId,
 lastModifiedAt, assignedToId, assignedToName, payload: { applicationReference,
-operatorOrganisationId, organisationName } }`: no submitter, no contact
-details, no other payload. Other callers get the full item. A projected payload
-field stored as a non-string value comes back `null` for that item, logged at
-Error with the work item id and field name, and the rest of the page still
-returns.
+operatorOrganisationId, organisationName, site?: { selected } } }`: no
+submitter, no contact details, no other payload. `site` (RA-947) is present
+only when the item's payload has a site with a boolean `selected` flag (the
+ORS in-year change types), so the Admin UI can label an ORS approved or
+registered; it carries nothing else of the site. Other callers get the
+full item. A projected payload field stored as a non-string value comes
+back `null` for that item, logged at Error with the work item id and field
+name, and the rest of the page still returns.
 
 `GET /work-items/{id}` is not projected: RA-752 AC08 has the Document tab show
 the work item as JSON with its payload, notes and audit log (`status-push-*`
@@ -1143,8 +1146,8 @@ from the transitions into the state: `query` from the actions
 backend maps each state id to the Legacy `ApplicationStatus` it should hold
 (`CaseManagementStatusMapping.StatusPush`, served at
 `GET /admin/case-management-status-mapping`). The Admin UI labels and filters
-add-overseas-site items with these states too, because add-overseas-site uses
-the Standard workflow's states; `AddOverseasSiteTypeTests` pins that they match.
+every in-year change type's items with these states too, because each uses
+the Standard workflow's states; `InYearChangeStatesTests` pins that they match.
 
 ### Endpoints
 
