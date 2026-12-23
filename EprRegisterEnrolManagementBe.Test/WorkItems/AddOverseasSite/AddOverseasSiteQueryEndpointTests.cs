@@ -439,6 +439,10 @@ public sealed class AddOverseasSiteQueryEndpointTests(MongoIntegrationFixture fi
     [Theory]
     [InlineData("country")]
     [InlineData("orsId")]
+    // RA-935: only an approved ORS's update may add these; an add's stay locked.
+    [InlineData("baselCodes")]
+    [InlineData("operationCodes")]
+    [InlineData("conditionsOfExport")]
     public async Task A_response_that_changes_a_locked_field_is_a_400_and_changes_nothing(string field)
     {
         var ct = TestContext.Current.CancellationToken;
