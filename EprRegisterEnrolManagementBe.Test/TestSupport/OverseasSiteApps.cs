@@ -128,8 +128,8 @@ internal sealed class OverseasSiteApp(
     /// <summary>Set once a test has used this shared app, so the next test restores it.</summary>
     public bool InUse { get; set; }
 
-    /// <summary>The test view using this app now, if any.</summary>
-    public object? ActiveView { get; set; }
+    /// <summary>The test view using this app now, if any (cleared before every test).</summary>
+    public OverseasSiteAppFactory? ActiveView { get; set; }
 
     public bool CaptureLogs { get; } = captureLogs;
 
@@ -155,9 +155,16 @@ internal sealed class OverseasSiteApp(
         }
     }
 
-    /// <summary>Starts a shared app and captures what its startup left in the database.</summary>
+    /// <summary>
+    /// Starts a shared app and captures what its startup left in the database.
+    /// An app that captures logs fails here if its startup logged an error (a
+    /// host per test used to show every test that), then forgets the startup
+    /// lines, so each test sees only its own.
+    /// </summary>
     public async Task StartSharedAsync()
     {
+        var startupLogs = CaptureLogs ? new CapturingLoggerProvider() : null;
+        Logs = startupLogs;
         // Resolving the work item engine creates the collections a submission
         // writes to and the persistence builds the production indexes, so the
         // snapshot keeps them.
@@ -166,11 +173,14 @@ internal sealed class OverseasSiteApp(
         _ = Services.GetRequiredService<IBackgroundTaskQueue>();
         _ = _backgroundTaskQueue.Default;
         _snapshot = await DatabaseSnapshot.CaptureAsync(Database);
+        Logs = null;
+        startupLogs?.ThrowIfAnyErrors($"The shared overseas-site app's startup ({DatabaseName})");
     }
 
     public async Task ResetAsync()
     {
         Logs = null;
+        ActiveView = null;
         await _snapshot!.RestoreAsync();
         InUse = false;
     }

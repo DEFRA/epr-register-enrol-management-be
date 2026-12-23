@@ -48,6 +48,11 @@ public static class SwappableServiceExtensions
     /// (or <paramref name="createDefault"/>) becomes the slot's default,
     /// created once; <paramref name="decorateDefault"/> wraps it, for example
     /// to track it.
+    /// Whatever the original lifetime, the default becomes one lazy singleton
+    /// resolved from the root provider: a transient or scoped registration is
+    /// then shared by every caller for the app's lifetime (a scoped one's
+    /// dependencies come from the root, not the request scope). Swap only
+    /// services that tolerate that, or that every test overrides.
     /// </summary>
     public static IServiceCollection AddSwappable<T>(
         this IServiceCollection services,

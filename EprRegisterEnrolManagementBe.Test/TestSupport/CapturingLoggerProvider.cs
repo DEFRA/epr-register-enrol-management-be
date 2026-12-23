@@ -21,6 +21,21 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
     /// </summary>
     public void Clear() => _records.Clear();
 
+    /// <summary>
+    /// Throws, listing them, if anything was logged at Error or above: a shared
+    /// app checks its startup once with this, then clears (RA-941).
+    /// </summary>
+    public void ThrowIfAnyErrors(string what)
+    {
+        var errors = _records.Where(r => r.Level >= LogLevel.Error).ToList();
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"{what} logged {errors.Count} error(s):{Environment.NewLine}"
+                    + string.Join(Environment.NewLine, errors.Select(e => $"[{e.Level}] {e.Category}: {e.Message}")));
+        }
+    }
+
     public ILogger CreateLogger(string categoryName) => new CapturingLogger(categoryName, _records);
 
     /// <summary>A typed logger writing into this provider.</summary>

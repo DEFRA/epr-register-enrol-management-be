@@ -320,8 +320,9 @@ internal sealed class OverseasSiteAppFactory : IAsyncDisposable
 
     /// <summary>
     /// Picks the app (the class's shared one for this startup shape, unless the
-    /// test needs its own or another view is still using it) and puts this
-    /// test's fakes in its slots.
+    /// test needs its own) and puts this test's fakes in its slots. A second
+    /// live view of the same shared app would take over the first's slots, so
+    /// it throws instead.
     /// </summary>
     private OverseasSiteApp Attach()
     {
@@ -329,15 +330,15 @@ internal sealed class OverseasSiteAppFactory : IAsyncDisposable
         if (ConfigureTestServices is null && !OwnHost)
         {
             app = _apps.For(Settings, captureLogs: Logs is not null);
-            if (app.ActiveView is null)
+            if (app.ActiveView is not null)
             {
-                app.ActiveView = this;
-                app.InUse = true;
+                throw new InvalidOperationException(
+                    "Another OverseasSiteAppFactory is still using the shared app for this startup shape: "
+                        + "dispose it first, or give this one a host of its own (OwnHost)."
+                );
             }
-            else
-            {
-                app = NewOwnHost();
-            }
+            app.ActiveView = this;
+            app.InUse = true;
         }
         else
         {

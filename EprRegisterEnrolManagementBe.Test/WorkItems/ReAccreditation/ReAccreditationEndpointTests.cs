@@ -7440,6 +7440,9 @@ public class ReAccreditationEndpointTests
         /// <summary>Set once a test has used this app, so the next test restores it.</summary>
         public bool InUse { get; set; }
 
+        /// <summary>The test view using this app now, if any (cleared before every test).</summary>
+        public ReAccreditationFactory? ActiveView { get; set; }
+
         public CapturingLoggerProvider? Logs { get; } = captureLogs ? new CapturingLoggerProvider() : null;
 
         public ServiceSlot<IWorkItemPersistence> Persistence { get; } = new();
@@ -7467,11 +7470,19 @@ public class ReAccreditationEndpointTests
             _ = Services.GetRequiredService<IBackgroundTaskQueue>();
             _ = BackgroundTaskQueue.Default;
             _snapshot = await DatabaseSnapshot.CaptureAsync(Database);
+            // A host per test used to show every test its startup lines: check
+            // them for errors once here, then forget them, so each test sees
+            // only its own.
+            Logs?.ThrowIfAnyErrors(
+                $"The shared re-accreditation app's startup (notify: {Notify}, {_databaseName})"
+            );
+            Logs?.Clear();
         }
 
         public async Task ResetAsync()
         {
             Logs?.Clear();
+            ActiveView = null;
             await _snapshot!.RestoreAsync();
             InUse = false;
         }
@@ -7551,7 +7562,7 @@ public class ReAccreditationEndpointTests
     /// options become headers on the clients it creates. The database was
     /// restored before the test (<see cref="ReAccreditationApps.ResetAsync"/>).
     /// </summary>
-    private sealed class ReAccreditationFactory : IAsyncDisposable
+    internal sealed class ReAccreditationFactory : IAsyncDisposable
     {
         private readonly ReAccreditationApp _app;
         private readonly string _clientId;
@@ -7593,6 +7604,14 @@ public class ReAccreditationEndpointTests
         )
         {
             _app = apps.For(notify: notifyClient is not null, captureLogs);
+            // A second live view would overwrite the first's slots.
+            if (_app.ActiveView is not null)
+            {
+                throw new InvalidOperationException(
+                    "Another ReAccreditationFactory is still using the shared app for these options: dispose it first."
+                );
+            }
+            _app.ActiveView = this;
             _app.InUse = true;
             _clientId = clientId;
             _userId = userId;
@@ -7708,9 +7727,17 @@ public class ReAccreditationEndpointTests
         }
 
         /// <summary>
-        /// Nothing to release: the app is the class's. The test's background
-        /// jobs are waited for, and its database restored, by the test class.
+        /// Frees the app for another view; the app is the class's. The test's
+        /// background jobs are waited for, and its database restored, by the
+        /// test class.
         /// </summary>
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            if (ReferenceEquals(_app.ActiveView, this))
+            {
+                _app.ActiveView = null;
+            }
+            return ValueTask.CompletedTask;
+        }
     }
 }

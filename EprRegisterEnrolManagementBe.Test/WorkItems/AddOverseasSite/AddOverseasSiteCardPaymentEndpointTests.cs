@@ -300,18 +300,19 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(OverseasSiteApps fix
     public async Task A_conflicting_write_is_retried()
     {
         var ct = TestContext.Current.CancellationToken;
+        ConflictingWrites? writes = null;
         await using var factory = new OverseasSiteAppFactory(fixture)
         {
-            DecoratePersistence = inner => new ConflictingWrites(inner, always: false),
+            DecoratePersistence = inner => writes = new ConflictingWrites(inner, always: false),
         };
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, "card-pay-retry", siteCount: 1, ct);
-        ConflictingWrites.Arm(ids[0]);
+        writes!.Arm(ids[0]);
 
         var response = await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(1, ConflictingWrites.Thrown);
+        Assert.Equal(1, writes.Thrown);
         var item = await factory.Persistence.GetByIdAsync(ids[0], ct);
         Assert.Single(item!.AuditLog, a => a.Action == "card-payment-recorded");
     }
@@ -320,42 +321,43 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(OverseasSiteApps fix
     public async Task Repeated_conflicts_give_up_with_409()
     {
         var ct = TestContext.Current.CancellationToken;
+        ConflictingWrites? writes = null;
         await using var factory = new OverseasSiteAppFactory(fixture)
         {
-            DecoratePersistence = inner => new ConflictingWrites(inner, always: true),
+            DecoratePersistence = inner => writes = new ConflictingWrites(inner, always: true),
         };
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, "card-pay-conflict", siteCount: 1, ct);
-        ConflictingWrites.Arm(ids[0]);
+        writes!.Arm(ids[0]);
 
         var response = await PostCardPaymentAsync(client, $"/work-items/{ids[0]}/card-payment", CardPayment(), ct);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal(3, ConflictingWrites.Thrown);
+        Assert.Equal(3, writes.Thrown);
     }
 
     /// <summary>
     /// The first (or every) write to the armed work item throws the optimistic-concurrency exception a competing
-    /// writer would cause. Static because the app builds the decorator (DecoratePersistence).
+    /// writer would cause. The test keeps the instance DecoratePersistence builds, to arm it and read its count.
     /// </summary>
     private sealed class ConflictingWrites(IWorkItemPersistence inner, bool always) : ForwardingWorkItemPersistence(inner)
     {
-        private static Guid s_armed;
-        private static int s_thrown;
+        private Guid _armed;
+        private int _thrown;
 
-        public static int Thrown => s_thrown;
+        public int Thrown => _thrown;
 
-        public static void Arm(Guid id)
+        public void Arm(Guid id)
         {
-            s_armed = id;
-            s_thrown = 0;
+            _armed = id;
+            _thrown = 0;
         }
 
         public override Task ReplaceAsync(WorkItem workItem, CancellationToken cancellationToken = default)
         {
-            if (workItem.Id == s_armed && (always || s_thrown == 0))
+            if (workItem.Id == _armed && (always || _thrown == 0))
             {
-                Interlocked.Increment(ref s_thrown);
+                Interlocked.Increment(ref _thrown);
                 throw new WorkItemConcurrencyException(workItem.Id, workItem.Version);
             }
             return Inner.ReplaceAsync(workItem, cancellationToken);
