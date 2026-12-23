@@ -148,6 +148,11 @@ public sealed class AddNewOverseasSiteApprovedEndpointTests(MongoIntegrationFixt
         Assert.Equal("approved", granted.StateId);
         Assert.Equal(new DateOnly(2026, 3, 2), factory.Pushes[^1].EffectiveDate);
         Assert.Equal("confirm-contact-approved", factory.Pushes[^1].ActionId);
+        // RA-840: the entered date is the approval's date, so no automatic approvalDate is recorded beside it.
+        Assert.DoesNotContain(
+            granted.AuditLog,
+            a => a.Action == "applicant-contacted" && a.Details.ContainsKey("approvalDate")
+        );
     }
 
     // Its interim sites are numbered only by the grant, so the case learns each number from

@@ -98,6 +98,7 @@ internal sealed class StandardDeterminationWrites(
         ClaimsPrincipal user,
         DateTimeOffset appliedAt,
         DateOnly? pushedEffectiveDate,
+        DateOnly? approvalDate,
         IReadOnlyDictionary<Guid, string> interimSiteNumbers,
         CancellationToken cancellationToken
     ) =>
@@ -125,7 +126,7 @@ internal sealed class StandardDeterminationWrites(
                     "Applicant contacted",
                     user,
                     appliedAt.UtcDateTime,
-                    new() { ["outcome"] = StandardWorkflow.ApprovedStateId }
+                    ApprovedDetails(approvalDate)
                 );
                 AppendAudit(
                     workItem,
@@ -427,6 +428,20 @@ internal sealed class StandardDeterminationWrites(
         // Unreachable: the final attempt either returns success or the
         // ConcurrencyConflict failure above.
         throw new InvalidOperationException("Determination retry loop exited unexpectedly.");
+    }
+
+    private static Dictionary<string, string?> ApprovedDetails(DateOnly? approvalDate)
+    {
+        var details = new Dictionary<string, string?> { ["outcome"] = StandardWorkflow.ApprovedStateId };
+        if (approvalDate is { } date)
+        {
+            details["approvalDate"] = date.ToString(
+                StandardEffectiveDate.DateFormat,
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+        }
+
+        return details;
     }
 
     private static void AppendAudit(

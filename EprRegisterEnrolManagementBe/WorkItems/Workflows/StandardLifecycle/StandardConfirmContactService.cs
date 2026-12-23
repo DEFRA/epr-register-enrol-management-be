@@ -139,18 +139,20 @@ internal sealed class StandardConfirmContactService(
             );
         }
 
+        ArgumentNullException.ThrowIfNull(strategy);
         var appliedAt = _timeProvider.GetUtcNow();
         // Read before the push, which carries it: the write commits only if the item still holds it.
         var stampedEffectiveDate = StandardEffectiveDate.ReadStamped(workItem);
+        var automaticEffectiveDate = strategy.AutomaticEffectiveDate(workItem, step.Outcome, appliedAt);
         var delivery = await decisionPush.PushAsync(
             workItem,
             template,
-            strategy!.OperatorJourneyPush,
+            strategy.OperatorJourneyPush,
             step,
             new StandardDecisionPush.PushDetails(
                 StandardWorkflow.ConfirmContactDisplayName,
                 appliedAt.UtcDateTime,
-                stampedEffectiveDate ?? strategy.AutomaticEffectiveDate(workItem, step.Outcome, appliedAt)
+                stampedEffectiveDate ?? automaticEffectiveDate
             ),
             user,
             cancellationToken
@@ -171,6 +173,7 @@ internal sealed class StandardConfirmContactService(
                     user,
                     appliedAt,
                     stampedEffectiveDate,
+                    ApprovalDateFor(strategy, stampedEffectiveDate, automaticEffectiveDate),
                     delivery.Result.InterimSiteNumbers,
                     cancellationToken
                 )
@@ -208,4 +211,11 @@ internal sealed class StandardConfirmContactService(
         var step = StandardConfirmContactGuard.ForPendingState(workItem!.StateId)!;
         return strategy!.Determinations.CheckConfirmContact(workItemId, workItem, step, logger);
     }
+
+    /// <summary>
+    /// The approval date to record: only for a type that records one, and only a date the system chose, never one
+    /// the officer entered.
+    /// </summary>
+    private static DateOnly? ApprovalDateFor(IStandardLifecycleStrategy strategy, DateOnly? stamped, DateOnly? automatic) =>
+        strategy.RecordsApprovalDate && stamped is null ? automatic : null;
 }

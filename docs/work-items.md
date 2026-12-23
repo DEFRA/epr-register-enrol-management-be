@@ -752,7 +752,7 @@ server-side (never named by the caller) as for re-accreditation, by
 |---|---|---|
 | `POST /work-items/{id}/query` | regulator (management-fe) | Body `{ reason }` only (required, at most 200 words; `sections` is refused with `400`). Self-assigns the querier, stamps `payload.currentQuery`, applies `query-during-*` from `submitted`/`duly-made`/`assessment-in-progress`/`assessment-started`/`awaiting-decision` to `queried`, and records an `application-queried` audit entry (`actionId`, `reason`). `409` when already `queried` or decided; `400` for another type. |
 | `POST /work-items/add-overseas-site/{id}/resume-from-query` | operator backend | Body `{ responderContactDetails:{fullName,email,role}, submittedAt, site:{changed ORS values}, interimSites:[{siteId,siteNumber,changes}], besEvidenceFiles:[{fileId,filename,contentType,s3Key,s3Bucket,besEvidenceValidFromDate,besEvidenceExpiryDate}], addedInterimSites:[{changeId,details:{country,siteName,addressLine1,addressLine2,townOrCity,stateOrRegion,postcode,contactName,contactEmail,contactPhone,operationCodes}}], removedInterimSites:[{siteId or siteNumber or changeId}] }` (RA-856 AC02B: the last two are the operator's cumulative interim-site additions and removals for the round, both optional; an addition needs its `changeId`, full details and at least one operation code, a removal needs one identifier, else `400`). See below. |
-| `POST /work-items/update-overseas-site/{id}/resume-from-query` | operator backend | RA-856: the same body and rules as the add-overseas-site route, for an ORS update (approved or registered). The response is recorded only on `payload.latestQueryResponse`, not written over the submitted values (see above). |
+| `POST /work-items/update-overseas-site/{id}/resume-from-query` | operator backend | RA-856: the same body and rules as the add-overseas-site route, for an ORS update (approved or registered), except that `site` may also carry the RA-935 answers `baselCodes`, `operationCodes` and `conditionsOfExport` (see "Resume from query (MBE-4)" below). The response is recorded only on `payload.latestQueryResponse`, not written over the submitted values (see above). |
 | `POST /work-items/{id}/continue-review` | regulator | Moves an `updated` item back to where it was queried from (resolved from its `resume-during-*` audit entry). Idempotent (`X-Idempotent-Replay`); `409` from any other state. |
 
 **Query push (MBE-3).** `AddOverseasSiteQueryPushHook` pushes the note to the
@@ -788,8 +788,17 @@ change something (a changed value, a new BES file or a removed one) and is valid
 `addressLine1`, `addressLine2`, `townOrCity`, `stateOrRegion`,
 `postcode`, `contactName`, `contactEmail`, `contactPhone` and
 `rejectedLoadsArrangements`; interim site changes to the same without
-`rejectedLoadsArrangements`. Any other key (country, coordinates, operation
-codes, `orsId`) is a `400`, so a locked field cannot be overwritten. Values
+`rejectedLoadsArrangements`. Any other key (country, coordinates, `orsId`, and
+operation codes except on the ORS update route, RA-935) is a `400`, so a locked
+field cannot be overwritten. RA-935: the ORS update route
+(`update-overseas-site`) also accepts `baselCodes` (one to
+three codes, comma-joined in order, held in `code1`..`code3`, a slot left over
+cleared), `operationCodes` (comma-joined, held as a list) and
+`conditionsOfExport` (`"true"`/`"false"`, held as a boolean), which an approved
+ORS's update may add while the ORS holds none (the operator backend decides);
+any other value of them is a `400`. Each is recorded in `siteChanges` against
+the value as the update leaves the ORS (Basel codes joined from the slots, `null`
+when none). Values
 are applied to `payload.site` and to the `payload.site.interimSites` entry
 matched on `siteNumber` (else `siteId`) or, for an interim site the request
 adds (RA-667: no number until it is granted), to the `proposed` details of the
@@ -1290,8 +1299,9 @@ Notify emails of an in-year ORS change (add, new, update and withdraw ORS) and
 records each through `WorkItemNotificationSender`, which the re-accreditation
 hook also uses. It is registered by each of the four ORS modules
 (`AddInYearChangeNotifications`, once however many ask) and only while
-`Notify:Enabled` is on. The tonnage band upgrade shares the in-year category but
-has no emails, so the hook acts on the four ORS type ids only.
+`Notify:Enabled` is on. The hook acts on the four ORS type ids only. The tonnage
+band upgrade (RA-840) has its own `TonnageBandUpgradeNotificationHook`, with its
+own seven template keys and triggers, below.
 
 | Event | Template key | To |
 |---|---|---|
@@ -1323,6 +1333,29 @@ has no emails, so the hook acts on the four ORS type ids only.
   sends.
 - `portal_link` is `OPERATOR_SERVICE_BASE_URL`; `work_item_link` is built from
   `CASE_MANAGEMENT_BASE_URL`.
+- **Tonnage band upgrade emails (RA-840).** `TonnageBandUpgradeNotificationHook`
+  (`WorkItems/TonnageBandUpgrade`) sends the templates in the Notify folders
+  "Operator- Tonnage" and "Regulator- Tonnage". It is registered by the tonnage
+  module through `AddInYearChangeNotifications`, and acts on the tonnage type id
+  only. Both hooks build the notification through `InYearWorkItemNotifications`.
+
+  | Event | Template key | To |
+  |---|---|---|
+  | Submitted | `TonnageSubmitted` | the submitter |
+  | Submitted | `TonnageRegulatorSubmission` | the nation's regulator mailbox |
+  | `duly-make`, `duly-make-during-query` | `TonnageDulyMade` | the submitter |
+  | `sla-extend` | `TonnageSlaExtended` | the submitter |
+  | `confirm-contact-approved` | `TonnageApproved` | the submitter |
+  | `confirm-contact-rejected` | `TonnageRefused` | the submitter |
+  | assigned, reassigned, unassigned | `TonnageOfficerAssignment` | the regulator mailbox |
+
+  Each has its own switch in `Notify:TriggersEnabled`, shipped off. The assignment
+  email says `assigned to <name>`, `reassigned to <name>` or `unassigned`, and
+  names the officer who made the change. The approval email carries no date.
+- **Approval date (RA-840 AC08).** When confirm contact approves a tonnage band
+  upgrade, the `applicant-contacted` audit entry also records `approvalDate`
+  (`yyyy-MM-dd`, the system date). management-fe shows it as "Approval date". A
+  strategy opts in with `RecordsApprovalDate`; every other type records none.
 - Every notification entry carries `templateKey`, `templateId`, `reference`,
   `recipientRole` (`operator` or `regulator`), `lifecycleEvent` and `status`
   (`accepted`, `failed` or `skipped`). A sent one adds `recipient`,
