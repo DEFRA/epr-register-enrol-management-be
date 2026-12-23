@@ -305,15 +305,13 @@ internal static class NotifyTemplateContract
             ),
 
             // RA-840: the tonnage band upgrade's own templates, confirmed
-            // against the Notify designs of 2026-12-22. TonnageSubmitted names
-            // the regulator twice, as regulatorName and regulator_name.
+            // against the Notify designs of 2026-12-23.
             ["TonnageSubmitted"] = Set(
                 "organisation_name",
                 "contactName",
                 "application_type",
                 "year",
                 "date",
-                "regulatorName",
                 "regulator_name",
                 "regulator_email",
                 "reference",

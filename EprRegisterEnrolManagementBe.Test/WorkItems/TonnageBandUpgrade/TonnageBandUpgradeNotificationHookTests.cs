@@ -218,13 +218,13 @@ public class TonnageBandUpgradeNotificationHookTests
     }
 
     [Fact]
-    public async Task The_two_regulator_name_placeholders_of_the_submission_email_carry_the_same_value()
+    public async Task The_submission_email_names_the_regulator_only_as_regulator_name()
     {
         await BuildSut().OnSubmittedAsync(Item(), s_user, TestContext.Current.CancellationToken);
 
         var p = _sent.Single(s => s.TemplateKey == "TonnageSubmitted").Personalisation;
         Assert.Equal("Environment Agency (EA)", p["regulator_name"]);
-        Assert.Equal(p["regulator_name"], p["regulatorName"]);
+        Assert.DoesNotContain("regulatorName", p.Keys);
     }
 
     [Theory]

@@ -281,9 +281,6 @@ internal sealed class TonnageBandUpgradeNotificationHook(
         personalisation["year"] = Year(payload);
         personalisation["date"] = Today();
         personalisation[MaterialKey] = payload.Material;
-        // The template names the regulator twice, in two spellings; both carry
-        // the same value until regulatorName is renamed in Notify.
-        personalisation["regulatorName"] = RegulatorName(payload);
         personalisation[RegulatorNameKey] = RegulatorName(payload);
         personalisation[RegulatorEmailKey] = RegulatorEmail(payload);
         return personalisation;
