@@ -86,11 +86,14 @@ internal static class AddOverseasSiteEndpoints
     /// <summary>
     /// RA-667: <c>/work-items/{typeId}/{id}/resume-from-query</c>, a queryable type's own resume route, as the
     /// operator backend routes a resubmit by type. Its module maps it.
+    /// RA-935: <paramref name="acceptsAddedOrsAnswers"/> lets a response add the ORS answers in
+    /// <see cref="AddOverseasSiteResumeRules.AddedOrsAnswerFields"/> (an ORS update's route only).
     /// </summary>
     public static IEndpointRouteBuilder MapOverseasSiteResumeFromQuery(
         this IEndpointRouteBuilder app,
         string typeId,
-        string name
+        string name,
+        bool acceptsAddedOrsAnswers = false
     )
     {
         app.MapPost(
@@ -102,7 +105,16 @@ internal static class AddOverseasSiteEndpoints
                     [FromServices] IAddOverseasSiteResumeService resumeService,
                     [FromServices] IWorkItemService engine,
                     CancellationToken cancellationToken
-                ) => ResumeFromQuery(id, request, httpContext, resumeService, engine, typeId, cancellationToken)
+                ) => ResumeFromQuery(
+                        id,
+                        request,
+                        httpContext,
+                        resumeService,
+                        engine,
+                        typeId,
+                        acceptsAddedOrsAnswers,
+                        cancellationToken
+                    )
             )
             .WithTags("AddOverseasSite")
             .WithName(name)
@@ -120,10 +132,11 @@ internal static class AddOverseasSiteEndpoints
         [FromServices] IAddOverseasSiteResumeService resumeService,
         [FromServices] IWorkItemService engine,
         string? typeId = null,
+        bool acceptsAddedOrsAnswers = false,
         CancellationToken cancellationToken = default
     )
     {
-        if (AddOverseasSiteResumeValidator.Validate(request) is { } validationError)
+        if (AddOverseasSiteResumeValidator.Validate(request, acceptsAddedOrsAnswers) is { } validationError)
         {
             return TypedResults.Problem(
                 title: "Invalid resume-from-query request",
