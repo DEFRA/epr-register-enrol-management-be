@@ -74,10 +74,7 @@ internal sealed class InYearNotificationPayload(BsonDocument payload)
     /// RA-948: the site's <c>selected</c> flag (approved ORS when true,
     /// registered when false), or null when it is absent or not a boolean.
     /// </summary>
-    public bool? SiteSelected =>
-        Site is { } site && site.TryGetValue(SubmissionPayload.SiteSelectedField, out var value) && value.IsBoolean
-            ? value.AsBoolean
-            : null;
+    public bool? SiteSelected => SubmissionPayload.ReadSiteSelected(Site);
 
     private BsonDocument? SubmittedBy =>
         payload.TryGetValue(SubmittedByField, out var value) && value.IsBsonDocument ? value.AsBsonDocument : null;

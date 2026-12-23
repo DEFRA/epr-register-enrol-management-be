@@ -41,6 +41,9 @@ internal sealed class AddNewOverseasSiteType : IWorkItemType
     // "New approved ORS"); this is the type's own name, for the registered one it defaults to.
     public string DisplayName => "New registered ORS";
 
+    /// <summary>RA-948: a new ORS whose site is selected, as management-fe labels it.</summary>
+    public string ApprovedDisplayName => "New approved ORS";
+
     public string? Category => WorkItemCategories.InYearChange;
 
     /// <summary>One reference series for ORS changes (see docs/work-items.md).</summary>
@@ -60,9 +63,7 @@ internal sealed class AddNewOverseasSiteType : IWorkItemType
 
     /// <summary>RA-667: whether the site is a new approved ORS: its <c>selected</c> flag is true.</summary>
     public static bool IsApproved(BsonDocument? site) =>
-        site is not null
-        && site.TryGetValue(SubmissionPayload.SiteSelectedField, out var selected)
-        && selected is BsonBoolean { Value: true };
+        SubmissionPayload.ReadSiteSelected(site) == true;
 
     public WorkItemWorkflow Workflow => s_workflow;
     public WorkItemState InitialState => Workflow.InitialState;

@@ -310,7 +310,7 @@ internal sealed class InYearChangeNotificationHook(
             reference =>
             {
                 var personalisation = RegulatorBase(workItem, payload, reference);
-                personalisation[ApplicationTypeKey] = TypeName(workItem);
+                personalisation[ApplicationTypeKey] = ApplicationTypeLabel(workItem, payload);
                 personalisation["year"] = Year(payload);
                 personalisation["assignment_event"] = assignmentEvent;
                 personalisation["changed_by"] = changedBy;
@@ -324,36 +324,23 @@ internal sealed class InYearChangeNotificationHook(
     private static bool IsOrsChange(WorkItem workItem) => s_orsChangeTypes.Contains(workItem.TypeId);
 
     /// <summary>
-    /// The ((application_type)) of <paramref name="workItem"/>: for a new or
-    /// updated ORS, approved or registered from its site's flag; otherwise the
-    /// type's own name.
-    /// </summary>
-    private string TypeName(WorkItem workItem) =>
-        OrsRequestTypeName(workItem.TypeId, new InYearNotificationPayload(workItem.Payload).SiteSelected)
-        ?? registry.Find(workItem.TypeId)?.DisplayName
-        ?? workItem.TypeId;
-
-    /// <summary>
-    /// RA-948: "New approved ORS", "New registered ORS", "Update approved ORS" or
-    /// "Update registered ORS", the labels case management's
-    /// <c>describeRequestType</c> gives. A missing flag reads as the type's
+    /// RA-948: the ((application_type)) of <paramref name="workItem"/>: its
+    /// type's <see cref="IWorkItemType.ApprovedDisplayName"/> or
+    /// <see cref="IWorkItemType.RegisteredDisplayName"/> by its site's
+    /// <c>selected</c> flag ("New approved ORS", "Update registered ORS"), as
+    /// case management labels it. A missing flag reads as the type's
     /// <see cref="IWorkItemType.DefaultSiteSelected"/>, as it would have been
-    /// saved: registered for a new ORS, approved for an update. Null for any
-    /// other type, whose name does not depend on the flag.
+    /// saved. A type whose name does not depend on the flag gives its
+    /// <see cref="IWorkItemType.DisplayName"/> either way.
     /// </summary>
-    private static string? OrsRequestTypeName(string typeId, bool? selected)
+    private string ApplicationTypeLabel(WorkItem workItem, InYearNotificationPayload payload)
     {
-        if (string.Equals(typeId, AddNewOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase))
+        if (registry.Find(workItem.TypeId) is not { } type)
         {
-            return selected == true ? "New approved ORS" : "New registered ORS";
+            return workItem.TypeId;
         }
 
-        if (string.Equals(typeId, UpdateOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase))
-        {
-            return selected == false ? "Update registered ORS" : "Update approved ORS";
-        }
-
-        return null;
+        return (payload.SiteSelected ?? type.DefaultSiteSelected) ? type.ApprovedDisplayName : type.RegisteredDisplayName;
     }
 
     private Task SendPerItemAsync(
@@ -555,7 +542,7 @@ internal sealed class InYearChangeNotificationHook(
         }
 
         var personalisation = OperatorBase(payload, reference);
-        personalisation[ApplicationTypeKey] = TypeName(workItem);
+        personalisation[ApplicationTypeKey] = ApplicationTypeLabel(workItem, payload);
         personalisation["year"] = Year(payload);
         personalisation["queried_date"] = InYearValidity.Format(UkCalendar.DateOf(raisedAt));
         personalisation[RegulatorNameKey] = RegulatorName(payload);
@@ -567,7 +554,7 @@ internal sealed class InYearChangeNotificationHook(
     private Dictionary<string, string> DulyMade(WorkItem workItem, InYearNotificationPayload payload, string reference)
     {
         var personalisation = OperatorBase(payload, reference);
-        personalisation[ApplicationTypeKey] = TypeName(workItem);
+        personalisation[ApplicationTypeKey] = ApplicationTypeLabel(workItem, payload);
         personalisation["year"] = Year(payload);
         personalisation["submission_date"] = InYearValidity.Format(UkCalendar.DateOf(workItem.SubmittedAt));
         personalisation["site_name"] = payload.SiteName;
@@ -606,7 +593,7 @@ internal sealed class InYearChangeNotificationHook(
         var now = _timeProvider.GetUtcNow();
         var (validFrom, validTo) = InYearValidity.Of(workItem, payload, services.GetRequiredService<StandardLifecycleStrategies>().Find(workItem.TypeId), now);
         var personalisation = OperatorBase(payload, reference);
-        personalisation[ApplicationTypeKey] = TypeName(workItem);
+        personalisation[ApplicationTypeKey] = ApplicationTypeLabel(workItem, payload);
         personalisation["year"] = Year(payload);
         personalisation["site_name"] = payload.SiteName;
         personalisation["site_address"] = payload.SiteAddress;
@@ -630,7 +617,7 @@ internal sealed class InYearChangeNotificationHook(
     private Dictionary<string, string> Refused(WorkItem workItem, InYearNotificationPayload payload, string reference)
     {
         var personalisation = OperatorBase(payload, reference);
-        personalisation[ApplicationTypeKey] = TypeName(workItem);
+        personalisation[ApplicationTypeKey] = ApplicationTypeLabel(workItem, payload);
         personalisation["year"] = Year(payload);
         personalisation["site_name"] = payload.SiteName;
         personalisation["site_address"] = payload.SiteAddress;
@@ -643,7 +630,10 @@ internal sealed class InYearChangeNotificationHook(
 
     /// <summary>The distinct change types of the submission, in order, joined with ", ".</summary>
     private string ApplicationTypes(IReadOnlyList<WorkItem> items) =>
-        string.Join(", ", items.Select(TypeName).Distinct(StringComparer.Ordinal));
+        string.Join(
+            ", ",
+            items.Select(item => ApplicationTypeLabel(item, new InYearNotificationPayload(item.Payload))).Distinct(StringComparer.Ordinal)
+        );
 
     /// <summary>
     /// One Notify bullet per site: its own application reference and change
@@ -663,7 +653,7 @@ internal sealed class InYearChangeNotificationHook(
             payload.SiteAddress,
             payload.Country,
         }.Where(part => part.Length > 0);
-        var heading = $"* {payload.ApplicationReference} ({TypeName(item)})".Replace("*  (", "* (", StringComparison.Ordinal);
+        var heading = $"* {payload.ApplicationReference} ({ApplicationTypeLabel(item, payload)})".Replace("*  (", "* (", StringComparison.Ordinal);
         var details = string.Join(", ", site);
         return details.Length == 0 ? heading : $"{heading}: {details}";
     }

@@ -87,13 +87,25 @@ public class InYearChangeNotificationHookTests
             config.Templates[key] = $"id-{key}";
         }
 
+        // RA-948: the types whose name depends on the site's selected flag are
+        // the real ones, so their own labels and defaults are what is checked.
+        IWorkItemType[] realTypes = [new AddNewOverseasSiteType(), new UpdateOverseasSiteType()];
         var registry = Substitute.For<IWorkItemRegistry>();
         registry
             .Find(Arg.Any<string>())
             .Returns(call =>
             {
+                var typeId = call.ArgAt<string>(0);
+                if (realTypes.FirstOrDefault(t => t.TypeId == typeId) is { } real)
+                {
+                    return real;
+                }
+
                 var type = Substitute.For<IWorkItemType>();
-                type.DisplayName.Returns($"Display {call.ArgAt<string>(0)}");
+                var display = $"Display {typeId}";
+                type.DisplayName.Returns(display);
+                type.ApprovedDisplayName.Returns(display);
+                type.RegisteredDisplayName.Returns(display);
                 return type;
             });
         var strategies = new StandardLifecycleStrategies(
@@ -233,12 +245,12 @@ public class InYearChangeNotificationHookTests
         string expected
     )
     {
-        await Apply(Item(typeId, tweak: p => Select(p, selected)), "duly-make");
+        await Apply(Item(typeId, tweak: p => WithSiteSelected(p, selected)), "duly-make");
 
         Assert.Equal(expected, Assert.Single(_sent).Personalisation["application_type"]);
     }
 
-    private static void Select(BsonDocument payload, bool? selected)
+    private static void WithSiteSelected(BsonDocument payload, bool? selected)
     {
         if (selected is { } value)
         {
@@ -572,23 +584,27 @@ public class InYearChangeNotificationHookTests
         }
     }
 
-    public static TheoryData<string, string?> EmailsNamingTheApplicationType() =>
+    public static TheoryData<string, string?, bool> EmailsNamingTheApplicationType() =>
         new()
         {
-            { "InYearSubmitted", null },
-            { "InYearRegulatorSubmission", null },
-            { "InYearQueried", "query-during-assessment" },
-            { "InYearDulyMade", "duly-make" },
-            { "InYearApproved", "confirm-contact-approved" },
-            { "InYearRefused", "confirm-contact-rejected" },
-            { "InYearOfficerAssignment", "assign" },
+            { "InYearSubmitted", null, true },
+            { "InYearRegulatorSubmission", null, true },
+            { "InYearQueried", "query-during-assessment", false },
+            { "InYearDulyMade", "duly-make", false },
+            { "InYearApproved", "confirm-contact-approved", false },
+            { "InYearRefused", "confirm-contact-rejected", false },
+            { "InYearOfficerAssignment", "assign", false },
         };
 
     // RA-948: every email that names the change type names an updated registered
     // ORS as such, and the submission emails' site list does too.
     [Theory]
     [MemberData(nameof(EmailsNamingTheApplicationType))]
-    public async Task Each_email_names_an_updated_registered_ors_as_such(string templateKey, string? actionId)
+    public async Task Each_email_names_an_updated_registered_ors_as_such(
+        string templateKey,
+        string? actionId,
+        bool hasSiteDetails
+    )
     {
         var item = Item(
             "update-overseas-site",
@@ -604,9 +620,10 @@ public class InYearChangeNotificationHookTests
 
         var sent = Assert.Single(_sent, s => s.TemplateKey == templateKey);
         Assert.Equal("Update registered ORS", sent.Personalisation["application_type"]);
-        if (sent.Personalisation.TryGetValue("site_details", out var siteDetails))
+        Assert.Equal(hasSiteDetails, sent.Personalisation.ContainsKey("site_details"));
+        if (hasSiteDetails)
         {
-            Assert.StartsWith("* IYC-ORS-1 (Update registered ORS): ", siteDetails, StringComparison.Ordinal);
+            Assert.StartsWith("* IYC-ORS-1 (Update registered ORS): ", sent.Personalisation["site_details"], StringComparison.Ordinal);
         }
     }
 

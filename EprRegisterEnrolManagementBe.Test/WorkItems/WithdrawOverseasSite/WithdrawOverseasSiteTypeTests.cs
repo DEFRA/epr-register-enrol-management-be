@@ -19,6 +19,8 @@ public sealed class WithdrawOverseasSiteTypeTests
 
         Assert.Equal("withdraw-overseas-site", type.TypeId);
         Assert.Equal("Withdraw approved ORS", type.DisplayName);
+        Assert.Equal("Withdraw approved ORS", type.ApprovedDisplayName);
+        Assert.Equal("Withdraw approved ORS", type.RegisteredDisplayName);
         Assert.Equal(WorkItemCategories.InYearChange, type.Category);
         Assert.Equal("ORS", type.InYearChangeCode);
         Assert.True(type.SplitsSubmissionPerSite);
