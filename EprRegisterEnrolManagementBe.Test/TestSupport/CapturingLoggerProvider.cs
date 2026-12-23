@@ -15,6 +15,12 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
 
     public IReadOnlyCollection<CapturedLog> Records => _records;
 
+    /// <summary>
+    /// Forgets every record so far, for a test class that shares one app
+    /// across its tests (RA-941).
+    /// </summary>
+    public void Clear() => _records.Clear();
+
     public ILogger CreateLogger(string categoryName) => new CapturingLogger(categoryName, _records);
 
     /// <summary>A typed logger writing into this provider.</summary>

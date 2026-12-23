@@ -36,8 +36,12 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.ReAccreditation;
 /// against ephemeral MongoDB. The decision service stays substituted —
 /// it is the module's collaborator under test, not an infrastructure
 /// boundary the integration suite is supposed to hit.
+/// RA-941: the apps are built once per class (<see cref="ReAccreditationApps"/>);
+/// each test gets a restored database and its own collaborators.
 /// </summary>
 public class ReAccreditationEndpointTests
+    : IClassFixture<ReAccreditationEndpointTests.ReAccreditationApps>,
+        IAsyncLifetime
 {
     private static readonly string[] s_operationCodesR12 = ["R12"];
     private static readonly string[] s_operationCodesR3 = ["R3"];
@@ -48,9 +52,13 @@ public class ReAccreditationEndpointTests
     private const string DefaultUserId = "alice-1";
     private const string DefaultUserName = "Alice Example";
 
-    private readonly MongoIntegrationFixture _fixture;
+    private readonly ReAccreditationApps _fixture;
 
-    public ReAccreditationEndpointTests(MongoIntegrationFixture fixture) => _fixture = fixture;
+    public ReAccreditationEndpointTests(ReAccreditationApps fixture) => _fixture = fixture;
+
+    public ValueTask InitializeAsync() => _fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => _fixture.WaitForBackgroundJobsAsync();
 
     // --------------------------- GetRecommendation ---------------------------
 
@@ -7355,22 +7363,204 @@ public class ReAccreditationEndpointTests
                 : Inner.SetPayloadFieldAsync(workItemId, fieldName, value, cancellationToken);
     }
 
-    private sealed class ReAccreditationFactory : WebApplicationFactory<Program>
+    /// <summary>
+    /// RA-941: the class's apps, built once per class instead of once per
+    /// test (a host per test made this the suite's slowest class). One app per
+    /// startup shape the tests use: Notify on or off (it decides at startup
+    /// whether the notification hook is registered) and logs captured or not
+    /// (it replaces the logger factory). Each app has its own database,
+    /// restored before every test to what startup left in it, and its
+    /// per-test collaborators behind <see cref="ServiceSlot{T}"/>s that each
+    /// <see cref="ReAccreditationFactory"/> fills.
+    /// </summary>
+    public sealed class ReAccreditationApps(MongoIntegrationFixture mongo) : IAsyncLifetime
     {
-        private readonly MongoIntegrationFixture _fixture;
+        // How long a test's background jobs may run on after the test before it fails.
+        private static readonly TimeSpan s_backgroundJobTimeout = TimeSpan.FromSeconds(30);
+
+        private readonly ReAccreditationApp[] _apps =
+        [
+            new(mongo, notify: false, captureLogs: false),
+            new(mongo, notify: false, captureLogs: true),
+            new(mongo, notify: true, captureLogs: false),
+            new(mongo, notify: true, captureLogs: true),
+        ];
+
+        internal ReAccreditationApp For(bool notify, bool captureLogs) =>
+            _apps.Single(a => a.Notify == notify && a.CaptureLogs == captureLogs);
+
+        public async ValueTask InitializeAsync() =>
+            await Task.WhenAll(_apps.Select(a => Task.Run(a.StartAsync)));
+
+        /// <summary>Gives the next test the databases and logs a fresh app would.</summary>
+        internal async ValueTask ResetAsync()
+        {
+            foreach (var app in _apps.Where(a => a.InUse))
+            {
+                await app.ResetAsync();
+            }
+        }
+
+        /// <summary>Waits for the background jobs the last test queued, as a host shutdown used to stop them.</summary>
+        internal async ValueTask WaitForBackgroundJobsAsync()
+        {
+            foreach (var app in _apps.Where(a => a.InUse))
+            {
+                await app.BackgroundJobs.WaitForIdleAsync(s_backgroundJobTimeout);
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var app in _apps)
+            {
+                await app.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// One shared app (see <see cref="ReAccreditationApps"/>). Its persistence
+    /// and the collaborators tests substitute go through slots, so a test sets
+    /// its own without a host of its own.
+    /// </summary>
+    internal sealed class ReAccreditationApp(
+        MongoIntegrationFixture mongo,
+        bool notify,
+        bool captureLogs
+    ) : WebApplicationFactory<Program>
+    {
         private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName("reaccred");
+        private DatabaseSnapshot? _snapshot;
+
+        public bool Notify { get; } = notify;
+
+        public bool CaptureLogs { get; } = captureLogs;
+
+        /// <summary>Set once a test has used this app, so the next test restores it.</summary>
+        public bool InUse { get; set; }
+
+        public CapturingLoggerProvider? Logs { get; } = captureLogs ? new CapturingLoggerProvider() : null;
+
+        public ServiceSlot<IWorkItemPersistence> Persistence { get; } = new();
+        public ServiceSlot<IReAccreditationDecisionService> DecisionService { get; } = new();
+        public ServiceSlot<IReExAccreditationClient> ReExClient { get; } = new();
+        public ServiceSlot<IOperatorBackendPushAdapter> PushAdapter { get; } = new();
+        public ServiceSlot<IAccreditationNumberAdapter> NumberAdapter { get; } = new();
+        public ServiceSlot<IOverseasSiteRecyclingOperationsAdapter> RecyclingOperationsAdapter { get; } =
+            new();
+        public ServiceSlot<INotifyClient> NotifyClient { get; } = new();
+        public ServiceSlot<IBackgroundTaskQueue> BackgroundTaskQueue { get; } = new();
+
+        /// <summary>The app's own background task queue, counting the jobs still to finish.</summary>
+        public TrackingBackgroundTaskQueue BackgroundJobs { get; private set; } = null!;
+
+        /// <summary>The real Mongo persistence behind <see cref="Persistence"/>.</summary>
+        public IWorkItemPersistence RealPersistence => Persistence.Default!;
+
+        public async Task StartAsync()
+        {
+            // Resolving the persistence builds every production index on
+            // workItems (RA-291, see SeedAsync), so the snapshot keeps them.
+            _ = Services.GetRequiredService<IWorkItemPersistence>();
+            _ = RealPersistence;
+            _ = Services.GetRequiredService<IBackgroundTaskQueue>();
+            _ = BackgroundTaskQueue.Default;
+            _snapshot = await DatabaseSnapshot.CaptureAsync(Database);
+        }
+
+        public async Task ResetAsync()
+        {
+            Logs?.Clear();
+            await _snapshot!.RestoreAsync();
+            InUse = false;
+        }
+
+        private MongoDB.Driver.IMongoDatabase Database =>
+            Services
+                .GetRequiredService<IMongoDbClientFactory>()
+                .GetClient()
+                .GetDatabase(_databaseName);
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            if (Notify)
+            {
+                // The notification hook is only registered when Notify is on.
+                builder.UseSetting("Notify:Enabled", "true");
+            }
+
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IMongoDbClientFactory>();
+                var clientFactory = new TestMongoDbClientFactory(mongo.ConnectionString, _databaseName);
+                services.AddSingleton<IMongoDbClientFactory>(clientFactory);
+
+                services.AddSwappable(
+                    Persistence,
+                    sp => new WorkItemPersistence(clientFactory, sp.GetRequiredService<ILoggerFactory>())
+                );
+                services.AddSwappable(DecisionService);
+                services.AddSwappable(ReExClient);
+                services.AddSwappable(PushAdapter);
+                services.AddSwappable(NumberAdapter);
+                services.AddSwappable(RecyclingOperationsAdapter);
+                services.AddSwappable<IBackgroundTaskQueue>(
+                    BackgroundTaskQueue,
+                    decorateDefault: queue => BackgroundJobs = new TrackingBackgroundTaskQueue(queue)
+                );
+                if (Notify)
+                {
+                    services.AddSwappable(NotifyClient);
+                }
+
+                // RA-527: optional, so a test can see whether an email was
+                // sent or a background job (publishing, a status push) queued.
+                if (Logs is not null)
+                {
+                    var logs = Logs;
+                    services.RemoveAll<ILoggerFactory>();
+                    services.AddSingleton<ILoggerFactory>(_ =>
+                        LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(logs)));
+                }
+            });
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try
+                {
+                    var clientFactory = Services.GetRequiredService<IMongoDbClientFactory>();
+                    clientFactory.GetClient().DropDatabase(_databaseName);
+                }
+                catch
+                {
+                    // Best-effort.
+                }
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// A test's view of the class's shared app (RA-941: it used to be a host
+    /// of its own). Construction picks the app for the test's Notify and log
+    /// options and puts the test's collaborators in its slots; the identity
+    /// options become headers on the clients it creates. The database was
+    /// restored before the test (<see cref="ReAccreditationApps.ResetAsync"/>).
+    /// </summary>
+    private sealed class ReAccreditationFactory : IAsyncDisposable
+    {
+        private readonly ReAccreditationApp _app;
         private readonly string _clientId;
         private readonly string? _userId;
         private readonly string _userName;
         private readonly string? _role;
         private readonly string? _nation;
-        private readonly Guid? _raceWorkItemId;
-        private readonly Guid? _throwOnSetPayloadFieldWorkItemId;
-        private readonly IOperatorBackendPushAdapter? _pushAdapter;
         private readonly IAccreditationNumberAdapter _numberAdapter;
         private readonly IOverseasSiteRecyclingOperationsAdapter _recyclingOperationsAdapter;
-        private readonly INotifyClient? _notifyClient;
-        private readonly IBackgroundTaskQueue? _backgroundTaskQueue;
 
         public IReAccreditationDecisionService DecisionService { get; } =
             Substitute.For<IReAccreditationDecisionService>();
@@ -7379,14 +7569,14 @@ public class ReAccreditationEndpointTests
             Substitute.For<IReExAccreditationClient>();
 
         /// <summary>
-        /// RA-000: every log event the app wrote, when constructed with
-        /// <c>captureLogs: true</c> (it then replaces the Serilog factory);
-        /// otherwise null.
+        /// RA-000: every log event the app wrote during this test, when
+        /// constructed with <c>captureLogs: true</c> (the app then replaces
+        /// the Serilog factory); otherwise null.
         /// </summary>
-        public CapturingLoggerProvider? Logs { get; }
+        public CapturingLoggerProvider? Logs => _app.Logs;
 
         public ReAccreditationFactory(
-            MongoIntegrationFixture fixture,
+            ReAccreditationApps apps,
             string clientId = TenantClientId,
             string? userId = DefaultUserId,
             string userName = DefaultUserName,
@@ -7402,16 +7592,13 @@ public class ReAccreditationEndpointTests
             bool captureLogs = false
         )
         {
-            _fixture = fixture;
-            Logs = captureLogs ? new CapturingLoggerProvider() : null;
+            _app = apps.For(notify: notifyClient is not null, captureLogs);
+            _app.InUse = true;
             _clientId = clientId;
             _userId = userId;
             _userName = userName;
             _role = role;
             _nation = nation;
-            _raceWorkItemId = raceWorkItemId;
-            _throwOnSetPayloadFieldWorkItemId = throwOnSetPayloadFieldWorkItemId;
-            _pushAdapter = pushAdapter;
             // RA-448 phase 2: the real HttpAccreditationNumberAdapter (registered
             // unconditionally by ReAccreditationModule) needs a live backend, which
             // this integration suite has none of. Default to a fake returning a
@@ -7425,8 +7612,35 @@ public class ReAccreditationEndpointTests
             // this integration suite has none of.
             _recyclingOperationsAdapter =
                 recyclingOperationsAdapter ?? BuildDefaultRecyclingOperationsAdapter();
-            _notifyClient = notifyClient;
-            _backgroundTaskQueue = backgroundTaskQueue;
+
+            var real = _app.RealPersistence;
+            _app.Persistence.Override = raceWorkItemId is { } raceId
+                ? new RacingPersistence(
+                    real,
+                    raceId,
+                    async () =>
+                    {
+                        // Mutate the on-disk doc so the engine's
+                        // version-conditional ReplaceAsync misses.
+                        var current = await real.GetByIdAsync(raceId);
+                        if (current is not null)
+                        {
+                            await real.ReplaceAsync(current);
+                        }
+                    }
+                )
+                : throwOnSetPayloadFieldWorkItemId is { } throwId
+                    ? new ThrowingSetPayloadFieldPersistence(real, throwId)
+                    : null;
+            _app.DecisionService.Override = DecisionService;
+            _app.ReExClient.Override = ReExClient;
+            // Null leaves the app's own (disabled) operator backend adapter,
+            // Notify client and background task queue in place.
+            _app.PushAdapter.Override = pushAdapter;
+            _app.NumberAdapter.Override = _numberAdapter;
+            _app.RecyclingOperationsAdapter.Override = _recyclingOperationsAdapter;
+            _app.NotifyClient.Override = notifyClient;
+            _app.BackgroundTaskQueue.Override = backgroundTaskQueue;
         }
 
         private static IAccreditationNumberAdapter BuildDefaultNumberAdapter()
@@ -7453,137 +7667,29 @@ public class ReAccreditationEndpointTests
             return adapter;
         }
 
+        public IServiceProvider Services => _app.Services;
+
         public IWorkItemPersistence Persistence =>
             Services.GetRequiredService<IWorkItemPersistence>();
 
         public IOverseasSiteRecyclingOperationsAdapter RecyclingOperationsAdapter =>
             _recyclingOperationsAdapter;
 
-        public Task SeedAsync(WorkItem item, CancellationToken cancellationToken)
-        {
-            EnsureProductionIndexes();
-            return Persistence.CreateAsync(item, cancellationToken);
-        }
-
         /// <summary>
-        /// RA-291: force construction of every <c>MongoService</c> that owns
-        /// indexes on the shared <c>workItems</c> collection, so integration
-        /// tests run against the SAME index set production has.
-        ///
-        /// Resolving <see cref="IWorkItemPersistence"/> is what actually does
-        /// this: its <c>DefineIndexes</c> owns every production index on this
-        /// collection, including the unique + sparse index on
-        /// <c>payload.accreditationId</c> (see its own doc comment for why —
-        /// that index used to also be read by the now-retired
-        /// <c>AccreditationIdLookup</c>, whose own <c>DefineIndexes</c> was
-        /// deliberately empty for exactly this reason). That is exactly why
-        /// the duplicate-key bug in the current-query stamp reached the real
-        /// stack with 968 tests green: nothing had forced this construction
-        /// yet at the time.
+        /// RA-291: tests run against the SAME index set production has: every
+        /// <c>MongoService</c> that owns indexes on the shared <c>workItems</c>
+        /// collection is the persistence's <c>DefineIndexes</c>, including the
+        /// unique + sparse index on <c>payload.accreditationId</c> (the
+        /// duplicate-key bug in the current-query stamp reached the real stack
+        /// with 968 tests green because nothing had forced its construction).
+        /// The shared app builds it at startup and the restore keeps it.
         /// </summary>
-        private void EnsureProductionIndexes()
+        public Task SeedAsync(WorkItem item, CancellationToken cancellationToken) =>
+            Persistence.CreateAsync(item, cancellationToken);
+
+        public HttpClient CreateClient()
         {
-            _ = Persistence;
-        }
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            if (_notifyClient is not null)
-            {
-                // The notification hook is only registered when Notify is on.
-                builder.UseSetting("Notify:Enabled", "true");
-            }
-
-            builder.ConfigureServices(services =>
-            {
-                services.RemoveAll<IWorkItemPersistence>();
-                services.RemoveAll<IMongoDbClientFactory>();
-                services.RemoveAll<IReAccreditationDecisionService>();
-                services.RemoveAll<IReExAccreditationClient>();
-
-                var clientFactory = new TestMongoDbClientFactory(
-                    _fixture.ConnectionString,
-                    _databaseName
-                );
-                services.AddSingleton<IMongoDbClientFactory>(clientFactory);
-
-                services.AddSingleton<IWorkItemPersistence>(sp =>
-                {
-                    var real = new WorkItemPersistence(
-                        clientFactory,
-                        sp.GetRequiredService<ILoggerFactory>()
-                    );
-                    if (_raceWorkItemId is { } raceId)
-                    {
-                        return new RacingPersistence(
-                            real,
-                            raceId,
-                            async () =>
-                            {
-                                // Mutate the on-disk doc so the engine's
-                                // version-conditional ReplaceAsync misses.
-                                var current = await real.GetByIdAsync(raceId);
-                                if (current is not null)
-                                {
-                                    await real.ReplaceAsync(current);
-                                }
-                            }
-                        );
-                    }
-                    if (_throwOnSetPayloadFieldWorkItemId is { } throwId)
-                    {
-                        return new ThrowingSetPayloadFieldPersistence(real, throwId);
-                    }
-                    return real;
-                });
-
-                services.AddSingleton(DecisionService);
-                services.AddSingleton(ReExClient);
-
-                if (_pushAdapter is not null)
-                {
-                    services.RemoveAll<IOperatorBackendPushAdapter>();
-                    services.AddSingleton(_pushAdapter);
-                }
-
-                // RA-448 phase 2: always substitute — the real
-                // HttpAccreditationNumberAdapter needs a live backend this
-                // integration suite doesn't have.
-                services.RemoveAll<IAccreditationNumberAdapter>();
-                services.AddSingleton(_numberAdapter);
-
-                // RA-469: same reasoning — the real
-                // HttpOverseasSiteRecyclingOperationsAdapter needs a live
-                // backend this integration suite doesn't have.
-                services.RemoveAll<IOverseasSiteRecyclingOperationsAdapter>();
-                services.AddSingleton(_recyclingOperationsAdapter);
-
-                // RA-527: optional, so a test can see whether an email was
-                // sent or a background job (publishing, a status push) queued.
-                if (Logs is not null)
-                {
-                    var logs = Logs;
-                    services.RemoveAll<ILoggerFactory>();
-                    services.AddSingleton<ILoggerFactory>(_ =>
-                        LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(logs)));
-                }
-
-                if (_notifyClient is not null)
-                {
-                    services.RemoveAll<INotifyClient>();
-                    services.AddSingleton(_notifyClient);
-                }
-                if (_backgroundTaskQueue is not null)
-                {
-                    services.RemoveAll<IBackgroundTaskQueue>();
-                    services.AddSingleton(_backgroundTaskQueue);
-                }
-            });
-        }
-
-        protected override void ConfigureClient(HttpClient client)
-        {
-            base.ConfigureClient(client);
+            var client = _app.CreateClient();
             client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultHeaderName, _clientId);
             if (_userId is not null)
             {
@@ -7598,23 +7704,13 @@ public class ReAccreditationEndpointTests
             {
                 client.DefaultRequestHeaders.Add("x-cdp-user-nation", _nation);
             }
+            return client;
         }
 
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                try
-                {
-                    var clientFactory = Services.GetRequiredService<IMongoDbClientFactory>();
-                    clientFactory.GetClient().DropDatabase(_databaseName);
-                }
-                catch
-                {
-                    // Best-effort.
-                }
-            }
-            base.Dispose(disposing);
-        }
+        /// <summary>
+        /// Nothing to release: the app is the class's. The test's background
+        /// jobs are waited for, and its database restored, by the test class.
+        /// </summary>
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }
