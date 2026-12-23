@@ -1,17 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.Notifications;
 using EprRegisterEnrolManagementBe.Utils.Background;
 using EprRegisterEnrolManagementBe.Utils.Mongo;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
-using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using NSubstitute;
@@ -25,28 +20,56 @@ namespace EprRegisterEnrolManagementBe.Test.TestSupport;
 /// backend posts it. The operator-backend push adapter, the accreditation number adapter and
 /// the Notify client are fakes: a test reads the pushes the adapter received
 /// (every push succeeds unless told otherwise) and can assert the others are
-/// never used. <see cref="ConfigureTestServices"/> adds a test's own
-/// registrations (fault injection) after all of that.
+/// never used.
+/// RA-941: this is a test's view of an app its class shares
+/// (<see cref="OverseasSiteApps"/>): the database was put back before the
+/// test, and the view's fakes, <see cref="DecoratePersistence"/>,
+/// <see cref="AccreditationSummaryAdapter"/> and <see cref="Logs"/> go into
+/// the app's slots when the view is first used. <see cref="Settings"/> and
+/// <see cref="Logs"/> pick the shared app for that startup shape. Only a test
+/// that needs a host of its own (<see cref="ConfigureTestServices"/>,
+/// <see cref="OwnHost"/>) gets one, started on first use as before.
 /// </summary>
-internal sealed class OverseasSiteAppFactory : WebApplicationFactory<Program>
+internal sealed class OverseasSiteAppFactory : IAsyncDisposable
 {
     public const int SiteChargePence = 32800;
 
     /// <summary>The payment date the lifecycle tests duly make with: three days ago.</summary>
     public static readonly DateOnly PaymentDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-3);
 
-    private readonly MongoIntegrationFixture _fixture;
+    private readonly OverseasSiteApps _apps;
+    private OverseasSiteApp? _app;
+    private bool _ownHost;
 
-    private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName("addors");
-
-    /// <summary>The ephemeral database this app writes to.</summary>
-    public string DatabaseName => _databaseName;
-
-    /// <summary>Runs after the factory's own service registrations.</summary>
+    /// <summary>
+    /// Registrations of the test's own (fault injection), after the app's: the test gets a host of its own, as
+    /// they change how the app is built.
+    /// </summary>
     public Action<IServiceCollection>? ConfigureTestServices { get; init; }
+
+    /// <summary>A host of the test's own, for a test about startup itself or a fresh database.</summary>
+    public bool OwnHost { get; init; }
 
     /// <summary>Configuration settings (RA-769: <c>TestOrganisations:Enabled</c>) the app starts with.</summary>
     public IReadOnlyDictionary<string, string>? Settings { get; init; }
+
+    /// <summary>Wraps the app's real work item persistence for this test (fault injection).</summary>
+    public Func<IWorkItemPersistence, IWorkItemPersistence>? DecoratePersistence { get; init; }
+
+    /// <summary>The accreditation summary adapter for this test; the app's own unless given.</summary>
+    public IAccreditationSummaryAdapter? AccreditationSummaryAdapter { get; init; }
+
+    /// <summary>Receives what the app logs during this test (the app then replaces the Serilog factory).</summary>
+    public CapturingLoggerProvider? Logs { get; init; }
+
+    private OverseasSiteApp App => _app ??= Attach();
+
+    /// <summary>The ephemeral database this app writes to.</summary>
+    public string DatabaseName => App.DatabaseName;
+
+    public IServiceProvider Services => App.Services;
+
+    public HttpClient CreateClient() => App.CreateClient();
 
     public IOperatorBackendPushAdapter PushAdapter { get; } = Substitute.For<IOperatorBackendPushAdapter>();
 
@@ -169,9 +192,9 @@ internal sealed class OverseasSiteAppFactory : WebApplicationFactory<Program>
     public static Task<HttpResponseMessage> PostConfirmContactAsync(HttpClient client, Guid id, CancellationToken ct) =>
         client.PostAsync($"/work-items/{id}/confirm-contact", content: null, ct);
 
-    public OverseasSiteAppFactory(MongoIntegrationFixture fixture, params OperatorBackendPushResult[] decisionResults)
+    public OverseasSiteAppFactory(OverseasSiteApps apps, params OperatorBackendPushResult[] decisionResults)
     {
-        _fixture = fixture;
+        _apps = apps;
         var results = decisionResults.Length == 0 ? [OperatorBackendPushResult.Success()] : decisionResults;
         // Every push succeeds, except that each decision push returns the next
         // of decisionResults (the last one repeats).
@@ -270,7 +293,7 @@ internal sealed class OverseasSiteAppFactory : WebApplicationFactory<Program>
             {
                 Assert.Fail($"Work item {workItemId} has no {count} '{action}' audit entries.");
             }
-            await Task.Delay(50, ct);
+            await Task.Delay(10, ct);
         }
     }
 
@@ -295,49 +318,65 @@ internal sealed class OverseasSiteAppFactory : WebApplicationFactory<Program>
         await drained.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
     }
 
-    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    /// <summary>
+    /// Picks the app (the class's shared one for this startup shape, unless the
+    /// test needs its own or another view is still using it) and puts this
+    /// test's fakes in its slots.
+    /// </summary>
+    private OverseasSiteApp Attach()
     {
-        builder.UseSetting("WorkItems:SeedOnStartup", "false");
-        // On, so a decision email would be sent if add-ORS registered a hook.
-        builder.UseSetting("Notify:Enabled", "true");
-        foreach (var (key, value) in Settings ?? new Dictionary<string, string>())
+        OverseasSiteApp app;
+        if (ConfigureTestServices is null && !OwnHost)
         {
-            builder.UseSetting(key, value);
-        }
-        builder.ConfigureServices(services =>
-        {
-            services.UseEphemeralMongoPersistence(_fixture, _databaseName);
-            services.RemoveAll<IOperatorBackendPushAdapter>();
-            services.AddSingleton(PushAdapter);
-            services.RemoveAll<IAccreditationNumberAdapter>();
-            services.AddSingleton(NumberAdapter);
-            services.RemoveAll<INotifyClient>();
-            services.AddSingleton(NotifyClient);
-            ConfigureTestServices?.Invoke(services);
-        });
-    }
-
-    protected override void ConfigureClient(HttpClient client)
-    {
-        base.ConfigureClient(client);
-        client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultHeaderName, "test-client");
-        client.DefaultRequestHeaders.Add("x-cdp-user-id", "alice-1");
-        client.DefaultRequestHeaders.Add("x-cdp-user-name", "Alice Example");
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            try
+            app = _apps.For(Settings, captureLogs: Logs is not null);
+            if (app.ActiveView is null)
             {
-                Services.GetRequiredService<IMongoDbClientFactory>().GetClient().DropDatabase(_databaseName);
+                app.ActiveView = this;
+                app.InUse = true;
             }
-            catch
+            else
             {
-                // Best-effort; the ephemeral mongod dies with the fixture.
+                app = NewOwnHost();
             }
         }
-        base.Dispose(disposing);
+        else
+        {
+            app = NewOwnHost();
+        }
+
+        app.PushAdapter.Override = PushAdapter;
+        app.NumberAdapter.Override = NumberAdapter;
+        app.NotifyClient.Override = NotifyClient;
+        app.AccreditationSummaryAdapter.Override = AccreditationSummaryAdapter;
+        app.Logs = Logs;
+        app.Persistence.Override = DecoratePersistence?.Invoke(app.RealPersistence);
+        return app;
+    }
+
+    private OverseasSiteApp NewOwnHost()
+    {
+        _ownHost = true;
+        return new OverseasSiteApp(_apps.Mongo, Settings, captureLogs: Logs is not null, ConfigureTestServices);
+    }
+
+    /// <summary>
+    /// A host of the test's own is stopped and its database dropped. A shared
+    /// app is left to the class, which waits for the test's background jobs
+    /// and restores the database.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (_app is null)
+        {
+            return;
+        }
+        if (_ownHost)
+        {
+            await _app.DisposeAsync();
+        }
+        else if (ReferenceEquals(_app.ActiveView, this))
+        {
+            _app.ActiveView = null;
+        }
     }
 }

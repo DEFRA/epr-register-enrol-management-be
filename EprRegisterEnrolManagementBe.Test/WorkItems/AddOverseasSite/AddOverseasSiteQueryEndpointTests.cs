@@ -17,8 +17,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// Driven through the real ASP.NET pipeline with the production modules
 /// registered and a fake push adapter, against ephemeral MongoDB.
 /// </summary>
-public sealed class AddOverseasSiteQueryEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteQueryEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string Reason = "Please confirm the site address and upload the BES certificate.";
 
     /// <summary>A one-site submission whose site carries address, contact and one interim site.</summary>
@@ -343,8 +350,8 @@ public sealed class AddOverseasSiteQueryEndpointTests(MongoIntegrationFixture fi
         Assert.Equal("I-001", interimChange.GetProperty("siteNumber").GetString());
         Assert.Equal("Old interim", interimChange.GetProperty("changes").GetProperty("siteName").GetProperty("from").GetString());
 
-        // No status-push echo of the move onto Updated (give a background push time to arrive).
-        await Task.Delay(500, ct);
+        // No status-push echo of the move onto Updated (let any background push run first).
+        await factory.DrainBackgroundQueueAsync(ct);
         Assert.Empty(factory.Pushes);
         Assert.DoesNotContain((await factory.Persistence.GetByIdAsync(id, ct))!.AuditLog, a => a.Action.StartsWith("status-push"));
     }

@@ -18,15 +18,23 @@ namespace EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 /// </summary>
 internal static class OperatorBackendRetryPipeline
 {
+    /// <param name="timeProvider">
+    /// The clock the retry delays and per-attempt timeouts run on: the system
+    /// clock unless given (tests pass a fake one, so a timeout needs no real wait).
+    /// </param>
     public static ResiliencePipeline<HttpResponseMessage> Build(
         ILogger logger,
         string operationName,
         int maxRetryAttempts,
         int perAttemptTimeoutSeconds,
-        TimeSpan maxBackoff
+        TimeSpan maxBackoff,
+        TimeProvider? timeProvider = null
     )
     {
-        var builder = new ResiliencePipelineBuilder<HttpResponseMessage>()
+        var builder = new ResiliencePipelineBuilder<HttpResponseMessage>
+        {
+            TimeProvider = timeProvider ?? TimeProvider.System,
+        }
             .AddRetry(
                 new RetryStrategyOptions<HttpResponseMessage>
                 {

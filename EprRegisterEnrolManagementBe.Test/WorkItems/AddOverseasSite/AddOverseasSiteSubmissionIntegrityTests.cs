@@ -16,8 +16,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// <c>POST /work-items</c> against the fixture's replica-set MongoDB, so the
 /// transaction is real.
 /// </summary>
-public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteSubmissionIntegrityTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string ReplayHeader = "X-Idempotent-Replay";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -212,7 +219,7 @@ public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixt
     {
         // The second site's work item insert fails, after the first site's
         // work item and both sequence increments were written.
-        await using var factory = NewFactory(FailSessionInsert(2));
+        await using var factory = NewFactory(decoratePersistence: FailSessionInsert(2));
         using var client = factory.CreateClient();
 
         var failed = await client.PostAsJsonAsync("/work-items", Submission("request-fails"), Ct);
@@ -234,7 +241,7 @@ public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixt
         // Inserts 1-3 are the first submission's sites. The second
         // submission's second site (insert 5) fails, after both of its
         // increments were applied to the existing counters.
-        await using var factory = NewFactory(FailSessionInsert(5));
+        await using var factory = NewFactory(decoratePersistence: FailSessionInsert(5));
         using var client = factory.CreateClient();
         await PostCreatedAsync(client, Submission("request-first"));
 
@@ -348,15 +355,14 @@ public sealed class AddOverseasSiteSubmissionIntegrityTests(MongoIntegrationFixt
             .EnumerateArray()
             .Select(w => w.GetProperty("applicationReference").GetString());
 
-    private OverseasSiteAppFactory NewFactory(Action<IServiceCollection>? configureServices = null) =>
-        new(fixture) { ConfigureTestServices = configureServices };
+    // RA-941: configureServices gives the test a host of its own; decoratePersistence does not.
+    private OverseasSiteAppFactory NewFactory(
+        Action<IServiceCollection>? configureServices = null,
+        Func<IWorkItemPersistence, IWorkItemPersistence>? decoratePersistence = null
+    ) => new(fixture) { ConfigureTestServices = configureServices, DecoratePersistence = decoratePersistence };
 
-    private static Action<IServiceCollection> FailSessionInsert(int failOn) =>
-        services =>
-            Decorate<IWorkItemPersistence>(
-                services,
-                inner => new FailingSessionInsertPersistence(inner, failOn)
-            );
+    private static Func<IWorkItemPersistence, IWorkItemPersistence> FailSessionInsert(int failOn) =>
+        inner => new FailingSessionInsertPersistence(inner, failOn);
 
     /// <summary>Replace the last registration of <typeparamref name="TService"/> with <paramref name="wrap"/> of it.</summary>
     private static void Decorate<TService>(IServiceCollection services, Func<TService, TService> wrap)

@@ -17,8 +17,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.WithdrawOverseasSite;
 /// ephemeral MongoDB. RA-767: the operator backend sends a request holding both
 /// adds and withdrawals as one POST, each site naming its own type.
 /// </summary>
-public sealed class WithdrawOverseasSiteSubmissionEndpointTests(MongoIntegrationFixture fixture)
+public sealed class WithdrawOverseasSiteSubmissionEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<JsonElement> PostCreatedAsync(HttpClient client, object body)

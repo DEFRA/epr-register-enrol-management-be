@@ -4,7 +4,6 @@ using System.Text.Json;
 using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
-using Microsoft.Extensions.DependencyInjection;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
@@ -13,8 +12,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// RA-720: the operator backend records a GOV.UK Pay card payment on an add-ORS work item
 /// (<c>POST /work-items/{id}/card-payment</c>), after which duly making takes the card payment's date and asks for none.
 /// </summary>
-public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteCardPaymentEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private static readonly DateTime PaidAt = new(2026, 11, 30, 14, 26, 53, DateTimeKind.Utc);
 
     private static object CardPayment(string govUkPayPaymentId = "govpay-1", int amountPence = SiteChargePence) =>
@@ -296,7 +302,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture)
         {
-            ConfigureTestServices = services => ConflictingWrites.Install(services, always: false),
+            DecoratePersistence = inner => new ConflictingWrites(inner, always: false),
         };
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, "card-pay-retry", siteCount: 1, ct);
@@ -316,7 +322,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture)
         {
-            ConfigureTestServices = services => ConflictingWrites.Install(services, always: true),
+            DecoratePersistence = inner => new ConflictingWrites(inner, always: true),
         };
         using var client = factory.CreateClient();
         var ids = await factory.SubmitAsync(client, "card-pay-conflict", siteCount: 1, ct);
@@ -330,7 +336,7 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
 
     /// <summary>
     /// The first (or every) write to the armed work item throws the optimistic-concurrency exception a competing
-    /// writer would cause. Static because the factory builds the decorator itself.
+    /// writer would cause. Static because the app builds the decorator (DecoratePersistence).
     /// </summary>
     private sealed class ConflictingWrites(IWorkItemPersistence inner, bool always) : ForwardingWorkItemPersistence(inner)
     {
@@ -343,20 +349,6 @@ public sealed class AddOverseasSiteCardPaymentEndpointTests(MongoIntegrationFixt
         {
             s_armed = id;
             s_thrown = 0;
-        }
-
-        public static void Install(IServiceCollection services, bool always)
-        {
-            var real = services.Last(d => d.ServiceType == typeof(IWorkItemPersistence));
-            services.Remove(real);
-            services.AddSingleton<IWorkItemPersistence>(sp => new ConflictingWrites(
-                (IWorkItemPersistence)(
-                    real.ImplementationInstance
-                    ?? real.ImplementationFactory?.Invoke(sp)
-                    ?? ActivatorUtilities.CreateInstance(sp, real.ImplementationType!)
-                ),
-                always
-            ));
         }
 
         public override Task ReplaceAsync(WorkItem workItem, CancellationToken cancellationToken = default)

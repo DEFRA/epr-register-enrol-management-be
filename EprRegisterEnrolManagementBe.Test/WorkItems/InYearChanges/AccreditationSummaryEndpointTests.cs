@@ -9,8 +9,6 @@ using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.InYearChanges;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Models;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using NSubstitute;
@@ -24,8 +22,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.InYearChanges;
 /// registered, against ephemeral MongoDB, from a submission posted as the operator backend posts it. The operator
 /// backend read adapter is a fake.
 /// </summary>
-public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AccreditationSummaryEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string ApplicationId = "6a1b2c3d4e5f6a1b2c3d4e5f";
 
     private static readonly OperatorAccreditationSummary Live = new(
@@ -77,7 +82,7 @@ public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fi
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static OverseasSiteAppFactory NewFactory(
-        MongoIntegrationFixture fixture,
+        OverseasSiteApps fixture,
         IAccreditationSummaryAdapter adapter,
         bool testOrganisations = false,
         CapturingLoggerProvider? logs = null
@@ -89,23 +94,11 @@ public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fi
             {
                 [TestOrganisations.EnabledKey] = testOrganisations ? "true" : "false",
             },
-            ConfigureTestServices = services =>
-            {
-                // The fake stands in for the real adapter. With test organisations on, production registers the
-                // decorator over the real adapter (see TestOrganisationsWiringTests), so do the same over the fake.
-                services.RemoveAll<IAccreditationSummaryAdapter>();
-                services.AddSingleton<IAccreditationSummaryAdapter>(
-                    testOrganisations ? new TestOrganisationAccreditationSummaryAdapter(adapter) : adapter
-                );
-                if (logs is not null)
-                {
-                    // Serilog owns the factory in the real host, so replace it to capture what the endpoint logs.
-                    services.RemoveAll<ILoggerFactory>();
-                    services.AddSingleton<ILoggerFactory>(_ =>
-                        LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(logs))
-                    );
-                }
-            },
+            // The fake stands in for the real adapter. With test organisations on, production registers the
+            // decorator over the real adapter (see TestOrganisationsWiringTests), so do the same over the fake.
+            AccreditationSummaryAdapter = testOrganisations ? new TestOrganisationAccreditationSummaryAdapter(adapter) : adapter,
+            // Serilog owns the factory in the real host, so the app replaces it to capture what the endpoint logs.
+            Logs = logs,
         };
     }
 
@@ -349,20 +342,8 @@ public sealed class AccreditationSummaryEndpointTests(MongoIntegrationFixture fi
         var adapter = AdapterReturning(AccreditationSummaryReadResult.Success(Live));
         await using var factory = new OverseasSiteAppFactory(fixture)
         {
-            ConfigureTestServices = services =>
-            {
-                services.RemoveAll<IAccreditationSummaryAdapter>();
-                services.AddSingleton(adapter);
-                var real = services.Last(d => d.ServiceType == typeof(IWorkItemPersistence));
-                services.Remove(real);
-                services.AddSingleton<IWorkItemPersistence>(sp => new FailingLookupPersistence(
-                    (IWorkItemPersistence)(
-                        real.ImplementationInstance
-                        ?? real.ImplementationFactory?.Invoke(sp)
-                        ?? ActivatorUtilities.CreateInstance(sp, real.ImplementationType!)
-                    )
-                ));
-            },
+            AccreditationSummaryAdapter = adapter,
+            DecoratePersistence = inner => new FailingLookupPersistence(inner),
         };
         using var client = factory.CreateClient();
         var id = await SubmitAsync(factory, client, "summary-lookup-failed");
