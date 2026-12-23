@@ -16,10 +16,15 @@ public sealed class SubmissionPayloadReadSelectedTests
         Assert.Equal(selected, SubmissionPayload.ReadSelected(site));
     }
 
-    public static TheoryData<BsonDocument?> SitesWithoutABooleanSelectedFlag =>
+    [Fact]
+    public void No_site_is_null()
+    {
+        Assert.Null(SubmissionPayload.ReadSelected(null));
+    }
+
+    public static TheoryData<BsonDocument> SitesWithoutABooleanSelectedFlag =>
         new()
         {
-            null,
             new BsonDocument { ["siteId"] = "site-1" },
             new BsonDocument { [SubmissionPayload.SiteSelectedField] = BsonNull.Value },
             new BsonDocument { [SubmissionPayload.SiteSelectedField] = "true" },
@@ -28,7 +33,7 @@ public sealed class SubmissionPayloadReadSelectedTests
 
     [Theory]
     [MemberData(nameof(SitesWithoutABooleanSelectedFlag))]
-    public void No_site_or_a_non_boolean_selected_flag_is_null(BsonDocument? site)
+    public void A_non_boolean_selected_flag_is_null(BsonDocument site)
     {
         Assert.Null(SubmissionPayload.ReadSelected(site));
     }
