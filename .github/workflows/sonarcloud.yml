@@ -2,6 +2,15 @@ name: Run SonarCloud coverage scan
 
 on:
   workflow_call:
+    inputs:
+      # PR checks pass the name of the artifact holding pr-validator's cobertura
+      # coverage, so the .NET tests run once. Publish passes nothing and the
+      # scan runs the tests itself, as before.
+      coverage-artifact:
+        description: Artifact with the cobertura coverage of this commit's test run; empty runs the tests here
+        type: string
+        required: false
+        default: ""
 
 permissions:
   id-token: write
@@ -65,15 +74,39 @@ jobs:
         run: |
           mkdir -p ./.sonar/coverage
           dotnet tool update dotnet-coverage --tool-path ./.sonar/coverage
+      - name: Download test coverage
+        if: inputs.coverage-artifact != '' && github.actor != 'dependabot[bot]'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.coverage-artifact }}
+          path: ${{ runner.temp }}/coverage-artifact
+      # Sonar reads Visual Studio coverage XML, not cobertura. Converting keeps
+      # every line's hit/miss, which is all Sonar imports from this format (the
+      # source paths match: both jobs check out to the same runner path).
+      - name: Convert test coverage for Sonar
+        if: inputs.coverage-artifact != '' && github.actor != 'dependabot[bot]'
+        env:
+          COVERAGE_DIR: ${{ runner.temp }}/coverage-artifact
+        run: |
+          mapfile -t FILES < <(find "$COVERAGE_DIR" -name '*.cobertura.xml')
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::error::No cobertura file in the coverage artifact"
+            exit 1
+          fi
+          ./.sonar/coverage/dotnet-coverage merge -f xml -o coverage.xml "${FILES[@]}"
       - name: Build and analyze
         if: github.actor != 'dependabot[bot]'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # Needed to get PR information, if any
           SONAR_TOKEN: ${{ secrets.EPR_SONAR_TOKEN }}
+          COVERAGE_ARTIFACT: ${{ inputs.coverage-artifact }}
         run: |
           ./.sonar/scanner/dotnet-sonarscanner begin /k:"DEFRA_epr-register-enrol-management-be" /o:"defra" /d:sonar.token="$SONAR_TOKEN" /d:sonar.host.url="https://sonarcloud.io" /d:sonar.cs.vscoveragexml.reportsPaths=coverage.xml /d:sonar.javascript.lcov.reportPaths=js-coverage/lcov.info /d:sonar.coverage.exclusions="tools/CustomAnalyzers/**"
+          # The C# analysis needs this build even when the coverage came from the artifact.
           dotnet build --no-incremental
-          ./.sonar/coverage/dotnet-coverage collect "dotnet test" -f xml -o "coverage.xml"
+          if [ -z "$COVERAGE_ARTIFACT" ]; then
+            ./.sonar/coverage/dotnet-coverage collect "dotnet test" -f xml -o "coverage.xml"
+          fi
           mkdir -p js-coverage
           node --test --experimental-test-coverage --test-coverage-include='docs/diagnostics/**' --test-coverage-exclude='**/node_modules/**' --test-coverage-exclude='**/*.test.cjs' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=js-coverage/lcov.info docs/diagnostics/*.test.cjs
           ./.sonar/scanner/dotnet-sonarscanner end /d:sonar.token="$SONAR_TOKEN"
