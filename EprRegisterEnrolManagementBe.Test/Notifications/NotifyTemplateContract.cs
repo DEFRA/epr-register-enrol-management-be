@@ -345,15 +345,15 @@ internal static class NotifyTemplateContract
                 "regulator_name",
                 "regulator_email"
             ),
-            // The shape of the ORS InYearSlaExtended; confirm against the
-            // template once the product owner has created it.
             ["TonnageSlaExtended"] = Set(
                 "organisation_name",
                 "contactName",
                 "reference",
                 "registration_number",
                 "accreditation_number",
-                "sla_deadline"
+                "sla_deadline",
+                "regulator_name",
+                "regulator_email"
             ),
             ["TonnageApproved"] = Set(
                 "organisation_name",

@@ -143,7 +143,7 @@ internal sealed class TonnageBandUpgradeNotificationHook(
                     TonnageNotificationTemplates.SlaExtended,
                     actionId,
                     NotificationRecipientRoles.Operator,
-                    reference => InYearWorkItemNotifications.SlaExtended(workItem, payload, reference),
+                    reference => SlaExtended(workItem, payload, reference),
                     user,
                     cancellationToken
                 );
@@ -265,6 +265,14 @@ internal sealed class TonnageBandUpgradeNotificationHook(
     private string RegulatorName(InYearNotificationPayload payload) => settings.RegulatorName(payload.NationText);
 
     private string RegulatorEmail(InYearNotificationPayload payload) => RegulatorMailbox(payload) ?? string.Empty;
+
+    private Dictionary<string, string> SlaExtended(WorkItem workItem, InYearNotificationPayload payload, string reference)
+    {
+        var personalisation = InYearWorkItemNotifications.SlaExtended(workItem, payload, reference);
+        personalisation[RegulatorNameKey] = RegulatorName(payload);
+        personalisation[RegulatorEmailKey] = RegulatorEmail(payload);
+        return personalisation;
+    }
 
     private Dictionary<string, string> OperatorSubmission(InYearNotificationPayload payload, string reference)
     {

@@ -187,6 +187,8 @@ public class TonnageBandUpgradeNotificationHookTests
         var sent = Assert.Single(_sent);
         Assert.Equal("TonnageSlaExtended", sent.TemplateKey);
         Assert.Equal("12 May 2026", sent.Personalisation["sla_deadline"]);
+        Assert.Contains("regulator_name", sent.Personalisation.Keys);
+        Assert.Contains("regulator_email", sent.Personalisation.Keys);
     }
 
     [Fact]
