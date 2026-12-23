@@ -250,8 +250,10 @@ public sealed class InterimSiteRenumberingEndpointTests(MongoIntegrationFixture 
     }
 
     [Fact]
-    public async Task A_site_not_on_the_work_item_is_left_alone()
+    public async Task A_site_not_on_the_work_item_is_reported_as_not_held_not_settled()
     {
+        // The backend names the work items holding the site; one that does not hold it is something to look at, not
+        // "unchanged", which the backend would take as settled and so skip the work item silently.
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
@@ -259,9 +261,28 @@ public sealed class InterimSiteRenumberingEndpointTests(MongoIntegrationFixture 
 
         var response = await PutAsync(client, Body(Item(id, Site("9", "SN-0101", "003"))), ct);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(InterimSiteRenumberingOutcomes.Unchanged, await OutcomeOfAsync(response, ct));
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var outcome = Assert.Single((await response.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("workItems").EnumerateArray());
+        Assert.Equal(InterimSiteRenumberingOutcomes.SiteNotHeld, outcome.GetProperty("outcome").GetString());
+        Assert.Contains("9", outcome.GetProperty("detail").GetString());
         Assert.Equal("SN-0101", SitesOf((await factory.Persistence.GetByIdAsync(id, ct))!)[0]["interimSites"][0]["siteNumber"].AsString);
+    }
+
+    [Fact]
+    public async Task A_work_item_holding_only_some_of_the_requested_sites_is_not_written()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var id = await SeedReAccreditationAsync(factory, ct, OpenState, Ors(1, Interim(2, "SN-0101")));
+
+        var response = await PutAsync(client, Body(Item(id, Site("2", "SN-0101", "003"), Site("9", "SN-0102", "004"))), ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(InterimSiteRenumberingOutcomes.SiteNotHeld, await OutcomeOfAsync(response, ct));
+        var item = (await factory.Persistence.GetByIdAsync(id, ct))!;
+        Assert.Equal("SN-0101", SitesOf(item)[0]["interimSites"][0]["siteNumber"].AsString);
+        Assert.DoesNotContain(item.AuditLog, a => a.Action == InterimSiteRenumberingService.AuditAction);
     }
 
     [Fact]

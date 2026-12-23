@@ -1083,7 +1083,7 @@ ADR-0006). It passes a caller whose `clientId` is the operator backend's
 organisations are enabled (never prod), the mgmt-tests suite's, which stands in
 for the backend (ADR-0009). Every other caller, management-fe included, is
 `403`: a read-only caller is logged at Error as above, any other at Warning.
-There are two such routes. `PUT /work-items/ors-ids` (RA-867) corrects the ORS
+There are three such routes. `PUT /work-items/ors-ids` (RA-867) corrects the ORS
 IDs work items hold, as the last step of a Reg-Accred ORS ID alignment, made
 while the backend's own transaction is still open. Each listed work item names
 its sites as `{siteId, fromOrsId, toOrsId}`: a re-accreditation item's sites are
@@ -1108,7 +1108,34 @@ with a `reversalOf` detail, and every work item the put-back finds already corre
 is marked (`ReversedOrsIdRequests`, in a version-guarded write), so a slow original
 that lands afterwards re-reads the item and applies nothing. An in-year item the
 request names through more than one site holding its ID is a `conflict`. The route
-needs a user (`401` `user-required`). The other is `POST /work-items/{id}/card-payment`, which records a
+needs a user (`401` `user-required`).
+
+`PUT /work-items/interim-site-numbers` (RA-872) renumbers the interim sites work
+items hold after the backend's domain model migration renumbered them (`SN-0101`
+becomes `003`). Unlike the ORS ID correction it is sent outside the backend's
+transaction, retried until each work item settles, so each work item stands alone:
+one that is missing or cannot be renumbered is reported and the others are still
+written. Each listed work item names its interim sites as `{siteId,
+fromSiteNumber, toSiteNumber}`, found by `siteId` (compared as a string) wherever
+the item holds them: the `interimSites` list and the `interimSite` mirror, under
+`payload.site` (in-year) or each of `payload.overseasSites.sites` (re-accreditation).
+An interim site id is only unique within one application, so it is only looked for
+on the work items named. Outcomes: `updated`; `unchanged` (every site already on
+its new number, so a resend changes nothing); `skipped-closed` (the item is in a
+terminal state and `InterimSiteRenumbering:IncludeClosed` is off; default on);
+`not-found`; `conflict` (a site holds neither number, or the item kept changing over
+three version-guarded attempts); and `site-not-held` (a requested site is not on
+the item at all, so the backend's record and the item disagree). For the last three
+nothing is written on that item, and the answer is `409`
+`interim-site-renumbering-not-settled` with each item's outcome; otherwise `200`.
+Each item that changes is written in one update guarded on its version and on each
+position still holding the id and number read there (`CorrectPayloadPathsAsync`),
+with one `interim-site-numbers-renumbered` audit entry ("Interim site numbers
+renumbered"; details `reason`, `source`, `requestId`, `siteCount`,
+`sites.N.siteId|siteName|from|to`), without changing its state. The route needs a
+user (`401` `user-required`); the backend sends "Domain model migration".
+
+The third is `POST /work-items/{id}/card-payment`, which records a
 confirmed GOV.UK Pay card payment on a charged work item. If the item is not
 yet duly made and has no payment date, its payment date becomes the UK day it
 was paid; otherwise the payment is recorded and the date left alone. A repeat

@@ -14,7 +14,13 @@ const path = require("node:path");
 const SCRIPT = path.join(__dirname, "ra872-interim-site-numbers.js");
 const GLOBALS = ["db", "print", "printjson", "RA872_TARGET_DB"];
 
-function harness(items = [], renumbered = 0) {
+// countDocuments answers by query: {} is every work item, an $or the ones holding interim sites, an audit action the
+// renumbered ones.
+function harness(
+    items = [],
+    renumbered = 0,
+    { workItems = 10, withInterimSites = 3 } = {},
+) {
     const state = {
         output: [],
         queries: [],
@@ -29,6 +35,8 @@ function harness(items = [], renumbered = 0) {
         },
         countDocuments(filter) {
             state.counts.push(filter);
+            if (Object.keys(filter).length === 0) return workItems;
+            if (filter.$or) return withInterimSites;
             return renumbered;
         },
     };
@@ -174,9 +182,33 @@ test("counts the work items renumbered by RA-872", () => {
     load();
 
     assert.deepEqual(results(state)[1], { renumbered: 7 });
-    assert.deepEqual(state.counts[0], {
-        "auditLog.action": "interim-site-numbers-renumbered",
+    assert.ok(
+        state.counts.some(
+            (filter) =>
+                filter["auditLog.action"] === "interim-site-numbers-renumbered",
+        ),
+    );
+});
+
+test("says how many work items it examined and how many hold interim sites, not just the zero", () => {
+    const state = harness([], 0, { workItems: 105, withInterimSites: 40 });
+
+    load();
+
+    const [a] = results(state);
+    assert.equal(a.workItemsExamined, 105);
+    assert.equal(a.workItemsWithInterimSites, 40);
+    assert.equal(a.total, 0);
+});
+
+test("refuses to report on an empty collection, which is more likely the wrong database than a clean one", () => {
+    const state = harness([], 0, { workItems: 0 });
+
+    assert.throws(() => load("mistyped-db"), {
+        message: /mistyped-db\.workItems holds no work items/,
     });
+    assert.equal(state.queries.length, 0);
+    assert.equal(state.output.length, 0);
 });
 
 test("refuses to write: every mutating method on the collection throws", () => {

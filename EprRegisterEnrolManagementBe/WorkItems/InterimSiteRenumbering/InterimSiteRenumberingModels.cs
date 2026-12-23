@@ -44,7 +44,7 @@ public static class InterimSiteRenumberingOutcomes
     /// <summary>The work item's interim site numbers were changed and an audit entry added.</summary>
     public const string Updated = "updated";
 
-    /// <summary>Every requested site already held its new number, or is not on this work item; nothing was written.</summary>
+    /// <summary>Every requested site already held its new number; nothing was written.</summary>
     public const string Unchanged = "unchanged";
 
     /// <summary>The work item is closed and closed work items keep their numbers (<c>InterimSiteRenumbering:IncludeClosed</c>).</summary>
@@ -55,6 +55,12 @@ public static class InterimSiteRenumberingOutcomes
 
     /// <summary>A site on the work item holds neither its from nor its to number, or the work item kept changing.</summary>
     public const string Conflict = "conflict";
+
+    /// <summary>
+    /// A requested interim site is not on the work item at all, so the work item is not written. The backend named
+    /// this work item as holding it, so it is something to look at, not something to skip.
+    /// </summary>
+    public const string SiteNotHeld = "site-not-held";
 
     /// <summary>True for the outcomes that leave the work item as the request wants it.</summary>
     public static bool IsSettled(string outcome) => outcome is Updated or Unchanged or SkippedClosed;

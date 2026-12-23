@@ -127,6 +127,23 @@ const projection = {
     "payload.overseasSites.sites.interimSite.siteNumber": 1,
 };
 
+// What it examined, so a wrong database or collection reads as one rather than as a clean "total: 0". An empty
+// collection is refused outright: it is far more likely a mistyped RA872_TARGET_DB than a case management with no work.
+const workItemsExamined = collection.countDocuments({});
+if (workItemsExamined === 0) {
+    throw new Error(
+        `ra872-interim-site-numbers: ${TARGET_DB}.workItems holds no work items. Is RA872_TARGET_DB the case management database?`,
+    );
+}
+const workItemsWithInterimSites = collection.countDocuments({
+    $or: [
+        { "payload.site.interimSites.0": { $exists: true } },
+        { "payload.site.interimSite": { $exists: true } },
+        { "payload.overseasSites.sites.interimSites.0": { $exists: true } },
+        { "payload.overseasSites.sites.interimSite": { $exists: true } },
+    ],
+});
+
 const byTypeAndState = {};
 const shown = [];
 let total = 0;
@@ -156,7 +173,13 @@ collection
 print(
     `A. work items holding an interim site number that is not three digits, in ${TARGET_DB} (expected before phase 5: total 0)`,
 );
-printjson({ total, byTypeAndState, shown });
+printjson({
+    workItemsExamined,
+    workItemsWithInterimSites,
+    total,
+    byTypeAndState,
+    shown,
+});
 
 print(
     "B. work items with an interim-site-numbers-renumbered audit entry, for context",
