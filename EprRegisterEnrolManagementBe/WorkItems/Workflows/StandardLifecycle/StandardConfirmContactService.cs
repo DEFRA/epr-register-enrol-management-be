@@ -173,7 +173,7 @@ internal sealed class StandardConfirmContactService(
                     user,
                     appliedAt,
                     stampedEffectiveDate,
-                    ApprovalDateFor(stampedEffectiveDate, automaticEffectiveDate),
+                    ApprovalDateFor(strategy, stampedEffectiveDate, automaticEffectiveDate),
                     delivery.Result.InterimSiteNumbers,
                     cancellationToken
                 )
@@ -212,7 +212,10 @@ internal sealed class StandardConfirmContactService(
         return strategy!.Determinations.CheckConfirmContact(workItemId, workItem, step, logger);
     }
 
-    /// <summary>The approval date to record: only a date the system chose, never one the officer entered.</summary>
-    private static DateOnly? ApprovalDateFor(DateOnly? stamped, DateOnly? automatic) =>
-        stamped is null ? automatic : null;
+    /// <summary>
+    /// The approval date to record: only for a type that records one, and only a date the system chose, never one
+    /// the officer entered.
+    /// </summary>
+    private static DateOnly? ApprovalDateFor(IStandardLifecycleStrategy strategy, DateOnly? stamped, DateOnly? automatic) =>
+        strategy.RecordsApprovalDate && stamped is null ? automatic : null;
 }

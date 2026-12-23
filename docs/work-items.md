@@ -1342,10 +1342,10 @@ own seven template keys and triggers, below.
   Each has its own switch in `Notify:TriggersEnabled`, shipped off. The assignment
   email says `assigned to <name>`, `reassigned to <name>` or `unassigned`, and
   names the officer who made the change. The approval email carries no date.
-- **Approval date.** When confirm contact approves an item whose strategy has an
-  automatic effective date (the tonnage band upgrade among them) and no date was
-  entered, the `applicant-contacted` audit entry also records `approvalDate`
-  (`yyyy-MM-dd`, the system date). management-fe shows it as "Approval date".
+- **Approval date (RA-840 AC08).** When confirm contact approves a tonnage band
+  upgrade, the `applicant-contacted` audit entry also records `approvalDate`
+  (`yyyy-MM-dd`, the system date). management-fe shows it as "Approval date". A
+  strategy opts in with `RecordsApprovalDate`; every other type records none.
 - Every notification entry carries `templateKey`, `templateId`, `reference`,
   `recipientRole` (`operator` or `regulator`), `lifecycleEvent` and `status`
   (`accepted`, `failed` or `skipped`). A sent one adds `recipient`,

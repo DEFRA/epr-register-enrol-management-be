@@ -183,6 +183,11 @@ public sealed class AddNewOverseasSiteLifecycleEndpointTests(MongoIntegrationFix
             ],
             factory.Pushes
         );
+        // RA-840 AC08 is for the tonnage upgrade only: this approval records no approvalDate.
+        Assert.DoesNotContain(
+            granted.AuditLog,
+            a => a.Action == "applicant-contacted" && a.Details.ContainsKey("approvalDate")
+        );
     }
 
     // RA-797 AC8: the case closes as Refused and the push carries no date.

@@ -45,5 +45,8 @@ internal sealed class TonnageBandUpgradeLifecycleStrategy(StandardDeterminationW
     ) =>
         outcome == StandardDecisionOutcome.Approved ? StandardEffectiveDate.OfApprovedDetermination(workItem) : null;
 
+    /// <summary>RA-840 AC08: an approval's date is shown on both services, so it is recorded.</summary>
+    public bool RecordsApprovalDate => true;
+
     public int? ReadChargePence(WorkItem workItem) => TonnageBandUpgradeType.ReadChargePence(workItem.Payload);
 }
