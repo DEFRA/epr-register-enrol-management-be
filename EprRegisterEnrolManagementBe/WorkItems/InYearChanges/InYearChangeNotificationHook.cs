@@ -323,7 +323,38 @@ internal sealed class InYearChangeNotificationHook(
 
     private static bool IsOrsChange(WorkItem workItem) => s_orsChangeTypes.Contains(workItem.TypeId);
 
-    private string TypeName(WorkItem workItem) => registry.Find(workItem.TypeId)?.DisplayName ?? workItem.TypeId;
+    /// <summary>
+    /// The ((application_type)) of <paramref name="workItem"/>: for a new or
+    /// updated ORS, approved or registered from its site's flag; otherwise the
+    /// type's own name.
+    /// </summary>
+    private string TypeName(WorkItem workItem) =>
+        OrsRequestTypeName(workItem.TypeId, new InYearNotificationPayload(workItem.Payload).SiteSelected)
+        ?? registry.Find(workItem.TypeId)?.DisplayName
+        ?? workItem.TypeId;
+
+    /// <summary>
+    /// RA-948: "New approved ORS", "New registered ORS", "Update approved ORS" or
+    /// "Update registered ORS", the labels case management's
+    /// <c>describeRequestType</c> gives. A missing flag reads as the type's
+    /// <see cref="IWorkItemType.DefaultSiteSelected"/>, as it would have been
+    /// saved: registered for a new ORS, approved for an update. Null for any
+    /// other type, whose name does not depend on the flag.
+    /// </summary>
+    private static string? OrsRequestTypeName(string typeId, bool? selected)
+    {
+        if (string.Equals(typeId, AddNewOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return selected == true ? "New approved ORS" : "New registered ORS";
+        }
+
+        if (string.Equals(typeId, UpdateOverseasSiteType.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return selected == false ? "Update registered ORS" : "Update approved ORS";
+        }
+
+        return null;
+    }
 
     private Task SendPerItemAsync(
         WorkItem workItem,
