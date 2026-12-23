@@ -303,6 +303,94 @@ internal static class NotifyTemplateContract
                 "material",
                 "work_item_link"
             ),
+
+            // RA-840: the tonnage band upgrade's own templates, confirmed
+            // against the Notify designs of 2026-12-23.
+            ["TonnageSubmitted"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "date",
+                "regulator_name",
+                "regulator_email",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material"
+            ),
+            ["TonnageRegulatorSubmission"] = Set(
+                "organisation_name",
+                "application_type",
+                "year",
+                "date",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "work_item_link"
+            ),
+            ["TonnageDulyMade"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "submission_date",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "regulator_name",
+                "regulator_email"
+            ),
+            ["TonnageSlaExtended"] = Set(
+                "organisation_name",
+                "contactName",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "sla_deadline",
+                "regulator_name",
+                "regulator_email"
+            ),
+            ["TonnageApproved"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "portal_link",
+                "regulator_name",
+                "regulator_email"
+            ),
+            ["TonnageRefused"] = Set(
+                "organisation_name",
+                "contactName",
+                "application_type",
+                "year",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "portal_link",
+                "regulator_name",
+                "regulator_email"
+            ),
+            ["TonnageOfficerAssignment"] = Set(
+                "organisation_name",
+                "application_type",
+                "year",
+                "assignment_event",
+                "changed_by",
+                "reference",
+                "registration_number",
+                "accreditation_number",
+                "material",
+                "work_item_link"
+            ),
         };
 
     /// <summary>
@@ -351,6 +439,13 @@ internal static class NotifyTemplateContract
             ["InYearRegulatorSubmission"] = RequiredPlaceholders["InYearRegulatorSubmission"],
             ["InYearQueryResponse"] = RequiredPlaceholders["InYearQueryResponse"],
             ["InYearOfficerAssignment"] = RequiredPlaceholders["InYearOfficerAssignment"],
+            ["TonnageSubmitted"] = RequiredPlaceholders["TonnageSubmitted"],
+            ["TonnageRegulatorSubmission"] = RequiredPlaceholders["TonnageRegulatorSubmission"],
+            ["TonnageDulyMade"] = RequiredPlaceholders["TonnageDulyMade"],
+            ["TonnageSlaExtended"] = RequiredPlaceholders["TonnageSlaExtended"],
+            ["TonnageApproved"] = RequiredPlaceholders["TonnageApproved"],
+            ["TonnageRefused"] = RequiredPlaceholders["TonnageRefused"],
+            ["TonnageOfficerAssignment"] = RequiredPlaceholders["TonnageOfficerAssignment"],
         };
 
     private static IReadOnlySet<string> Set(params string[] keys) =>

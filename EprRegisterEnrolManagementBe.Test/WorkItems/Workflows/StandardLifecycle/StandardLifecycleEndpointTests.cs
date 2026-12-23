@@ -987,6 +987,7 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
             ClaimsPrincipal user,
             DateTimeOffset appliedAt,
             DateOnly? pushedEffectiveDate,
+            DateOnly? approvalDate,
             IReadOnlyDictionary<Guid, string> interimSiteNumbers,
             CancellationToken cancellationToken
         ) =>
@@ -995,6 +996,7 @@ public sealed class StandardLifecycleEndpointTests(MongoIntegrationFixture fixtu
                 user,
                 appliedAt,
                 pushedEffectiveDate,
+                approvalDate,
                 interimSiteNumbers,
                 cancellationToken
             );

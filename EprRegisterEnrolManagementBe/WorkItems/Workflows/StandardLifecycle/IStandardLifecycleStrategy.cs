@@ -85,6 +85,14 @@ internal interface IStandardLifecycleStrategy : IStandardDulyMakingRules
     ) => null;
 
     /// <summary>
+    /// RA-840 AC08: whether approving at confirm contact records the system's
+    /// approval date (<c>approvalDate</c> on the <c>applicant-contacted</c> entry),
+    /// from <see cref="AutomaticEffectiveDate"/>. False (the default) records none,
+    /// so a type opts in; only the tonnage band upgrade does.
+    /// </summary>
+    bool RecordsApprovalDate => false;
+
+    /// <summary>
     /// RA-698: whether the post-commit status push also reports a query
     /// response (<c>resume-during-*</c>). False for a type whose operator
     /// journey is itself the sender of the response (add-ORS), so the move is
