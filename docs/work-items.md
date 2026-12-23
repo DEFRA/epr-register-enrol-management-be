@@ -1298,8 +1298,9 @@ Notify emails of an in-year ORS change (add, new, update and withdraw ORS) and
 records each through `WorkItemNotificationSender`, which the re-accreditation
 hook also uses. It is registered by each of the four ORS modules
 (`AddInYearChangeNotifications`, once however many ask) and only while
-`Notify:Enabled` is on. The tonnage band upgrade shares the in-year category but
-has no emails, so the hook acts on the four ORS type ids only.
+`Notify:Enabled` is on. The hook acts on the four ORS type ids only. The tonnage
+band upgrade (RA-840) has its own `TonnageBandUpgradeNotificationHook`, with its
+own seven template keys and triggers, below.
 
 | Event | Template key | To |
 |---|---|---|
@@ -1331,6 +1332,29 @@ has no emails, so the hook acts on the four ORS type ids only.
   sends.
 - `portal_link` is `OPERATOR_SERVICE_BASE_URL`; `work_item_link` is built from
   `CASE_MANAGEMENT_BASE_URL`.
+- **Tonnage band upgrade emails (RA-840).** `TonnageBandUpgradeNotificationHook`
+  (`WorkItems/TonnageBandUpgrade`) sends the templates in the Notify folders
+  "Operator- Tonnage" and "Regulator- Tonnage". It is registered by the tonnage
+  module through `AddInYearChangeNotifications`, and acts on the tonnage type id
+  only. Both hooks build the notification through `InYearWorkItemNotifications`.
+
+  | Event | Template key | To |
+  |---|---|---|
+  | Submitted | `TonnageSubmitted` | the submitter |
+  | Submitted | `TonnageRegulatorSubmission` | the nation's regulator mailbox |
+  | `duly-make`, `duly-make-during-query` | `TonnageDulyMade` | the submitter |
+  | `sla-extend` | `TonnageSlaExtended` | the submitter |
+  | `confirm-contact-approved` | `TonnageApproved` | the submitter |
+  | `confirm-contact-rejected` | `TonnageRefused` | the submitter |
+  | assigned, reassigned, unassigned | `TonnageOfficerAssignment` | the regulator mailbox |
+
+  Each has its own switch in `Notify:TriggersEnabled`, shipped off. The assignment
+  email says `assigned to <name>`, `reassigned to <name>` or `unassigned`, and
+  names the officer who made the change. The approval email carries no date.
+- **Approval date (RA-840 AC08).** When confirm contact approves a tonnage band
+  upgrade, the `applicant-contacted` audit entry also records `approvalDate`
+  (`yyyy-MM-dd`, the system date). management-fe shows it as "Approval date". A
+  strategy opts in with `RecordsApprovalDate`; every other type records none.
 - Every notification entry carries `templateKey`, `templateId`, `reference`,
   `recipientRole` (`operator` or `regulator`), `lifecycleEvent` and `status`
   (`accepted`, `failed` or `skipped`). A sent one adds `recipient`,

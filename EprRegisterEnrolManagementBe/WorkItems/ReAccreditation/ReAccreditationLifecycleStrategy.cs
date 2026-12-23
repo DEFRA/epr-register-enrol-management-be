@@ -192,6 +192,7 @@ internal sealed class ReAccreditationDeterminationSteps(
         ClaimsPrincipal user,
         DateTimeOffset appliedAt,
         DateOnly? pushedEffectiveDate,
+        DateOnly? approvalDate,
         IReadOnlyDictionary<Guid, string> interimSiteNumbers,
         CancellationToken cancellationToken
     ) => approvalService.ApproveAsync(workItemId, user, appliedAt, pushedEffectiveDate, cancellationToken);
