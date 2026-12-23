@@ -39,6 +39,11 @@ public sealed class UpdateOverseasSiteQueryEndpointTests(OverseasSiteApps fixtur
             body["payload"]!["sites"]![0]!["interimSiteChanges"]![1]!["changeId"] = s_addedInterimChangeId.ToString();
         }
 
+        return await SubmitBodyAsync(client, body);
+    }
+
+    private static async Task<Guid> SubmitBodyAsync(HttpClient client, JsonObject body)
+    {
         var response = await client.PostAsJsonAsync("/work-items", body, Ct);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var created = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
@@ -275,9 +280,13 @@ public sealed class UpdateOverseasSiteQueryEndpointTests(OverseasSiteApps fixtur
     }
 
     [Theory]
-    [InlineData("country")]
-    [InlineData("operationCodes")]
-    public async Task A_response_that_changes_a_locked_field_is_a_400(string field)
+    [InlineData("country", "x")]
+    [InlineData("coordinates", "x")]
+    // RA-935: an added answer the ORS could not hold.
+    [InlineData("baselCodes", "B3011,GB040,B1010,B1020")]
+    [InlineData("operationCodes", "")]
+    [InlineData("conditionsOfExport", "yes")]
+    public async Task A_response_that_changes_a_locked_field_is_a_400(string field, string value)
     {
         await using var factory = new OverseasSiteAppFactory(fixture);
         using var client = factory.CreateClient();
@@ -288,11 +297,100 @@ public sealed class UpdateOverseasSiteQueryEndpointTests(OverseasSiteApps fixtur
         var response = await PostResumeAsync(
             client,
             id,
-            ResumeBody(site: new Dictionary<string, string> { [field] = "x" })
+            ResumeBody(site: new Dictionary<string, string> { [field] = value })
         );
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("queried", (await factory.Persistence.GetByIdAsync(id, Ct))!.StateId);
+    }
+
+    // RA-935: on an approved ORS the operator backend lets a query response add the Basel codes, recycling operations
+    // and conditions of export the ORS holds none of; they are recorded beside the update like any other change.
+    [Fact]
+    public async Task A_response_adding_missing_Basel_codes_operations_and_conditions_of_export_is_recorded_beside_the_update()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var body = UpdateOverseasSiteSubmissions.Body("update-query-added-answers", siteCount: 1);
+        // As an ORS imported from Re/Ex without them holds: no codes, an empty list of operations, no conditions.
+        body["payload"]!["sites"]![0]!["operationCodes"] = new JsonArray();
+        var id = await SubmitBodyAsync(client, body);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+        var site = new Dictionary<string, string>
+        {
+            ["baselCodes"] = "GB040,B3011",
+            ["operationCodes"] = "R3,R4",
+            ["conditionsOfExport"] = "true",
+        };
+
+        var resumed = await PostResumeAsync(client, id, ResumeBody(site: site));
+
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        var updated = (await factory.Persistence.GetByIdAsync(id, Ct))!;
+        Assert.Equal("updated", updated.StateId);
+        var changes = updated.Payload["latestQueryResponse"]["siteChanges"].AsBsonDocument;
+        Assert.Equal(BsonNull.Value, changes["baselCodes"]["from"]);
+        Assert.Equal("GB040,B3011", changes["baselCodes"]["to"].AsString);
+        Assert.Equal(BsonNull.Value, changes["operationCodes"]["from"]);
+        Assert.Equal("R3,R4", changes["operationCodes"]["to"].AsString);
+        Assert.Equal(BsonNull.Value, changes["conditionsOfExport"]["from"]);
+        Assert.Equal("true", changes["conditionsOfExport"]["to"].AsString);
+        // The submitted update is as sent.
+        var submitted = updated.Payload["site"].AsBsonDocument;
+        Assert.DoesNotContain(submitted.Names, n => n is "code1" or "baselCodes" or "conditionsOfExport");
+        Assert.Empty(submitted["operationCodes"].AsBsonArray);
+
+        // A retried send of the same response adds nothing.
+        Assert.Equal(HttpStatusCode.OK, (await PostResumeAsync(client, id, ResumeBody(site: site))).StatusCode);
+        Assert.Single((await factory.Persistence.GetByIdAsync(id, Ct))!.AuditLog, a => a.Action == "query-responded");
+    }
+
+    // RA-935: the values each is recorded as changing from are read as the update leaves the ORS: its Basel codes from
+    // its code slots, its operations from their list and its conditions of export from their flag. As the operator
+    // backend sends it, the ORS holds none of them and the update's proposed details carry the answers it adds.
+    // Management-be validates only the shape of these fields, as for the others: the operator backend, which offers
+    // them only while the ORS holds none, is the only guard against overwriting a value the ORS holds.
+    [Fact]
+    public async Task An_added_answer_is_recorded_against_the_value_the_update_leaves_the_ORS_with()
+    {
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var body = UpdateOverseasSiteSubmissions.Body("update-query-added-from", siteCount: 1);
+        body["payload"]!["material"] = "Steel";
+        var submittedSite = body["payload"]!["sites"]![0]!.AsObject();
+        submittedSite["operationCodes"] = new JsonArray();
+        var proposed = submittedSite["proposed"]!.AsObject();
+        proposed["code1"] = "B3011";
+        proposed["operationCodes"] = new JsonArray("R4", "R3");
+        proposed["conditionsOfExport"] = false;
+        var id = await SubmitBodyAsync(client, body);
+        Assert.Equal(HttpStatusCode.OK, (await PostQueryAsync(client, id)).StatusCode);
+        await factory.WaitForAuditAsync(id, "query-push-sent", Ct);
+
+        var resumed = await PostResumeAsync(
+            client,
+            id,
+            ResumeBody(
+                site: new Dictionary<string, string>
+                {
+                    ["baselCodes"] = "B1010",
+                    ["operationCodes"] = "R3,R4",
+                    ["conditionsOfExport"] = "true",
+                }
+            )
+        );
+
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        var changes = (await factory.Persistence.GetByIdAsync(id, Ct))!
+            .Payload["latestQueryResponse"]["siteChanges"]
+            .AsBsonDocument;
+        Assert.Equal("B3011", changes["baselCodes"]["from"].AsString);
+        Assert.Equal("B1010", changes["baselCodes"]["to"].AsString);
+        // The same operations, sorted: no change.
+        Assert.False(changes.Contains("operationCodes"));
+        Assert.Equal("false", changes["conditionsOfExport"]["from"].AsString);
+        Assert.Equal("true", changes["conditionsOfExport"]["to"].AsString);
     }
 
     [Fact]

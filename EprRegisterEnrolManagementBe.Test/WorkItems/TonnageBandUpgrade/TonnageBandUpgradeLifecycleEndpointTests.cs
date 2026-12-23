@@ -151,6 +151,18 @@ public sealed class TonnageBandUpgradeLifecycleEndpointTests(OverseasSiteApps fi
         var closed = await factory.WaitForAuditAsync(id, "status-push-sent", Ct, count: 2);
         Assert.Equal(outcome, closed.StateId);
         DateOnly? pushedDate = outcome == "approved" ? UkCalendar.DateOf(determination.CreatedAt) : null;
+        // RA-840: Case Management shows the approval date on the applicant-contacted entry; a refusal has none.
+        var contacted = Assert.Single(closed.AuditLog, a => a.Action == "applicant-contacted");
+        Assert.Equal(outcome, contacted.Details["outcome"]);
+        if (pushedDate is { } approvalDate)
+        {
+            Assert.Equal(approvalDate.ToString("yyyy-MM-dd"), contacted.Details["approvalDate"]);
+        }
+        else
+        {
+            Assert.False(contacted.Details.ContainsKey("approvalDate"));
+        }
+
         Assert.Equal(
             [
                 new Push(ChangeRequest, BestEffort, id, "submitted", "duly-made", "duly-make"),

@@ -250,6 +250,11 @@ public sealed class UpdateOverseasSiteLifecycleEndpointTests(OverseasSiteApps fi
             ),
             factory.Pushes.Last()
         );
+        // RA-840 AC08 is for the tonnage upgrade only: this approval records no approvalDate.
+        Assert.DoesNotContain(
+            closed.AuditLog,
+            a => a.Action == "applicant-contacted" && a.Details.ContainsKey("approvalDate")
+        );
     }
 
     private static async Task<Guid> SubmitAsync(HttpClient client, string operatorRequestId, bool registered = false)
