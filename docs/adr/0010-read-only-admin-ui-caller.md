@@ -66,7 +66,8 @@ signed-in user.
    operatorOrganisationId, organisationName, site?: { selected } } }`. This is
    exactly what the Admin UI's search shows, so the submitter, the
    operator's contact details and the rest of the payload never leave this
-   service for that caller, whatever its own masking code does. Other callers get the full item.
+   service for that caller, whatever its own masking code does. Other
+   callers get the full item.
    `site` (RA-947) carries only the site's `selected` flag, which the Admin
    UI needs to label an ORS approved or registered; it is omitted when the
    payload has no site with a boolean `selected` flag.

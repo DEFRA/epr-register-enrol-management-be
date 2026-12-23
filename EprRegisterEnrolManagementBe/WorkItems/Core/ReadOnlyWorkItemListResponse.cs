@@ -49,10 +49,8 @@ public sealed record ReadOnlyWorkItemListItem(
     // an ORS item approved or registered. No site (tonnage, re-accreditation),
     // or a site without a boolean selected flag → omitted.
     private static ReadOnlyWorkItemSite? OptionalSite(WorkItem item) =>
-        SubmissionPayload.ReadSite(item.Payload) is { } site
-        && site.TryGetValue(SubmissionPayload.SiteSelectedField, out var selected)
-        && selected.IsBoolean
-            ? new ReadOnlyWorkItemSite(selected.AsBoolean)
+        SubmissionPayload.ReadSelected(SubmissionPayload.ReadSite(item.Payload)) is { } selected
+            ? new ReadOnlyWorkItemSite(selected)
             : null;
 
     // Absent or BSON null → null: these fields are optional on stored items

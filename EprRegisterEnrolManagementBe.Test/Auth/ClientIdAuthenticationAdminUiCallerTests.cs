@@ -5,11 +5,14 @@ using System.Text.Json;
 using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.Utils.Logging;
+using EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Endpoints;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx.Dtos;
+using EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
+using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -712,7 +715,7 @@ public class ClientIdAuthenticationAdminUiCallerTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
-    private static WorkItem ItemWithContactDetails(Guid? id = null, string typeId = "re-accreditation") =>
+    private static WorkItem ItemWithContactDetails(Guid? id = null, string typeId = ReAccreditationType.Id) =>
         new()
         {
             Id = id ?? s_workItemId,
@@ -803,7 +806,7 @@ public class ClientIdAuthenticationAdminUiCallerTests
         var (factory, app, _) = NewApp();
         await using var _f = factory;
         await using var _a = app;
-        var ors = ItemWithContactDetails(typeId: "update-overseas-site");
+        var ors = ItemWithContactDetails(typeId: UpdateOverseasSiteType.Id);
         ors.Payload["site"] = new BsonDocument
         {
             ["siteId"] = "site-1",
@@ -837,8 +840,33 @@ public class ClientIdAuthenticationAdminUiCallerTests
         await using var _a = app;
         factory
             .MockPersistence.QueryAsync(Arg.Any<WorkItemQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new WorkItemPage([ItemWithContactDetails(typeId: "upgrade-tonnage-band")], 1, 1, 50));
+            .Returns(new WorkItemPage([ItemWithContactDetails(typeId: TonnageBandUpgradeType.Id)], 1, 1, 50));
         using var client = AdminClient(factory, app, "nonce-admin-projection-no-site");
+
+        var item = await FirstListedItemAsync(client);
+
+        Assert.False(item.GetProperty("payload").TryGetProperty("site", out _));
+    }
+
+    [Fact]
+    public async Task Admin_ui_gets_no_site_for_an_ors_item_whose_site_has_no_selected_flag()
+    {
+        // RA-947: a site without a boolean selected flag sends no site key, so
+        // none of the site's other fields leave this service either.
+        var (factory, app, _) = NewApp();
+        await using var _f = factory;
+        await using var _a = app;
+        var ors = ItemWithContactDetails(typeId: AddNewOverseasSiteType.Id);
+        ors.Payload["site"] = new BsonDocument
+        {
+            ["siteId"] = "site-1",
+            ["addressLine1"] = "1 Overseas Road",
+            ["contactEmail"] = "site@example.com",
+        };
+        factory
+            .MockPersistence.QueryAsync(Arg.Any<WorkItemQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new WorkItemPage([ors], 1, 1, 50));
+        using var client = AdminClient(factory, app, "nonce-admin-projection-site-no-selected");
 
         var item = await FirstListedItemAsync(client);
 

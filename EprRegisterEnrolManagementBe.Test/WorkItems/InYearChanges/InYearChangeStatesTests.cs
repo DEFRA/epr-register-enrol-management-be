@@ -1,6 +1,11 @@
 using EprRegisterEnrolManagementBe.Test.Auth;
+using EprRegisterEnrolManagementBe.WorkItems.AddNewOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
+using EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
+using EprRegisterEnrolManagementBe.WorkItems.UpdateOverseasSite;
+using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.InYearChanges;
@@ -18,11 +23,11 @@ public sealed class InYearChangeStatesTests
     public static TheoryData<string> InYearChangeTypeIds =>
         new()
         {
-            "add-overseas-site",
-            "add-new-overseas-site",
-            "update-overseas-site",
-            "withdraw-overseas-site",
-            "upgrade-tonnage-band",
+            AddOverseasSiteType.Id,
+            AddNewOverseasSiteType.Id,
+            UpdateOverseasSiteType.Id,
+            WithdrawOverseasSiteType.Id,
+            TonnageBandUpgradeType.Id,
         };
 
     [Theory]
