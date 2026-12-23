@@ -814,7 +814,7 @@ internal sealed class AddOverseasSiteResumeService(
             case AddOverseasSiteResumeRules.BaselCodes:
                 return ReadBaselCodes(target);
             case AddOverseasSiteResumeRules.ConditionsOfExport:
-                return target.TryGetValue(field, out var flag) && flag.IsBoolean ? (flag.AsBoolean ? "true" : "false") : null;
+                return ReadFlag(target, field);
             default:
                 var payloadKey = PayloadKey(field);
                 return ReadString(target, payloadKey) ?? (payloadKey == field ? null : ReadString(target, field));
@@ -882,6 +882,17 @@ internal sealed class AddOverseasSiteResumeService(
 
     private static string? ReadString(BsonDocument document, string key) =>
         document.TryGetValue(key, out var existing) && existing.IsString ? existing.AsString : null;
+
+    // RA-935: a flag as the "true" or "false" a response carries (null when it holds none).
+    private static string? ReadFlag(BsonDocument document, string key)
+    {
+        if (!document.TryGetValue(key, out var flag) || !flag.IsBoolean)
+        {
+            return null;
+        }
+
+        return flag.AsBoolean ? "true" : "false";
+    }
 
     /// <summary>
     /// The operator backend submits the site's rejected-loads text as
