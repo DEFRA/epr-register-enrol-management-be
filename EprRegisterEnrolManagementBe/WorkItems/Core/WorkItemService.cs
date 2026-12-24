@@ -583,7 +583,7 @@ public sealed class WorkItemService : IWorkItemService
             // The work item's own TypeId says which type it is.
             itemSite.Remove(SubmissionPayload.SiteTypeIdField);
             // RA-681: always saved, so a site sent without it takes its type's.
-            if (!itemSite.TryGetValue(SubmissionPayload.SiteSelectedField, out var selected) || !selected.IsBoolean)
+            if (SubmissionPayload.ReadSelected(itemSite) is null)
             {
                 itemSite[SubmissionPayload.SiteSelectedField] = siteType.DefaultSiteSelected;
             }
