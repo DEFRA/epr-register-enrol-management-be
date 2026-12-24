@@ -209,11 +209,10 @@ internal static class SubmissionPayload
             : null;
 
     /// <summary>
-    /// RA-948: <paramref name="site"/>'s <see cref="SiteSelectedField"/>, or
-    /// <c>null</c> when there is no site or the flag is absent or not a
-    /// boolean. Each caller decides what a missing flag means.
+    /// A site's own <see cref="SiteSelectedField"/> flag, or <c>null</c> when there is no site or the flag is
+    /// absent or not a boolean. Each caller decides what a missing flag means.
     /// </summary>
-    public static bool? ReadSiteSelected(BsonDocument? site) =>
+    public static bool? ReadSelected(BsonDocument? site) =>
         site is not null && site.TryGetValue(SiteSelectedField, out var selected) && selected.IsBoolean
             ? selected.AsBoolean
             : null;

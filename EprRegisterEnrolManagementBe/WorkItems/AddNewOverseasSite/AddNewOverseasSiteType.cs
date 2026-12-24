@@ -63,7 +63,7 @@ internal sealed class AddNewOverseasSiteType : IWorkItemType
 
     /// <summary>RA-667: whether the site is a new approved ORS: its <c>selected</c> flag is true.</summary>
     public static bool IsApproved(BsonDocument? site) =>
-        SubmissionPayload.ReadSiteSelected(site) == true;
+        SubmissionPayload.ReadSelected(site) == true;
 
     public WorkItemWorkflow Workflow => s_workflow;
     public WorkItemState InitialState => Workflow.InitialState;

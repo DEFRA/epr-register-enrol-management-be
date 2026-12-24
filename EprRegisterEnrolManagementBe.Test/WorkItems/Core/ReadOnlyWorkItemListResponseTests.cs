@@ -62,6 +62,43 @@ public class ReadOnlyWorkItemListResponseTests
         _log.DidNotReceiveWithAnyArgs().Log(default, default!, default!);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_sites_boolean_selected_flag_is_projected(bool selected)
+    {
+        var item = ItemWith(
+            new BsonDocument { ["site"] = new BsonDocument { ["siteId"] = "site-1", ["selected"] = selected } }
+        );
+
+        var projected = ReadOnlyWorkItemListItem.From(item, _log);
+
+        Assert.Equal(new ReadOnlyWorkItemSite(selected), projected.Payload.Site);
+    }
+
+    public static TheoryData<BsonValue> SitesWithoutABooleanSelectedFlag() =>
+        new()
+        {
+            new BsonDocument { ["siteId"] = "site-1" },
+            new BsonDocument { ["selected"] = BsonNull.Value },
+            new BsonDocument { ["selected"] = "true" },
+            BsonNull.Value,
+            new BsonString("site-1"),
+        };
+
+    // RA-947: management-fe reads an unknown flag as approved; the Admin UI
+    // does the same from an absent site, so nothing is guessed here.
+    [Theory]
+    [MemberData(nameof(SitesWithoutABooleanSelectedFlag))]
+    public void A_site_without_a_boolean_selected_flag_is_omitted(BsonValue site)
+    {
+        var item = ItemWith(new BsonDocument { ["site"] = site });
+
+        var projected = ReadOnlyWorkItemListItem.From(item, _log);
+
+        Assert.Null(projected.Payload.Site);
+    }
+
     public static TheoryData<BsonValue> NonStringValues() =>
         new()
         {
