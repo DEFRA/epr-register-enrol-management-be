@@ -16,8 +16,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.UpdateOverseasSite;
 /// update's submitted values, not over them, and the caseworker then continues the review. Driven through the real
 /// ASP.NET pipeline with a fake push adapter, against ephemeral MongoDB.
 /// </summary>
-public sealed class UpdateOverseasSiteQueryEndpointTests(MongoIntegrationFixture fixture)
+public sealed class UpdateOverseasSiteQueryEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string Reason = "Please confirm the new site name.";
     private static readonly Guid s_addedInterimChangeId = Guid.Parse("3b0f4c52-1d7e-4a39-8a6b-5e2c9d1f7a10");
 

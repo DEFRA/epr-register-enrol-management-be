@@ -3,7 +3,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using EprRegisterEnrolManagementBe.Test.TestSupport;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
-using Microsoft.Extensions.DependencyInjection;
 using static EprRegisterEnrolManagementBe.Test.TestSupport.OverseasSiteAppFactory;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
@@ -17,8 +16,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// real ASP.NET pipeline with the production modules registered, against ephemeral
 /// MongoDB.
 /// </summary>
-public sealed class AddOverseasSiteChangeValidFromEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteChangeValidFromEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string NewDate = "2026-09-01";
     private const string Reason = "Typed the wrong month.";
 
@@ -244,7 +250,7 @@ public sealed class AddOverseasSiteChangeValidFromEndpointTests(MongoIntegration
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture)
         {
-            ConfigureTestServices = services => ConflictOnFirstReplace.Install(services),
+            DecoratePersistence = inner => new ConflictOnFirstReplace(inner, alwaysConflict: false),
         };
         using var client = factory.CreateClient();
         var id = await ApprovedAwaitingContactAsync(factory, client, "change-valid-from-retry", ct);
@@ -265,7 +271,7 @@ public sealed class AddOverseasSiteChangeValidFromEndpointTests(MongoIntegration
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture)
         {
-            ConfigureTestServices = services => ConflictOnFirstReplace.Install(services, alwaysConflict: true),
+            DecoratePersistence = inner => new ConflictOnFirstReplace(inner, alwaysConflict: true),
         };
         using var client = factory.CreateClient();
         var id = await ApprovedAwaitingContactAsync(factory, client, "change-valid-from-retry-exhausted", ct);
@@ -364,7 +370,7 @@ public sealed class AddOverseasSiteChangeValidFromEndpointTests(MongoIntegration
     /// <summary>
     /// Fault injection: the first (or, with <c>alwaysConflict</c>, every) write to the
     /// armed work item throws the optimistic-concurrency exception a competing writer
-    /// would cause. Static because the factory builds the decorator itself.
+    /// would cause. Static because the app builds the decorator (DecoratePersistence).
     /// </summary>
     private sealed class ConflictOnFirstReplace(IWorkItemPersistence inner, bool alwaysConflict)
         : ForwardingWorkItemPersistence(inner)
@@ -378,22 +384,6 @@ public sealed class AddOverseasSiteChangeValidFromEndpointTests(MongoIntegration
         {
             s_armed = id;
             s_thrown = 0;
-        }
-
-        public static void Install(IServiceCollection services, bool alwaysConflict = false)
-        {
-            var real = services.Last(d => d.ServiceType == typeof(IWorkItemPersistence));
-            services.Remove(real);
-            services.AddSingleton<IWorkItemPersistence>(sp =>
-                new ConflictOnFirstReplace(
-                    (IWorkItemPersistence)(
-                        real.ImplementationInstance
-                        ?? real.ImplementationFactory?.Invoke(sp)
-                        ?? ActivatorUtilities.CreateInstance(sp, real.ImplementationType!)
-                    ),
-                    alwaysConflict
-                )
-            );
         }
 
         public override Task ReplaceAsync(WorkItem workItem, CancellationToken cancellationToken = default)

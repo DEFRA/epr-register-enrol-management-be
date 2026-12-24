@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Code coverage settings for pr-validator's test run.
+  One test run writes both formats:
+  - cobertura: line and branch rates for the coverage threshold and PR comment.
+    Converting the binary file to cobertura afterwards drops branch data.
+  - coverage (binary): what the Sonar job converts to Visual Studio XML. It keeps
+    one range per statement, as 'dotnet-coverage collect -f xml' does. Cobertura
+    lists every line a statement spans, so converting it inflates Sonar's lines
+    to cover.
+-->
+<Configuration>
+  <Format>coverage,cobertura</Format>
+</Configuration>
