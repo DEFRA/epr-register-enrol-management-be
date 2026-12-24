@@ -216,6 +216,12 @@ site without that flag and for items with no site (tonnage,
 re-accreditation). It carries nothing else of the site. The Admin UI needs it
 to tell an approved ORS (`true`) from a registered one.
 
+Decision 3 changes too, in its test, not its rules. The states pin moved from
+`AddOverseasSiteTypeTests` to `InYearChangeStatesTests`, which now covers every
+in-year change type, because the Admin UI labels and filters all of them with
+the re-accreditation states. The read-only routes (`GET /work-items` and
+`GET /work-items/re-accreditation/states`) are the same.
+
 Management-fe's full response is unchanged, and so is decision 5's guarantee:
 the read-only caller still gets no submitter, contact details or other
 payload. Verification: `ReadOnlyWorkItemListResponseTests` and
