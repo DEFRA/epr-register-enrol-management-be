@@ -209,6 +209,15 @@ internal static class SubmissionPayload
             : null;
 
     /// <summary>
+    /// A site's own <see cref="SiteSelectedField"/> flag, or <c>null</c> when there is no site or the flag is
+    /// absent or not a boolean.
+    /// </summary>
+    public static bool? ReadSelected(BsonDocument? site) =>
+        site is not null && site.TryGetValue(SiteSelectedField, out var selected) && selected.IsBoolean
+            ? selected.AsBoolean
+            : null;
+
+    /// <summary>
     /// The work item payload's site's own charge, in pence, or <c>null</c> when it has none: an add-ORS's, and
     /// (RA-667) a new approved ORS's.
     /// </summary>
