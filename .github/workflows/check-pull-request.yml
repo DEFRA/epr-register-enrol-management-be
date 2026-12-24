@@ -186,8 +186,7 @@ jobs:
           echo "operator-be   : ${OPERATOR_BE_TAG:-latest (published image)}"
 
       - name: Run e2e tests on ${{ steps.e2e-branch.outputs.ref }}
-        # feat/RA-941-ci-test-speedups commit; re-point to the merged main SHA at merge.
-        uses: DEFRA/epr-register-enrol-mgmt-tests/run-journey-tests@9c5ec3ed265f9f4b297d6f847741328b7f43b52e
+        uses: DEFRA/epr-register-enrol-mgmt-tests/run-journey-tests@69975dc65fdfde7dbb30bba3ef21a8eda95b801b # main
         with:
           management-be: ${{ github.sha }}
           management-fe: ${{ steps.build-fe.outputs.tag }}
