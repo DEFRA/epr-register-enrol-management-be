@@ -1,7 +1,7 @@
 # ADR-0010: The Admin UI is a read-only caller
 
 **Date:** 2026-11-25
-**Status:** Accepted, amended by RA-752 (see amendment below)
+**Status:** Accepted, amended by RA-752 and RA-947 (see amendments below)
 **Issue:** RA-751 (epic RA-639, Production Support "Admin UI")
 
 ## Context
@@ -205,3 +205,19 @@ prior-year data ReEx has no record of, `502 reex-unavailable` for each ReEx
 failure (the timeout through the real `HttpClient` timeout), `405` for a
 method an opened route does not map, and is still refused on writes.
 `HttpReExAccreditationClientTests` cover each ReEx outcome.
+
+## Amendment: RA-947 (2026-12-23)
+
+RA-947 (in-year change application types in the Admin UI) adds one field to
+decision 5's projected list: `payload.site`, as `{ selected: boolean }`. It is
+present only when the item's payload has a site with a boolean `selected`
+flag (the ORS in-year change types), and omitted otherwise, including for a
+site without that flag and for items with no site (tonnage,
+re-accreditation). It carries nothing else of the site. The Admin UI needs it
+to tell an approved ORS (`true`) from a registered one.
+
+Management-fe's full response is unchanged, and so is decision 5's guarantee:
+the read-only caller still gets no submitter, contact details or other
+payload. Verification: `ReadOnlyWorkItemListResponseTests` and
+`ClientIdAuthenticationAdminUiCallerTests` assert the projected `site` and its
+omission.
