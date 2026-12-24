@@ -51,6 +51,21 @@ public interface IWorkItemType : IWorkItemTemplate
     bool DefaultSiteSelected => false;
 
     /// <summary>
+    /// RA-948: the label of a work item of this type whose site is
+    /// <see cref="SubmissionPayload.SiteSelectedField"/> (an approved ORS), as
+    /// case management labels it (e.g. "New approved ORS"). Defaults to
+    /// <see cref="DisplayName"/>: the type's name does not depend on the flag.
+    /// </summary>
+    string ApprovedDisplayName => DisplayName;
+
+    /// <summary>
+    /// RA-948: the label of a work item of this type whose site is not
+    /// <see cref="SubmissionPayload.SiteSelectedField"/> (a registered ORS)
+    /// (e.g. "New registered ORS"). Defaults to <see cref="DisplayName"/>.
+    /// </summary>
+    string RegisteredDisplayName => DisplayName;
+
+    /// <summary>
     /// RA-739: the workflow this type follows. A type that follows a shared
     /// workflow returns it here (re-accreditation returns
     /// <c>StandardWorkflow.Definition</c>) and takes <see cref="InitialState"/>,

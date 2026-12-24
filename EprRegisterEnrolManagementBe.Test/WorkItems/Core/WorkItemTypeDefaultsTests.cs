@@ -22,6 +22,17 @@ public class WorkItemTypeDefaultsTests
         Assert.Null(type.InYearChangeCode);
     }
 
+    // RA-948: a type whose name does not depend on its site's selected flag
+    // names an approved and a registered ORS alike, by its DisplayName.
+    [Fact]
+    public void A_type_that_declares_no_site_labels_takes_its_display_name_for_both()
+    {
+        IWorkItemType type = new BespokeType();
+
+        Assert.Equal("Bespoke", type.ApprovedDisplayName);
+        Assert.Equal("Bespoke", type.RegisteredDisplayName);
+    }
+
     [Fact]
     public void A_type_with_its_own_states_has_a_bespoke_workflow_built_from_them()
     {

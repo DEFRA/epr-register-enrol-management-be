@@ -3,7 +3,10 @@ using MongoDB.Bson;
 
 namespace EprRegisterEnrolManagementBe.Test.WorkItems.Core;
 
-/// <summary>RA-947: a site's own selected flag, only when it is a boolean.</summary>
+/// <summary>
+/// RA-947, RA-948: a site's own selected flag, only when it is a boolean. The one reader of the flag
+/// (RA-681), so every caller agrees on what counts as set.
+/// </summary>
 public sealed class SubmissionPayloadReadSelectedTests
 {
     [Theory]
@@ -29,6 +32,7 @@ public sealed class SubmissionPayloadReadSelectedTests
             new BsonDocument { [SubmissionPayload.SiteSelectedField] = BsonNull.Value },
             new BsonDocument { [SubmissionPayload.SiteSelectedField] = "true" },
             new BsonDocument { [SubmissionPayload.SiteSelectedField] = 1 },
+            new BsonDocument { [SubmissionPayload.SiteSelectedField] = new BsonDocument() },
         };
 
     [Theory]

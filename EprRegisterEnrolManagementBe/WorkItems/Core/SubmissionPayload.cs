@@ -210,7 +210,7 @@ internal static class SubmissionPayload
 
     /// <summary>
     /// A site's own <see cref="SiteSelectedField"/> flag, or <c>null</c> when there is no site or the flag is
-    /// absent or not a boolean.
+    /// absent or not a boolean. Each caller decides what a missing flag means.
     /// </summary>
     public static bool? ReadSelected(BsonDocument? site) =>
         site is not null && site.TryGetValue(SiteSelectedField, out var selected) && selected.IsBoolean

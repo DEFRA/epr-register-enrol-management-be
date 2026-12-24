@@ -18,6 +18,9 @@ public sealed class AddNewOverseasSiteTypeTests
 
         Assert.Equal("add-new-overseas-site", type.TypeId);
         Assert.Equal("New registered ORS", type.DisplayName);
+        // RA-948: named by its site's selected flag, as case management names it.
+        Assert.Equal("New approved ORS", type.ApprovedDisplayName);
+        Assert.Equal("New registered ORS", type.RegisteredDisplayName);
         Assert.Equal(WorkItemCategories.InYearChange, type.Category);
         Assert.Equal("ORS", type.InYearChangeCode);
         Assert.True(type.SplitsSubmissionPerSite);

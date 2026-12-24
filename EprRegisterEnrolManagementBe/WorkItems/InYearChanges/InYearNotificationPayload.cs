@@ -70,6 +70,12 @@ internal sealed class InYearNotificationPayload(BsonDocument payload)
 
     public string Country => Text(Site, "country");
 
+    /// <summary>
+    /// RA-948: the site's <c>selected</c> flag (approved ORS when true,
+    /// registered when false), or null when it is absent or not a boolean.
+    /// </summary>
+    public bool? SiteSelected => SubmissionPayload.ReadSelected(Site);
+
     private BsonDocument? SubmittedBy =>
         payload.TryGetValue(SubmittedByField, out var value) && value.IsBsonDocument ? value.AsBsonDocument : null;
 
