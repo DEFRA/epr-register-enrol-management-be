@@ -3,11 +3,11 @@ name: Run SonarCloud coverage scan
 on:
   workflow_call:
     inputs:
-      # PR checks pass the name of the artifact holding pr-validator's cobertura
+      # PR checks pass the name of the artifact holding pr-validator's binary
       # coverage, so the .NET tests run once. Publish passes nothing and the
       # scan runs the tests itself, as before.
       coverage-artifact:
-        description: Artifact with the cobertura coverage of this commit's test run; empty runs the tests here
+        description: Artifact with the binary .coverage file of this commit's test run; empty runs the tests here
         type: string
         required: false
         default: ""
@@ -80,17 +80,19 @@ jobs:
         with:
           name: ${{ inputs.coverage-artifact }}
           path: ${{ runner.temp }}/coverage-artifact
-      # Sonar reads Visual Studio coverage XML, not cobertura. Converting keeps
-      # every line's hit/miss, which is all Sonar imports from this format (the
-      # source paths match: both jobs check out to the same runner path).
+      # Sonar reads Visual Studio coverage XML. Converting the binary .coverage
+      # file is the same conversion 'collect -f xml' does: one range per
+      # statement. Don't feed it cobertura: that lists every line a multi-line
+      # statement spans, and Sonar then counts each line, doubling lines to
+      # cover. (The source paths match: both jobs check out to the same runner path.)
       - name: Convert test coverage for Sonar
         if: inputs.coverage-artifact != '' && github.actor != 'dependabot[bot]'
         env:
           COVERAGE_DIR: ${{ runner.temp }}/coverage-artifact
         run: |
-          mapfile -t FILES < <(find "$COVERAGE_DIR" -name '*.cobertura.xml')
+          mapfile -t FILES < <(find "$COVERAGE_DIR" -name '*.coverage')
           if [ ${#FILES[@]} -eq 0 ]; then
-            echo "::error::No cobertura file in the coverage artifact"
+            echo "::error::No .coverage file in the coverage artifact"
             exit 1
           fi
           ./.sonar/coverage/dotnet-coverage merge -f xml -o coverage.xml "${FILES[@]}"

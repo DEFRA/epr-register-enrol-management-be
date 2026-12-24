@@ -36,13 +36,16 @@ jobs:
       - name: Lint (dotnet format)
         run: dotnet format style --verify-no-changes
       - name: Test with coverage
-        run: dotnet test --coverage --coverage-output-format cobertura --results-directory ./coverage
+        # The settings file asks for two formats from this one run: cobertura for
+        # the threshold below, and the binary .coverage file for Sonar.
+        run: dotnet test --coverage --coverage-settings .github/coverage-settings.xml --results-directory ./coverage
       # The Sonar job reuses this coverage instead of running the tests again.
+      # It gets the binary file, not the cobertura one: see sonarcloud.yml.
       - name: Upload coverage for Sonar
         uses: actions/upload-artifact@v4
         with:
           name: management-be-coverage
-          path: ./coverage/**/*.cobertura.xml
+          path: ./coverage/**/*.coverage
           if-no-files-found: error
           retention-days: 7
       - name: Set up Node.js
