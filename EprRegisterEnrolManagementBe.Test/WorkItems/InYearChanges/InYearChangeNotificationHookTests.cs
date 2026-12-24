@@ -584,27 +584,49 @@ public class InYearChangeNotificationHookTests
         }
     }
 
-    public static TheoryData<string, string?, bool> EmailsNamingTheApplicationType() =>
+    public static TheoryData<string, string?> EmailsWithSiteDetails() =>
+        new() { { "InYearSubmitted", null }, { "InYearRegulatorSubmission", null } };
+
+    public static TheoryData<string, string?> EmailsWithoutSiteDetails() =>
         new()
         {
-            { "InYearSubmitted", null, true },
-            { "InYearRegulatorSubmission", null, true },
-            { "InYearQueried", "query-during-assessment", false },
-            { "InYearDulyMade", "duly-make", false },
-            { "InYearApproved", "confirm-contact-approved", false },
-            { "InYearRefused", "confirm-contact-rejected", false },
-            { "InYearOfficerAssignment", "assign", false },
+            { "InYearQueried", "query-during-assessment" },
+            { "InYearDulyMade", "duly-make" },
+            { "InYearApproved", "confirm-contact-approved" },
+            { "InYearRefused", "confirm-contact-rejected" },
+            { "InYearOfficerAssignment", "assign" },
         };
 
     // RA-948: every email that names the change type names an updated registered
     // ORS as such, and the submission emails' site list does too.
     [Theory]
-    [MemberData(nameof(EmailsNamingTheApplicationType))]
-    public async Task Each_email_names_an_updated_registered_ors_as_such(
+    [MemberData(nameof(EmailsWithSiteDetails))]
+    public async Task Each_email_with_site_details_names_an_updated_registered_ors_as_such(
         string templateKey,
-        string? actionId,
-        bool hasSiteDetails
+        string? actionId
     )
+    {
+        var sent = await SendForUpdatedRegisteredOrs(templateKey, actionId);
+
+        Assert.Equal("Update registered ORS", sent.Personalisation["application_type"]);
+        Assert.StartsWith("* IYC-ORS-1 (Update registered ORS): ", sent.Personalisation["site_details"], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(EmailsWithoutSiteDetails))]
+    public async Task Each_email_without_site_details_names_an_updated_registered_ors_as_such(
+        string templateKey,
+        string? actionId
+    )
+    {
+        var sent = await SendForUpdatedRegisteredOrs(templateKey, actionId);
+
+        Assert.Equal("Update registered ORS", sent.Personalisation["application_type"]);
+        Assert.False(sent.Personalisation.ContainsKey("site_details"));
+    }
+
+    /// <summary>Raises <paramref name="actionId"/> on an update-registered-ORS item and returns the one <paramref name="templateKey"/> email sent.</summary>
+    private async Task<Sent> SendForUpdatedRegisteredOrs(string templateKey, string? actionId)
     {
         var item = Item(
             "update-overseas-site",
@@ -618,13 +640,7 @@ public class InYearChangeNotificationHookTests
 
         await Raise(item, actionId);
 
-        var sent = Assert.Single(_sent, s => s.TemplateKey == templateKey);
-        Assert.Equal("Update registered ORS", sent.Personalisation["application_type"]);
-        Assert.Equal(hasSiteDetails, sent.Personalisation.ContainsKey("site_details"));
-        if (hasSiteDetails)
-        {
-            Assert.StartsWith("* IYC-ORS-1 (Update registered ORS): ", sent.Personalisation["site_details"], StringComparison.Ordinal);
-        }
+        return Assert.Single(_sent, s => s.TemplateKey == templateKey);
     }
 
     /// <summary>Raises the hook event behind <paramref name="actionId"/>: null is the submission, "assign" an assignment.</summary>
