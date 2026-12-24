@@ -26,7 +26,8 @@ namespace EprRegisterEnrolManagementBe.Test.TestSupport;
 /// test, and the view's fakes, <see cref="DecoratePersistence"/>,
 /// <see cref="AccreditationSummaryAdapter"/> and <see cref="Logs"/> go into
 /// the app's slots when the view is first used. <see cref="Settings"/> and
-/// <see cref="Logs"/> pick the shared app for that startup shape. Only a test
+/// <see cref="Logs"/> pick the shared app for that startup shape, which the
+/// class started (<see cref="OverseasSiteApps.ForAsync"/>). Only a test
 /// that needs a host of its own (<see cref="ConfigureTestServices"/>,
 /// <see cref="OwnHost"/>) gets one, started on first use as before.
 /// </summary>
@@ -319,17 +320,17 @@ internal sealed class OverseasSiteAppFactory : IAsyncDisposable
     }
 
     /// <summary>
-    /// Picks the app (the class's shared one for this startup shape, unless the
-    /// test needs its own) and puts this test's fakes in its slots. A second
-    /// live view of the same shared app would take over the first's slots, so
-    /// it throws instead.
+    /// Picks the app (the class's shared one for this startup shape, already
+    /// started, unless the test needs its own) and puts this test's fakes in
+    /// its slots. A second live view of the same shared app would take over
+    /// the first's slots, so it throws instead.
     /// </summary>
     private OverseasSiteApp Attach()
     {
         OverseasSiteApp app;
         if (ConfigureTestServices is null && !OwnHost)
         {
-            app = _apps.For(Settings, captureLogs: Logs is not null);
+            app = _apps.Started(Settings, captureLogs: Logs is not null);
             if (app.ActiveView is not null)
             {
                 throw new InvalidOperationException(

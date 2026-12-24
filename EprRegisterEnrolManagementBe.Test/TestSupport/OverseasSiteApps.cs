@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using EprRegisterEnrolManagementBe.Auth;
 using EprRegisterEnrolManagementBe.Integrations.OperatorBackend;
 using EprRegisterEnrolManagementBe.Notifications;
@@ -16,22 +17,25 @@ namespace EprRegisterEnrolManagementBe.Test.TestSupport;
 /// <summary>
 /// RA-941: the class fixture of the add-ORS and other overseas-site endpoint
 /// test classes. It holds the apps their tests share, one per startup shape
-/// (configuration settings, logs captured or not), started on first use and
+/// (configuration settings, logs captured or not), each started once and
 /// kept for the class, instead of a host per test. Each app's database is put
 /// back before every test (<see cref="ResetAsync"/>) to what its startup left,
 /// and each test's fakes go in through <see cref="ServiceSlot{T}"/>s, so a
 /// test sees what a host of its own gave it. A test class takes it with
 /// <c>IClassFixture&lt;OverseasSiteApps&gt;</c> and calls
 /// <see cref="ResetAsync"/> / <see cref="WaitForBackgroundJobsAsync"/> from
-/// its <c>IAsyncLifetime</c>.
+/// its <c>IAsyncLifetime</c>. The default shape starts with the fixture; a
+/// class whose tests use another shape starts it with <see cref="ForAsync"/>
+/// from its <c>InitializeAsync</c>, as a test's view only looks the app up.
 /// </summary>
 public sealed class OverseasSiteApps(MongoIntegrationFixture mongo) : IAsyncLifetime
 {
     // How long a test's background jobs may run on after the test before it fails.
     private static readonly TimeSpan s_backgroundJobTimeout = TimeSpan.FromSeconds(30);
 
-    private readonly Dictionary<string, OverseasSiteApp> _apps = new(StringComparer.Ordinal);
-    private readonly Lock _lock = new();
+    // One start per shape: different shapes start side by side, and a second
+    // caller for a shape awaits the first one's start.
+    private readonly ConcurrentDictionary<string, Lazy<Task<OverseasSiteApp>>> _apps = new(StringComparer.Ordinal);
 
     /// <summary>The ephemeral mongod's connection string.</summary>
     public string ConnectionString => mongo.ConnectionString;
@@ -39,23 +43,44 @@ public sealed class OverseasSiteApps(MongoIntegrationFixture mongo) : IAsyncLife
     internal MongoIntegrationFixture Mongo => mongo;
 
     /// <summary>Starts the default app before the first test.</summary>
-    public async ValueTask InitializeAsync() => await Task.Run(() => For(settings: null, captureLogs: false));
+    public async ValueTask InitializeAsync() => await ForAsync(settings: null, captureLogs: false);
 
-    /// <summary>The shared app for this startup shape, started (and its database captured) on first use.</summary>
-    internal OverseasSiteApp For(IReadOnlyDictionary<string, string>? settings, bool captureLogs)
+    /// <summary>
+    /// The shared app for this startup shape, started (and its database
+    /// captured) on the first call. A start that fails is not kept: its app is
+    /// disposed and the next call starts the shape afresh, as a host per test
+    /// used to fail each test.
+    /// </summary>
+    internal async Task<OverseasSiteApp> ForAsync(IReadOnlyDictionary<string, string>? settings, bool captureLogs)
     {
         var key = ShapeKey(settings, captureLogs);
-        lock (_lock)
+        var start = _apps.GetOrAdd(
+            key,
+            _ => new Lazy<Task<OverseasSiteApp>>(() => Task.Run(() => StartAsync(settings, captureLogs)))
+        );
+        try
         {
-            if (!_apps.TryGetValue(key, out var app))
-            {
-                app = new OverseasSiteApp(mongo, settings, captureLogs, configureTestServices: null);
-                // Off the test's thread: the start and capture are async underneath.
-                Task.Run(app.StartSharedAsync).GetAwaiter().GetResult();
-                _apps[key] = app;
-            }
-            return app;
+            return await start.Value;
         }
+        catch
+        {
+            _apps.TryRemove(KeyValuePair.Create(key, start));
+            throw;
+        }
+    }
+
+    /// <summary>The shared app for this startup shape, which <see cref="ForAsync"/> has started.</summary>
+    internal OverseasSiteApp Started(IReadOnlyDictionary<string, string>? settings, bool captureLogs)
+    {
+        var key = ShapeKey(settings, captureLogs);
+        if (_apps.TryGetValue(key, out var start) && start.IsValueCreated && start.Value.IsCompletedSuccessfully)
+        {
+            return start.Value.Result;
+        }
+        throw new InvalidOperationException(
+            $"The shared overseas-site app for this startup shape ({key}) has not been started: "
+                + "await OverseasSiteApps.ForAsync for it from the test class's InitializeAsync."
+        );
     }
 
     /// <summary>Gives the next test the database a fresh app would.</summary>
@@ -78,19 +103,43 @@ public sealed class OverseasSiteApps(MongoIntegrationFixture mongo) : IAsyncLife
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var app in _apps.Values)
+        foreach (var start in _apps.Values.Where(s => s.IsValueCreated))
         {
+            OverseasSiteApp app;
+            try
+            {
+                app = await start.Value;
+            }
+            catch
+            {
+                // A failed start disposed its own app.
+                continue;
+            }
             await app.DisposeAsync();
         }
     }
 
-    private List<OverseasSiteApp> InUse()
+    private async Task<OverseasSiteApp> StartAsync(IReadOnlyDictionary<string, string>? settings, bool captureLogs)
     {
-        lock (_lock)
+        var app = new OverseasSiteApp(mongo, settings, captureLogs, configureTestServices: null);
+        try
         {
-            return _apps.Values.Where(a => a.InUse).ToList();
+            await app.StartSharedAsync();
+            return app;
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
         }
     }
+
+    private List<OverseasSiteApp> InUse() =>
+        _apps
+            .Values.Where(s => s.IsValueCreated && s.Value.IsCompletedSuccessfully)
+            .Select(s => s.Value.Result)
+            .Where(a => a.InUse)
+            .ToList();
 
     private static string ShapeKey(IReadOnlyDictionary<string, string>? settings, bool captureLogs) =>
         $"logs={captureLogs};"

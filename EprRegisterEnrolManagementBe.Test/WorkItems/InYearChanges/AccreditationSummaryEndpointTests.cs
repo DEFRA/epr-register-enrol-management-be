@@ -26,8 +26,17 @@ public sealed class AccreditationSummaryEndpointTests(OverseasSiteApps fixture)
     : IClassFixture<OverseasSiteApps>,
         IAsyncLifetime
 {
-    // RA-941: the class shares its apps; each test gets the database a fresh app would.
-    public ValueTask InitializeAsync() => fixture.ResetAsync();
+    // RA-941: the class shares its apps, one per startup shape its tests use (the default one, which the fixture
+    // starts, and these, started side by side); each test gets the database a fresh app would.
+    public async ValueTask InitializeAsync()
+    {
+        await Task.WhenAll(
+            fixture.ForAsync(SettingsFor(testOrganisations: false), captureLogs: false),
+            fixture.ForAsync(SettingsFor(testOrganisations: false), captureLogs: true),
+            fixture.ForAsync(SettingsFor(testOrganisations: true), captureLogs: false)
+        );
+        await fixture.ResetAsync();
+    }
 
     public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
 
@@ -90,10 +99,7 @@ public sealed class AccreditationSummaryEndpointTests(OverseasSiteApps fixture)
     {
         return new OverseasSiteAppFactory(fixture)
         {
-            Settings = new Dictionary<string, string>
-            {
-                [TestOrganisations.EnabledKey] = testOrganisations ? "true" : "false",
-            },
+            Settings = SettingsFor(testOrganisations),
             // The fake stands in for the real adapter. With test organisations on, production registers the
             // decorator over the real adapter (see TestOrganisationsWiringTests), so do the same over the fake.
             AccreditationSummaryAdapter = testOrganisations ? new TestOrganisationAccreditationSummaryAdapter(adapter) : adapter,
@@ -101,6 +107,10 @@ public sealed class AccreditationSummaryEndpointTests(OverseasSiteApps fixture)
             Logs = logs,
         };
     }
+
+    // The configuration a factory starts with: test organisations on or off (RA-769).
+    private static Dictionary<string, string> SettingsFor(bool testOrganisations) =>
+        new() { [TestOrganisations.EnabledKey] = testOrganisations ? "true" : "false" };
 
     private static IAccreditationSummaryAdapter AdapterReturning(AccreditationSummaryReadResult result)
     {
