@@ -17,8 +17,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// pipeline against ephemeral MongoDB, from submissions posted to
 /// <c>POST /work-items</c> as the operator backend posts them.
 /// </summary>
-public sealed class AddOverseasSiteRelatedWorkItemsEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteRelatedWorkItemsEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     [Fact]
     public async Task Lists_the_submission_with_the_one_asked_about_first_then_the_rest_in_reference_order()
     {

@@ -23,7 +23,7 @@ Defined in `EprRegisterEnrolManagementBe/WorkItems/Core/`:
 | `WorkItemState` | Identifier + display name for a state. `IsTerminal` marks completion states (e.g. approved/rejected). |
 | `WorkItemTask` | Identifier + display name for a unit of work to be completed in a state. |
 | `WorkItemTransition` | A named action (`approve`, `reject`, `withdraw`) that moves a work item from one state to another. `CallerInvocable` (default `true`) decides whether the generic action endpoint may select it by id, or whether it is reachable only through a module's own service resolving it server-side. |
-| `IWorkItemType` | The case type configuration (RA-739): `TypeId`, display label (`DisplayName`), `Category`, `InYearChangeCode`, `SplitsSubmissionPerSite`, `Workflow` and, for a type not split per site, the submission check `ValidateSubmissionPayload`, plus the `InitialState`, `States` and `Transitions` the engine reads (taken from the workflow). Pure & side-effect free. See [Case type configuration](#case-type-configuration-ra-739). |
+| `IWorkItemType` | The case type configuration (RA-739): `TypeId`, display label (`DisplayName`, and the RA-948 `ApprovedDisplayName` / `RegisteredDisplayName` by the site's `selected` flag), `Category`, `InYearChangeCode`, `SplitsSubmissionPerSite`, `Workflow` and, for a type not split per site, the submission check `ValidateSubmissionPayload`, plus the `InitialState`, `States` and `Transitions` the engine reads (taken from the workflow). Pure & side-effect free. See [Case type configuration](#case-type-configuration-ra-739). |
 | `WorkItemWorkflow` | A reusable state machine (RA-739): `Id`, `InitialState`, `States` and `Transitions`. `WorkItemRegistry` rejects, at startup, a type whose `InitialState`, `States` or `Transitions` differ from its `Workflow`'s. Shared definitions live in `WorkItems/Workflows/` (`StandardWorkflow`). |
 | `WorkItemCategories` | The category values a type can declare (RA-739): `in-year-change`. |
 | `IWorkItemModule` | A module's entry point. Exposes the `Type` and contributes `RegisterServices(services)` and `MapEndpoints(endpoints)`. |
@@ -348,6 +348,7 @@ type is configured. Every setting is code, not runtime data:
 | Setting | Member | Default | Re-accreditation | Add-ORS (`add-overseas-site`) | ORS update (`update-overseas-site`) | ORS withdrawal (`withdraw-overseas-site`) | New ORS (`add-new-overseas-site`, RA-659; approved, RA-667) | Tonnage band upgrade (`upgrade-tonnage-band`, RA-497) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Display label | `DisplayName` | — (required) | `"Re-accreditation"` | `"Add registered ORS to accreditation"` | `"Update ORS"` | `"Withdraw approved ORS"` | `"New registered ORS"` | `"Upgrade tonnage"` |
+| Label by the site's `selected` flag (approved / registered) | `ApprovedDisplayName` / `RegisteredDisplayName` (RA-948) | `DisplayName` for both | the default | the default | `"Update approved ORS"` / `"Update registered ORS"` | the default | `"New approved ORS"` / the default | the default |
 | Category | `Category` | `null` (the type is its own group) | `null` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` | `in-year-change` |
 | In-year change code | `InYearChangeCode` (RA-492) | `null` (AP reference) | `null` | `"ORS"` | `"ORS"` (shared, RA-682) | `"ORS"` (shared, RA-813) | `"ORS"` (shared) | `"TON"` (its own series) |
 | Splits a submission per site | `SplitsSubmissionPerSite` | `false` | `false` | `true` | `true` | `true` | `true` | `false`: one work item per request |
@@ -1036,11 +1037,14 @@ these and nothing else:
 
 From `GET /work-items` it gets a projected item, `{ id, typeId, stateId,
 lastModifiedAt, assignedToId, assignedToName, payload: { applicationReference,
-operatorOrganisationId, organisationName } }`: no submitter, no contact
-details, no other payload. Other callers get the full item. A projected payload
-field stored as a non-string value comes back `null` for that item, logged at
-Error with the work item id and field name, and the rest of the page still
-returns.
+operatorOrganisationId, organisationName, site?: { selected } } }`: no
+submitter, no contact details, no other payload. `site` (RA-947) is present
+only when the item's payload has a site with a boolean `selected` flag (the
+ORS in-year change types), so the Admin UI can label an ORS approved or
+registered; it carries nothing else of the site. Other callers get the
+full item. A projected payload field stored as a non-string value comes
+back `null` for that item, logged at Error with the work item id and field
+name, and the rest of the page still returns.
 
 `GET /work-items/{id}` is not projected: RA-752 AC08 has the Document tab show
 the work item as JSON with its payload, notes and audit log (`status-push-*`
@@ -1204,8 +1208,8 @@ from the transitions into the state: `query` from the actions
 backend maps each state id to the Legacy `ApplicationStatus` it should hold
 (`CaseManagementStatusMapping.StatusPush`, served at
 `GET /admin/case-management-status-mapping`). The Admin UI labels and filters
-add-overseas-site items with these states too, because add-overseas-site uses
-the Standard workflow's states; `AddOverseasSiteTypeTests` pins that they match.
+every in-year change type's items with these states too, because each uses
+the Standard workflow's states; `InYearChangeStatesTests` pins that they match.
 
 ### Endpoints
 

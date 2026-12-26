@@ -17,8 +17,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.OrsIdCorrection;
 /// is written atomically with one <c>ors-ids-corrected</c> audit entry, and a
 /// resend changes nothing.
 /// </summary>
-public sealed class OrsIdCorrectionEndpointTests(MongoIntegrationFixture fixture)
+public sealed class OrsIdCorrectionEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string Url = "/work-items/ors-ids";
     private const string Reason = "Admin data correction";
     private const string Source = "Re/Ex admin";

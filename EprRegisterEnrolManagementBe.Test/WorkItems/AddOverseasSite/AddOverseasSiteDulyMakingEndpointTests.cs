@@ -14,8 +14,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// <c>POST /work-items</c> as the operator backend posts it. The
 /// operator-backend push adapter is a fake (pushes: AddOverseasSiteStatusPushEndpointTests).
 /// </summary>
-public sealed class AddOverseasSiteDulyMakingEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteDulyMakingEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     [Fact]
     public async Task Duly_making_one_site_moves_only_that_work_item_to_duly_made_on_the_payment_date_clock()
     {

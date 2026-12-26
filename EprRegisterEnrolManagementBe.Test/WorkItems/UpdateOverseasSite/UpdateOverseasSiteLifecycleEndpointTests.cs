@@ -15,8 +15,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.UpdateOverseasSite;
 /// decision. Driven through the real ASP.NET pipeline with the production
 /// modules registered, against ephemeral MongoDB.
 /// </summary>
-public sealed class UpdateOverseasSiteLifecycleEndpointTests(MongoIntegrationFixture fixture)
+public sealed class UpdateOverseasSiteLifecycleEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const OperatorBackendStatusRoute ChangeRequest = OperatorBackendStatusRoute.ChangeRequest;
     private const OperatorBackendPushPipeline BestEffort = OperatorBackendPushPipeline.BestEffort;
     private const OperatorBackendPushPipeline Decision = OperatorBackendPushPipeline.Decision;

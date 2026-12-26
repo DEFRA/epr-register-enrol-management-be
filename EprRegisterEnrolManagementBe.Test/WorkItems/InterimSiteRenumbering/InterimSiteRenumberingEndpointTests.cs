@@ -18,8 +18,26 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.InterimSiteRenumbering;
 /// both show one number. Each work item is matched by the id the request names, each interim site on it by its id and
 /// old number, each work item is written with one audit entry, and a resend changes nothing.
 /// </summary>
-public sealed class InterimSiteRenumberingEndpointTests(MongoIntegrationFixture fixture)
+public sealed class InterimSiteRenumberingEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // The startup shape of the test that leaves closed work items out.
+    private static readonly Dictionary<string, string> s_closedExcluded = new()
+    {
+        ["InterimSiteRenumbering:IncludeClosed"] = "false",
+    };
+
+    // RA-941: the class shares its apps (the default one and the closed-excluded one); each test gets the database a
+    // fresh app would.
+    public async ValueTask InitializeAsync()
+    {
+        await fixture.ForAsync(s_closedExcluded, captureLogs: false);
+        await fixture.ResetAsync();
+    }
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string Url = "/work-items/interim-site-numbers";
     private const string Reason = "Domain model migration renumbered the interim site";
     private const string Source = "Domain model migration";
@@ -372,7 +390,7 @@ public sealed class InterimSiteRenumberingEndpointTests(MongoIntegrationFixture 
         var ct = TestContext.Current.CancellationToken;
         await using var factory = new OverseasSiteAppFactory(fixture)
         {
-            Settings = new Dictionary<string, string> { ["InterimSiteRenumbering:IncludeClosed"] = "false" },
+            Settings = s_closedExcluded,
         };
         using var client = factory.CreateClient();
         var closed = await SeedReAccreditationAsync(factory, ct, ClosedState, Ors(1, Interim(2, "SN-0101")));

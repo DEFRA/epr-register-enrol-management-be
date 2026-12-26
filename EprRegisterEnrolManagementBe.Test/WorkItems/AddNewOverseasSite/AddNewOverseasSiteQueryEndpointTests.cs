@@ -18,8 +18,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddNewOverseasSite;
 /// continues the review and can approve. Driven through the real ASP.NET pipeline with a fake push adapter, against
 /// ephemeral MongoDB.
 /// </summary>
-public sealed class AddNewOverseasSiteQueryEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddNewOverseasSiteQueryEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string Reason = "Please confirm the site name and upload the BES certificate.";
     private static readonly Guid s_addedInterimChangeId = Guid.Parse("7d1c3c4e-6a2b-4f0e-9d55-0f6a3b2b1c01");
 

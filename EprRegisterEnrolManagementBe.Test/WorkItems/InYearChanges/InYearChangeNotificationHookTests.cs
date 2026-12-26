@@ -87,13 +87,25 @@ public class InYearChangeNotificationHookTests
             config.Templates[key] = $"id-{key}";
         }
 
+        // RA-948: the types whose name depends on the site's selected flag are
+        // the real ones, so their own labels and defaults are what is checked.
+        IWorkItemType[] realTypes = [new AddNewOverseasSiteType(), new UpdateOverseasSiteType()];
         var registry = Substitute.For<IWorkItemRegistry>();
         registry
             .Find(Arg.Any<string>())
             .Returns(call =>
             {
+                var typeId = call.ArgAt<string>(0);
+                if (realTypes.FirstOrDefault(t => t.TypeId == typeId) is { } real)
+                {
+                    return real;
+                }
+
                 var type = Substitute.For<IWorkItemType>();
-                type.DisplayName.Returns($"Display {call.ArgAt<string>(0)}");
+                var display = $"Display {typeId}";
+                type.DisplayName.Returns(display);
+                type.ApprovedDisplayName.Returns(display);
+                type.RegisteredDisplayName.Returns(display);
                 return type;
             });
         var strategies = new StandardLifecycleStrategies(
@@ -212,14 +224,48 @@ public class InYearChangeNotificationHookTests
         Assert.Equal("england@example.test", p["regulator_email"]);
     }
 
+    // RA-948: a new or updated ORS is named "approved" or "registered" from its
+    // site's selected flag, as case management labels it. A missing flag reads as
+    // the type's own default when the item was saved: registered for a new ORS,
+    // approved for an update.
+    [Theory]
+    [InlineData("add-new-overseas-site", true, "New approved ORS")]
+    [InlineData("add-new-overseas-site", false, "New registered ORS")]
+    [InlineData("add-new-overseas-site", null, "New registered ORS")]
+    [InlineData("update-overseas-site", true, "Update approved ORS")]
+    [InlineData("update-overseas-site", false, "Update registered ORS")]
+    [InlineData("update-overseas-site", null, "Update approved ORS")]
+    [InlineData("add-overseas-site", true, "Display add-overseas-site")]
+    [InlineData("add-overseas-site", false, "Display add-overseas-site")]
+    [InlineData("withdraw-overseas-site", true, "Display withdraw-overseas-site")]
+    [InlineData("withdraw-overseas-site", false, "Display withdraw-overseas-site")]
+    public async Task The_application_type_names_a_new_or_updated_ors_approved_or_registered(
+        string typeId,
+        bool? selected,
+        string expected
+    )
+    {
+        await Apply(Item(typeId, tweak: p => WithSiteSelected(p, selected)), "duly-make");
+
+        Assert.Equal(expected, Assert.Single(_sent).Personalisation["application_type"]);
+    }
+
+    private static void WithSiteSelected(BsonDocument payload, bool? selected)
+    {
+        if (selected is { } value)
+        {
+            payload["site"]["selected"] = value;
+        }
+    }
+
     // RA-884: duly made whilst a query is open is a queried -> queried self-loop
     // with its own action id. The operator gets the same email as a duly make.
     [Theory]
-    [InlineData("add-overseas-site")]
-    [InlineData("add-new-overseas-site")]
-    [InlineData("update-overseas-site")]
-    [InlineData("withdraw-overseas-site")]
-    public async Task Duly_made_whilst_queried_sends_the_duly_made_email(string typeId)
+    [InlineData("add-overseas-site", "Display add-overseas-site")]
+    [InlineData("add-new-overseas-site", "New registered ORS")]
+    [InlineData("update-overseas-site", "Update approved ORS")]
+    [InlineData("withdraw-overseas-site", "Display withdraw-overseas-site")]
+    public async Task Duly_made_whilst_queried_sends_the_duly_made_email(string typeId, string applicationType)
     {
         var item = Item(typeId);
         item.StateId = "queried";
@@ -233,7 +279,7 @@ public class InYearChangeNotificationHookTests
         Assert.Equal("IYC-ORS-1", sent.Personalisation["reference"]);
         Assert.Equal("1 February 2026", sent.Personalisation["submission_date"]);
         Assert.Equal("Site One", sent.Personalisation["site_name"]);
-        Assert.Equal($"Display {typeId}", sent.Personalisation["application_type"]);
+        Assert.Equal(applicationType, sent.Personalisation["application_type"]);
         Assert.Equal("Environment Agency (EA)", sent.Personalisation["regulator_name"]);
         Assert.Equal("england@example.test", sent.Personalisation["regulator_email"]);
         var recorded = Assert.Single(_recorded);
@@ -464,7 +510,7 @@ public class InYearChangeNotificationHookTests
         Assert.Equal(2, _sent.Count);
         var operatorEmail = _sent.Single(s => s.TemplateKey == "InYearSubmitted");
         Assert.Equal("SUB-1", operatorEmail.Personalisation["reference"]);
-        Assert.Equal("Display add-overseas-site, Display add-new-overseas-site", operatorEmail.Personalisation["application_type"]);
+        Assert.Equal("Display add-overseas-site, New registered ORS", operatorEmail.Personalisation["application_type"]);
         var lines = operatorEmail.Personalisation["site_details"].Split('\n');
         Assert.Equal(3, lines.Length);
         Assert.Equal("* IYC-ORS-1 (Display add-overseas-site): ORS ORS-9, Site One, 1 Road, Pune, India", lines[0]);
@@ -524,6 +570,82 @@ public class InYearChangeNotificationHookTests
         var item = Item(typeId, tweak: p => p["currentQuery"] = FreshQueryTestData.CurrentQuery());
         item.SlaClock = new WorkItemSlaClock { StartedAt = item.SubmittedAt };
         item.AssignedToName = "Bob Officer";
+
+        await Raise(item, actionId);
+
+        var sent = Assert.Single(_sent, s => s.TemplateKey == templateKey);
+        var required = NotifyTemplateContract.RequiredPlaceholders[templateKey];
+        var allowed = NotifyTemplateContract.AllowedPlaceholders[templateKey];
+        Assert.All(required, k => Assert.Contains(k, sent.Personalisation.Keys));
+        Assert.All(sent.Personalisation.Keys, k => Assert.Contains(k, allowed));
+        foreach (var key in required)
+        {
+            Assert.False(string.IsNullOrEmpty(sent.Personalisation[key]), $"{templateKey}.{key} was empty");
+        }
+    }
+
+    public static TheoryData<string, string?> EmailsWithSiteDetails() =>
+        new() { { "InYearSubmitted", null }, { "InYearRegulatorSubmission", null } };
+
+    public static TheoryData<string, string?> EmailsWithoutSiteDetails() =>
+        new()
+        {
+            { "InYearQueried", "query-during-assessment" },
+            { "InYearDulyMade", "duly-make" },
+            { "InYearApproved", "confirm-contact-approved" },
+            { "InYearRefused", "confirm-contact-rejected" },
+            { "InYearOfficerAssignment", "assign" },
+        };
+
+    // RA-948: every email that names the change type names an updated registered
+    // ORS as such, and the submission emails' site list does too.
+    [Theory]
+    [MemberData(nameof(EmailsWithSiteDetails))]
+    public async Task Each_email_with_site_details_names_an_updated_registered_ors_as_such(
+        string templateKey,
+        string? actionId
+    )
+    {
+        var sent = await SendForUpdatedRegisteredOrs(templateKey, actionId);
+
+        Assert.Equal("Update registered ORS", sent.Personalisation["application_type"]);
+        Assert.StartsWith("* IYC-ORS-1 (Update registered ORS): ", sent.Personalisation["site_details"], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(EmailsWithoutSiteDetails))]
+    public async Task Each_email_without_site_details_names_an_updated_registered_ors_as_such(
+        string templateKey,
+        string? actionId
+    )
+    {
+        var sent = await SendForUpdatedRegisteredOrs(templateKey, actionId);
+
+        Assert.Equal("Update registered ORS", sent.Personalisation["application_type"]);
+        Assert.False(sent.Personalisation.ContainsKey("site_details"));
+    }
+
+    /// <summary>Raises <paramref name="actionId"/> on an update-registered-ORS item and returns the one <paramref name="templateKey"/> email sent.</summary>
+    private async Task<Sent> SendForUpdatedRegisteredOrs(string templateKey, string? actionId)
+    {
+        var item = Item(
+            "update-overseas-site",
+            tweak: p =>
+            {
+                p["site"]["selected"] = false;
+                p["currentQuery"] = FreshQueryTestData.CurrentQuery();
+            }
+        );
+        item.AssignedToName = "Bob Officer";
+
+        await Raise(item, actionId);
+
+        return Assert.Single(_sent, s => s.TemplateKey == templateKey);
+    }
+
+    /// <summary>Raises the hook event behind <paramref name="actionId"/>: null is the submission, "assign" an assignment.</summary>
+    private async Task Raise(WorkItem item, string? actionId)
+    {
         var sut = BuildSut();
         var ct = TestContext.Current.CancellationToken;
 
@@ -543,16 +665,6 @@ public class InYearChangeNotificationHookTests
         else
         {
             await sut.OnActionAppliedAsync(item, actionId, "any", s_user, ct);
-        }
-
-        var sent = Assert.Single(_sent, s => s.TemplateKey == templateKey);
-        var required = NotifyTemplateContract.RequiredPlaceholders[templateKey];
-        var allowed = NotifyTemplateContract.AllowedPlaceholders[templateKey];
-        Assert.All(required, k => Assert.Contains(k, sent.Personalisation.Keys));
-        Assert.All(sent.Personalisation.Keys, k => Assert.Contains(k, allowed));
-        foreach (var key in required)
-        {
-            Assert.False(string.IsNullOrEmpty(sent.Personalisation[key]), $"{templateKey}.{key} was empty");
         }
     }
 }

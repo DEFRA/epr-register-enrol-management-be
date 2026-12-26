@@ -19,8 +19,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// pipeline with the production modules registered, against ephemeral
 /// MongoDB.
 /// </summary>
-public sealed class AddOverseasSiteDeterminationEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteDeterminationEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     [Fact]
     public async Task Approving_then_confirming_contact_grants_the_site_without_minting_a_number_or_sending_an_email()
     {

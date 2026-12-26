@@ -19,8 +19,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// through the real ASP.NET pipeline with the production modules registered,
 /// against ephemeral MongoDB.
 /// </summary>
-public sealed class AddOverseasSiteWithdrawEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteWithdrawEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     [Fact]
     public async Task Withdraw_is_rejected_on_the_generic_action_route_for_a_submitted_item()
     {

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using EprRegisterEnrolManagementBe.Utils.Logging;
 using MongoDB.Bson;
 
@@ -39,9 +40,18 @@ public sealed record ReadOnlyWorkItemListItem(
             new ReadOnlyWorkItemPayload(
                 OptionalString(item, "applicationReference", log),
                 OptionalString(item, "operatorOrganisationId", log),
-                OptionalString(item, "organisationName", log)
+                OptionalString(item, "organisationName", log),
+                OptionalSite(item)
             )
         );
+
+    // RA-947: only the site's selected flag, which the Admin UI needs to label
+    // an ORS item approved or registered. No site (tonnage, re-accreditation),
+    // or a site without a boolean selected flag → omitted.
+    private static ReadOnlyWorkItemSite? OptionalSite(WorkItem item) =>
+        SubmissionPayload.ReadSelected(SubmissionPayload.ReadSite(item.Payload)) is { } selected
+            ? new ReadOnlyWorkItemSite(selected)
+            : null;
 
     // Absent or BSON null → null: these fields are optional on stored items
     // (applicationReference predates RA-219 on old items).
@@ -83,5 +93,13 @@ public sealed record ReadOnlyWorkItemListItem(
 public sealed record ReadOnlyWorkItemPayload(
     string? ApplicationReference,
     string? OperatorOrganisationId,
-    string? OrganisationName
+    string? OrganisationName,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReadOnlyWorkItemSite? Site = null
 );
+
+/// <summary>
+/// RA-947: the only site field a read-only caller receives: whether the ORS
+/// is approved (<c>true</c>) or registered. Present only on items whose
+/// payload has a site with that flag (the ORS in-year change types).
+/// </summary>
+public sealed record ReadOnlyWorkItemSite(bool Selected);

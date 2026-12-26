@@ -34,6 +34,12 @@ internal abstract class UnchargedOrsChangeType(string typeId, string displayName
     /// </summary>
     public bool DefaultSiteSelected => true;
 
+    /// <summary>RA-948: <see cref="DisplayName"/> unless a type (the ORS update) is named by its site's flag.</summary>
+    public virtual string ApprovedDisplayName => DisplayName;
+
+    /// <summary>RA-948: <see cref="DisplayName"/> unless a type (the ORS update) is named by its site's flag.</summary>
+    public virtual string RegisteredDisplayName => DisplayName;
+
     /// <summary>No charge, so nothing is paid and there is no payment reference.</summary>
     public IReadOnlyCollection<string> RequiredSubmissionFields => SubmissionPayload.UnchargedRequiredFields;
 

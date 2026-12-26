@@ -14,8 +14,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddOverseasSite;
 /// work item per site. Driven through the real ASP.NET pipeline with the
 /// production modules registered, against ephemeral MongoDB.
 /// </summary>
-public sealed class AddOverseasSiteSubmissionEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddOverseasSiteSubmissionEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string TypeId = "add-overseas-site";
 
     private static object Submission(
@@ -313,7 +320,8 @@ public sealed class AddOverseasSiteSubmissionEndpointTests(MongoIntegrationFixtu
     public async Task The_collections_a_submission_writes_to_exist_before_the_first_submission()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var factory = new OverseasSiteAppFactory(fixture);
+        // RA-941: a host of its own, so the collections are not left by an earlier test.
+        await using var factory = new OverseasSiteAppFactory(fixture) { OwnHost = true };
         _ = factory.Services.GetRequiredService<IWorkItemService>();
 
         var database = new MongoClient(fixture.ConnectionString).GetDatabase(factory.DatabaseName);
@@ -333,7 +341,8 @@ public sealed class AddOverseasSiteSubmissionEndpointTests(MongoIntegrationFixtu
         // A deployed database still carries it, and it must go, or every
         // site after the first in a submission collides.
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var factory = new OverseasSiteAppFactory(fixture);
+        // RA-941: a host of its own, started after the old index is in place.
+        await using var factory = new OverseasSiteAppFactory(fixture) { OwnHost = true };
         var workItems = new MongoClient(fixture.ConnectionString)
             .GetDatabase(factory.DatabaseName)
             .GetCollection<BsonDocument>("workItems");

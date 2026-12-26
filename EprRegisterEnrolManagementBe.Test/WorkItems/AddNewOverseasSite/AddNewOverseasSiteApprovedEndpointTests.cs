@@ -14,8 +14,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.AddNewOverseasSite;
 /// reference, its work item keeps it and its own charge, and it can't be duly
 /// made without a payment date. A new registered ORS beside it stays free.
 /// </summary>
-public sealed class AddNewOverseasSiteApprovedEndpointTests(MongoIntegrationFixture fixture)
+public sealed class AddNewOverseasSiteApprovedEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<List<Guid>> SubmitMixedAsync(HttpClient client, string operatorRequestId)

@@ -18,8 +18,15 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.UpdateOverseasSite;
 /// ephemeral MongoDB. RA-767: the operator backend sends a request holding both
 /// adds and updates as one POST, each site naming its own type.
 /// </summary>
-public sealed class UpdateOverseasSiteSubmissionEndpointTests(MongoIntegrationFixture fixture)
+public sealed class UpdateOverseasSiteSubmissionEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its apps; each test gets the database a fresh app would.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<JsonElement> PostCreatedAsync(HttpClient client, object body)

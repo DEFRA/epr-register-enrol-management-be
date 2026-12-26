@@ -1,7 +1,7 @@
 # ADR-0010: The Admin UI is a read-only caller
 
 **Date:** 2026-11-25
-**Status:** Accepted, amended by RA-752 (see amendment below)
+**Status:** Accepted, amended by RA-752 and RA-947 (see amendments below)
 **Issue:** RA-751 (epic RA-639, Production Support "Admin UI")
 
 ## Context
@@ -51,9 +51,9 @@ signed-in user.
    `ReadOnlyCallerAllowed` policy, which lets other callers through unchanged
    and the read-only caller through only for GET or HEAD. Only
    `GET /work-items` and `GET /work-items/re-accreditation/states` opt in.
-   The Admin UI also labels and filters add-overseas-site items with the
-   re-accreditation states, which is right because both types use the
-   Standard workflow's states. `AddOverseasSiteTypeTests` pins that.
+   The Admin UI also labels and filters every in-year change type's items
+   with the re-accreditation states, which is right because they all use the
+   Standard workflow's states. `InYearChangeStatesTests` pins that (RA-947).
 4. **Every read-only request is logged.** An allowed request is logged at
    Information with the caller's client id, user id, method and path, so
    upstream logs show the client and the signed-in user (an epic
@@ -63,10 +63,14 @@ signed-in user.
 5. **Projected list for read-only callers.** `GET /work-items` returns a
    read-only caller only `{ id, typeId, stateId, lastModifiedAt,
    assignedToId, assignedToName, payload: { applicationReference,
-   operatorOrganisationId, organisationName } }`. This is exactly what the
-   Admin UI's search shows, so the submitter, the operator's contact details
-   and the rest of the payload never leave this service for that caller,
-   whatever its own masking code does. Other callers get the full item.
+   operatorOrganisationId, organisationName, site?: { selected } } }`. This is
+   exactly what the Admin UI's search shows, so the submitter, the
+   operator's contact details and the rest of the payload never leave this
+   service for that caller, whatever its own masking code does. Other
+   callers get the full item.
+   `site` (RA-947) carries only the site's `selected` flag, which the Admin
+   UI needs to label an ORS approved or registered; it is omitted when the
+   payload has no site with a boolean `selected` flag.
    A projected payload field that is absent or BSON null is `null`. One
    stored as any other non-string type is corrupt data: it is also `null`
    for that item, with an Error log naming the work item id and the field
@@ -119,7 +123,8 @@ signed-in user.
   - pinned signature values for the eight-line form with an empty nation,
     including a percent-encoded user name;
   - the admin receives only the projected fields (an absent payload field is
-    null), while management-fe still receives the full item;
+    null; an ORS item's site is only its `selected` flag, and an item with no
+    site has no `site`), while management-fe still receives the full item;
   - a page holding one item with a non-string payload field still returns
     `200`, with that field null and an Error log;
   - a 256-character non-ASCII name, percent-encoded to 2304 characters, is
@@ -129,9 +134,11 @@ signed-in user.
 - `ReadOnlyWorkItemListResponseTests`: a non-string payload field (number,
   boolean, date, document, array) is null with an Error log carrying the work
   item id, field and BSON type but never the value; absent and BSON null
-  fields are null without a log.
-- `AddOverseasSiteTypeTests`: add-overseas-site's state ids and display names
-  equal re-accreditation's.
+  fields are null without a log; a site's boolean `selected` flag is
+  projected as `site.selected`, and a site without one is omitted (RA-947).
+- `InYearChangeStatesTests`: every in-year change type's state ids and display
+  names equal re-accreditation's, and every registered in-year change type is
+  pinned.
 - `RequiredConfigHealthCheckTests`: a missing Admin UI secret is Degraded
   with an Error log outside Development and ignored in Development; a missing
   caseworker caller secret stays Unhealthy.
@@ -198,3 +205,25 @@ prior-year data ReEx has no record of, `502 reex-unavailable` for each ReEx
 failure (the timeout through the real `HttpClient` timeout), `405` for a
 method an opened route does not map, and is still refused on writes.
 `HttpReExAccreditationClientTests` cover each ReEx outcome.
+
+## Amendment: RA-947 (2026-12-23)
+
+RA-947 (in-year change application types in the Admin UI) adds one field to
+decision 5's projected list: `payload.site`, as `{ selected: boolean }`. It is
+present only when the item's payload has a site with a boolean `selected`
+flag (the ORS in-year change types), and omitted otherwise, including for a
+site without that flag and for items with no site (tonnage,
+re-accreditation). It carries nothing else of the site. The Admin UI needs it
+to tell an approved ORS (`true`) from a registered one.
+
+Decision 3 changes too, in its test, not its rules. The states pin moved from
+`AddOverseasSiteTypeTests` to `InYearChangeStatesTests`, which now covers every
+in-year change type, because the Admin UI labels and filters all of them with
+the re-accreditation states. The read-only routes (`GET /work-items` and
+`GET /work-items/re-accreditation/states`) are the same.
+
+Management-fe's full response is unchanged, and so is decision 5's guarantee:
+the read-only caller still gets no submitter, contact details or other
+payload. Verification: `ReadOnlyWorkItemListResponseTests` and
+`ClientIdAuthenticationAdminUiCallerTests` assert the projected `site` and its
+omission.
