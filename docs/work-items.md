@@ -1151,6 +1151,28 @@ renumbered"; details `reason`, `source`, `requestId`, `siteCount`,
 `sites.N.siteId|siteName|from|to`), without changing its state. The route needs a
 user (`401` `user-required`); the backend sends "Domain model migration".
 
+`POST /work-items/re-accreditation/off-service-imports` (RA-930) records a 2027
+accreditation that was reviewed and approved off service, which the backend's
+RA-930 migration imports from Re/Ex. It goes through `IWorkItemService.ImportAsync`,
+which creates the work item as `SubmitAsync` does (the replay check on
+`operatorApplicationId`, the application and submission references, the
+`work-item-submitted` birth entry) but in the state it was decided in, here
+`approved`, with an `imported-off-service` entry ("Imported: approved off service";
+details `reason`, `source`, `accreditationId`, `accreditationStartDate`,
+`accreditationYear`) after the birth entry, and runs no post-action hook: the
+operator is not emailed, nothing is pushed back to the backend, no accreditation
+number is minted and no nation is routed, because the decision was made and told to
+the operator elsewhere. The payload is the backend's submission payload, stamped
+with `accreditationId`, `accreditationStartDate`, `accreditationYear` (the start
+date's year), `paymentReference` `OFF-SERVICE-IMPORT` (no fee was taken through the
+service) and `nation` by its canonical name. Because no routing hook runs, the
+nation must be given and known (`400` `nation-invalid`). A resend for the same
+`operatorApplicationId` hands back the first work item (`200` `already-imported`)
+and writes nothing. The route needs a user (`401` `user-required`).
+`docs/diagnostics/ra930-off-service-imports.js` lists the imported work items and
+flags any that is not approved, lacks its number or start date, was emailed, or
+shares its number with another import.
+
 The third is `POST /work-items/{id}/card-payment`, which records a
 confirmed GOV.UK Pay card payment on a charged work item. If the item is not
 yet duly made and has no payment date, its payment date becomes the UK day it
