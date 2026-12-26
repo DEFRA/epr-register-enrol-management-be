@@ -335,6 +335,7 @@ public sealed class OffServiceAccreditationImportEndpointTests(OverseasSiteApps 
             { "null", "body-required" },
             { JsonSerializer.Serialize(Without("accreditationNumber")), "accreditation-number-required" },
             { JsonSerializer.Serialize(With("accreditationNumber", "  ")), "accreditation-number-required" },
+            { JsonSerializer.Serialize(With("accreditationNumber", new string('A', 51))), "accreditation-number-required" },
             { JsonSerializer.Serialize(Without("accreditationStartDate")), "accreditation-start-date-invalid" },
             { JsonSerializer.Serialize(With("accreditationStartDate", "01/01/2027")), "accreditation-start-date-invalid" },
             { JsonSerializer.Serialize(With("accreditationStartDate", "2027-02-30")), "accreditation-start-date-invalid" },
