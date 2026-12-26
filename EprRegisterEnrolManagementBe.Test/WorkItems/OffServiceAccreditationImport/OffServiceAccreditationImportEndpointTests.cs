@@ -20,8 +20,16 @@ namespace EprRegisterEnrolManagementBe.Test.WorkItems.OffServiceAccreditationImp
 /// is sent to the operator, nothing is pushed back to the operator backend, no number is minted, and a resend hands
 /// back the first work item.
 /// </summary>
-public sealed class OffServiceAccreditationImportEndpointTests(MongoIntegrationFixture fixture)
+public sealed class OffServiceAccreditationImportEndpointTests(OverseasSiteApps fixture)
+    : IClassFixture<OverseasSiteApps>,
+        IAsyncLifetime
 {
+    // RA-941: the class shares its app; each test gets the database a fresh app would. The two tests that replace the
+    // import service (ConfigureTestServices) get a host of their own.
+    public ValueTask InitializeAsync() => fixture.ResetAsync();
+
+    public ValueTask DisposeAsync() => fixture.WaitForBackgroundJobsAsync();
+
     private const string Url = OffServiceAccreditationImportEndpoints.Route;
     private const string ApplicationId = "6f1c2a52-6c55-4b3e-9a43-0c5c1f6c9a01";
     private const string AccreditationNumber = "A27ER5000270001PL";
