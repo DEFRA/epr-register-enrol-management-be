@@ -35,6 +35,20 @@ public interface IWorkItemService
     );
 
     /// <summary>
+    /// RA-930: create a work item for a case decided outside this service, already in
+    /// <see cref="WorkItemImport.StateId"/>. It is created as <see cref="SubmitAsync"/> creates one (the same replay
+    /// check on its submission key, references and birth audit entry), with the import's own audit entry after the
+    /// birth entry, but no post-action hook runs: nothing is emailed, pushed to the operator backend or routed, because
+    /// the decision was already made and told to the operator elsewhere. A state the type does not have is a
+    /// programmer error and throws.
+    /// </summary>
+    Task<WorkItemActionResult> ImportAsync(
+        WorkItemSubmissionRequest request,
+        WorkItemImport import,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// RA-739: submit a request for a type that declares
     /// <see cref="IWorkItemType.SplitsSubmissionPerSite"/>. The payload's
     /// <c>sites[]</c> is split into one work item per site, each holding the
@@ -214,9 +228,38 @@ public sealed class WorkItemService : IWorkItemService
             originStateResolvers?.ToArray() ?? Array.Empty<IWorkItemOriginStateResolver>();
     }
 
-    public async Task<WorkItemActionResult> SubmitAsync(
+    public Task<WorkItemActionResult> SubmitAsync(
         WorkItemSubmissionRequest request,
         CancellationToken cancellationToken = default
+    ) => CreateOneAsync(request, import: null, cancellationToken);
+
+    public Task<WorkItemActionResult> ImportAsync(
+        WorkItemSubmissionRequest request,
+        WorkItemImport import,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(import);
+        if (!request.Type.States.Any(s => string.Equals(s.Id, import.StateId, StringComparison.Ordinal)))
+        {
+            throw new ArgumentException(
+                $"Work item type '{request.Type.TypeId}' has no state '{import.StateId}'.",
+                nameof(import)
+            );
+        }
+
+        return CreateOneAsync(request, import, cancellationToken);
+    }
+
+    /// <summary>
+    /// One new work item, for <see cref="SubmitAsync"/> (<paramref name="import"/> null: the type's initial state and
+    /// its submitted hooks) or <see cref="ImportAsync"/> (the import's state and audit entry, and no hooks).
+    /// </summary>
+    private async Task<WorkItemActionResult> CreateOneAsync(
+        WorkItemSubmissionRequest request,
+        WorkItemImport? import,
+        CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -319,6 +362,7 @@ public sealed class WorkItemService : IWorkItemService
             request,
             referenceFormat,
             submissionKeys,
+            import,
             now,
             cancellationToken
         );
@@ -598,6 +642,7 @@ public sealed class WorkItemService : IWorkItemService
             var workItem = NewSubmittedWorkItem(
                 request with { Type = siteType },
                 WorkItemTemplateSnapshot.Capture(siteType),
+                siteType.InitialState.Id,
                 itemPayload,
                 applicationReference,
                 // An uncharged site (an update, a new registered ORS) is not what the operator paid for.
@@ -705,12 +750,14 @@ public sealed class WorkItemService : IWorkItemService
         WorkItemSubmissionRequest request,
         IWorkItemReferenceFormat referenceFormat,
         IReadOnlyList<SubmissionKey> submissionKeys,
+        WorkItemImport? import,
         DateTime now,
         CancellationToken cancellationToken
     )
     {
         var (type, payload, submittedBy, user, _) = request;
         var snapshot = WorkItemTemplateSnapshot.Capture(type);
+        var stateId = import?.StateId ?? type.InitialState.Id;
 
         // RA-503: the operator backend now sends the operator's real, nation-specific bank
         // payment reference (buildPaymentReference in epr-register-enrol-frontend, e.g.
@@ -741,11 +788,23 @@ public sealed class WorkItemService : IWorkItemService
             workItem = NewSubmittedWorkItem(
                 request,
                 snapshot,
+                stateId,
                 payload,
                 applicationReference,
                 operatorPaymentReference,
                 now
             );
+            if (import is not null)
+            {
+                AppendAudit(
+                    workItem,
+                    import.AuditAction,
+                    import.AuditDisplayName,
+                    user,
+                    now,
+                    new Dictionary<string, string?>(import.AuditDetails, StringComparer.Ordinal)
+                );
+            }
 
             _logger.LogInformation(
                 "Persisting work item {WorkItemId} typeId={TypeId} applicationReference={ApplicationReference} submittedBy={SubmittedBy} (attempt {Attempt})",
@@ -845,15 +904,16 @@ public sealed class WorkItemService : IWorkItemService
             }
         }
 
-        return await CompleteSubmissionAsync(workItem, user, cancellationToken);
+        return await CompleteSubmissionAsync(workItem, user, runHooks: import is null, cancellationToken);
     }
 
     // Extracted from PersistNewWorkItemAsync (S3776: cognitive complexity) - runs
     // once the work item is persisted, so a hook never sees one that failed to
-    // write.
+    // write. RA-930: an import runs no hook (runHooks false).
     private async Task<WorkItemActionResult> CompleteSubmissionAsync(
         WorkItem workItem,
         ClaimsPrincipal user,
+        bool runHooks,
         CancellationToken cancellationToken
     )
     {
@@ -871,7 +931,10 @@ public sealed class WorkItemService : IWorkItemService
             DescribeUser(user)
         );
 
-        await InvokeSubmittedHooksAsync(workItem, user, cancellationToken);
+        if (runHooks)
+        {
+            await InvokeSubmittedHooksAsync(workItem, user, cancellationToken);
+        }
 
         return WorkItemActionResult.Success(workItem);
     }
@@ -888,14 +951,16 @@ public sealed class WorkItemService : IWorkItemService
             : null;
 
     /// <summary>
-    /// A new work item of <paramref name="request"/>'s type in its initial
-    /// state, holding <paramref name="payload"/> (the request's payload, or
+    /// A new work item of <paramref name="request"/>'s type in
+    /// <paramref name="stateId"/> (its initial state, or an import's state),
+    /// holding <paramref name="payload"/> (the request's payload, or
     /// one site's share of it) stamped with <paramref name="applicationReference"/>,
     /// with its birth audit entry. Nothing is persisted.
     /// </summary>
     private static WorkItem NewSubmittedWorkItem(
         WorkItemSubmissionRequest request,
         WorkItemTemplateSnapshot snapshot,
+        string stateId,
         BsonDocument payload,
         string applicationReference,
         string? operatorPaymentReference,
@@ -914,7 +979,7 @@ public sealed class WorkItemService : IWorkItemService
         var workItem = new WorkItem
         {
             TypeId = type.TypeId,
-            StateId = type.InitialState.Id,
+            StateId = stateId,
             SubmittedAt = now,
             LastModifiedAt = now,
             SubmittedBy = submittedBy,
