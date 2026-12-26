@@ -85,6 +85,44 @@ if (workItemsExamined === 0) {
     );
 }
 
+// What is wrong with one imported work item: none when it is as the import leaves it.
+function problemsOf(item, payload) {
+    const notifications = (item.auditLog ?? []).filter((entry) =>
+        String(entry?.action ?? "").startsWith("notification-"),
+    ).length;
+    const problems = [];
+    if (item.stateId !== APPROVED) {
+        problems.push(`not approved (${item.stateId})`);
+    }
+    if (!payload.accreditationId) {
+        problems.push("no accreditation number");
+    }
+    if (!payload.accreditationStartDate) {
+        problems.push("no accreditation start date");
+    }
+    if (notifications > 0) {
+        const noun = notifications === 1 ? "entry" : "entries";
+        problems.push(`${notifications} notification ${noun}`);
+    }
+    return problems;
+}
+
+// One imported work item as the report lists it: ids, numbers and dates only.
+function rowOf(item) {
+    const payload = item.payload ?? {};
+    return {
+        id: item._id,
+        typeId: item.typeId,
+        stateId: item.stateId,
+        applicationReference: payload.applicationReference ?? null,
+        accreditationNumber: payload.accreditationId ?? null,
+        accreditationStartDate: payload.accreditationStartDate ?? null,
+        accreditationYear: payload.accreditationYear ?? null,
+        paymentReference: payload.paymentReference ?? null,
+        problems: problemsOf(item, payload),
+    };
+}
+
 const imports = [];
 collection
     .find(
@@ -102,34 +140,7 @@ collection
         },
     )
     .sort({ _id: 1 })
-    .forEach((item) => {
-        const payload = item.payload ?? {};
-        const notifications = (item.auditLog ?? []).filter((entry) =>
-            String(entry?.action ?? "").startsWith("notification-"),
-        ).length;
-        const problems = [];
-        if (item.stateId !== APPROVED)
-            problems.push(`not approved (${item.stateId})`);
-        if (!payload.accreditationId) problems.push("no accreditation number");
-        if (!payload.accreditationStartDate)
-            problems.push("no accreditation start date");
-        if (notifications > 0) {
-            problems.push(
-                `${notifications} notification ${notifications === 1 ? "entry" : "entries"}`,
-            );
-        }
-        imports.push({
-            id: item._id,
-            typeId: item.typeId,
-            stateId: item.stateId,
-            applicationReference: payload.applicationReference ?? null,
-            accreditationNumber: payload.accreditationId ?? null,
-            accreditationStartDate: payload.accreditationStartDate ?? null,
-            accreditationYear: payload.accreditationYear ?? null,
-            paymentReference: payload.paymentReference ?? null,
-            problems,
-        });
-    });
+    .forEach((item) => imports.push(rowOf(item)));
 
 const seen = new Map();
 for (const item of imports) {

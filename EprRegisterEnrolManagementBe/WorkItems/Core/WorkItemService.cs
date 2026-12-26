@@ -642,7 +642,7 @@ public sealed class WorkItemService : IWorkItemService
             var workItem = NewSubmittedWorkItem(
                 request with { Type = siteType },
                 WorkItemTemplateSnapshot.Capture(siteType),
-                siteType.InitialState.Id,
+                import: null,
                 itemPayload,
                 applicationReference,
                 // An uncharged site (an update, a new registered ORS) is not what the operator paid for.
@@ -757,7 +757,6 @@ public sealed class WorkItemService : IWorkItemService
     {
         var (type, payload, submittedBy, user, _) = request;
         var snapshot = WorkItemTemplateSnapshot.Capture(type);
-        var stateId = import?.StateId ?? type.InitialState.Id;
 
         // RA-503: the operator backend now sends the operator's real, nation-specific bank
         // payment reference (buildPaymentReference in epr-register-enrol-frontend, e.g.
@@ -788,23 +787,12 @@ public sealed class WorkItemService : IWorkItemService
             workItem = NewSubmittedWorkItem(
                 request,
                 snapshot,
-                stateId,
+                import,
                 payload,
                 applicationReference,
                 operatorPaymentReference,
                 now
             );
-            if (import is not null)
-            {
-                AppendAudit(
-                    workItem,
-                    import.AuditAction,
-                    import.AuditDisplayName,
-                    user,
-                    now,
-                    new Dictionary<string, string?>(import.AuditDetails, StringComparer.Ordinal)
-                );
-            }
 
             _logger.LogInformation(
                 "Persisting work item {WorkItemId} typeId={TypeId} applicationReference={ApplicationReference} submittedBy={SubmittedBy} (attempt {Attempt})",
@@ -951,16 +939,16 @@ public sealed class WorkItemService : IWorkItemService
             : null;
 
     /// <summary>
-    /// A new work item of <paramref name="request"/>'s type in
-    /// <paramref name="stateId"/> (its initial state, or an import's state),
-    /// holding <paramref name="payload"/> (the request's payload, or
-    /// one site's share of it) stamped with <paramref name="applicationReference"/>,
-    /// with its birth audit entry. Nothing is persisted.
+    /// A new work item of <paramref name="request"/>'s type in its initial
+    /// state, or RA-930 in <paramref name="import"/>'s state with the import's
+    /// audit entry after the birth entry, holding <paramref name="payload"/>
+    /// (the request's payload, or one site's share of it) stamped with
+    /// <paramref name="applicationReference"/>. Nothing is persisted.
     /// </summary>
     private static WorkItem NewSubmittedWorkItem(
         WorkItemSubmissionRequest request,
         WorkItemTemplateSnapshot snapshot,
-        string stateId,
+        WorkItemImport? import,
         BsonDocument payload,
         string applicationReference,
         string? operatorPaymentReference,
@@ -979,7 +967,7 @@ public sealed class WorkItemService : IWorkItemService
         var workItem = new WorkItem
         {
             TypeId = type.TypeId,
-            StateId = stateId,
+            StateId = import?.StateId ?? type.InitialState.Id,
             SubmittedAt = now,
             LastModifiedAt = now,
             SubmittedBy = submittedBy,
@@ -1022,8 +1010,27 @@ public sealed class WorkItemService : IWorkItemService
                 [ApplicationReferenceField] = applicationReference,
             }
         );
+        AppendImportAudit(workItem, import, user, now);
 
         return workItem;
+    }
+
+    /// <summary>RA-930: the import's own audit entry, after the birth entry. Nothing for a submission.</summary>
+    private static void AppendImportAudit(WorkItem workItem, WorkItemImport? import, ClaimsPrincipal user, DateTime now)
+    {
+        if (import is null)
+        {
+            return;
+        }
+
+        AppendAudit(
+            workItem,
+            import.AuditAction,
+            import.AuditDisplayName,
+            user,
+            now,
+            new Dictionary<string, string?>(import.AuditDetails, StringComparer.Ordinal)
+        );
     }
 
     /// <summary>
