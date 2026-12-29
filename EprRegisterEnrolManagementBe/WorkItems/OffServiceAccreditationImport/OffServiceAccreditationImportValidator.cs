@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
+using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Models;
 
 namespace EprRegisterEnrolManagementBe.WorkItems.OffServiceAccreditationImport;
@@ -13,7 +14,6 @@ internal static class OffServiceAccreditationImportValidator
 {
     public const string StartDateFormat = "yyyy-MM-dd";
     public const int MaxAccreditationNumberLength = 50;
-    private const string NationField = "nation";
 
     /// <summary>The payload fields an imported work item must carry, each a non-blank string, with its error code.</summary>
     private static readonly (string Field, string ErrorCode)[] s_requiredPayloadFields =
@@ -42,7 +42,7 @@ internal static class OffServiceAccreditationImportValidator
             valid = new ValidOffServiceAccreditationImport(
                 request.AccreditationNumber!.Trim(),
                 startDate,
-                ParseNation(ReadString(payload, NationField))!.Value,
+                ParseNation(ReadString(payload, ReAccreditationNationRoutingHook.NationKey))!.Value,
                 request.Reason!,
                 request.Source!,
                 payload
@@ -101,7 +101,7 @@ internal static class OffServiceAccreditationImportValidator
                 return WorkItemBatchValidation.Fail(errorCode, $"payload.{field}", $"The payload has no {field}.");
             }
         }
-        if (ParseNation(ReadString(body, NationField)) is null)
+        if (ParseNation(ReadString(body, ReAccreditationNationRoutingHook.NationKey)) is null)
         {
             return WorkItemBatchValidation.Fail(
                 "nation-invalid",

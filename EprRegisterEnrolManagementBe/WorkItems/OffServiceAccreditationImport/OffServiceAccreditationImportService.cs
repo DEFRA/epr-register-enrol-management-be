@@ -49,7 +49,6 @@ internal sealed class OffServiceAccreditationImportService(
     public const string PaymentReferenceMarker = "OFF-SERVICE-IMPORT";
 
     private const string AccreditationStartDateField = "accreditationStartDate";
-    private const string NationField = "nation";
 
     public async Task<OffServiceAccreditationImportResult> ImportAsync(
         ValidOffServiceAccreditationImport import,
@@ -73,7 +72,7 @@ internal sealed class OffServiceAccreditationImportService(
         payload[AccreditationStartDateField] = startDate;
         payload[AccreditationYear.Field] = year;
         payload[SubmissionPayload.PaymentReferenceField] = PaymentReferenceMarker;
-        payload[NationField] = import.Nation.ToString();
+        payload[ReAccreditationNationRoutingHook.NationKey] = import.Nation.ToString();
 
         var submission = new WorkItemSubmissionRequest(
             type,
