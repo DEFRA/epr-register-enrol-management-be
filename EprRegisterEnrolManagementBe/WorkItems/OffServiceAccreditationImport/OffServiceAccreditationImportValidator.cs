@@ -13,6 +13,7 @@ internal static class OffServiceAccreditationImportValidator
 {
     public const string StartDateFormat = "yyyy-MM-dd";
     public const int MaxAccreditationNumberLength = 50;
+    private const string NationField = "nation";
 
     /// <summary>The payload fields an imported work item must carry, each a non-blank string, with its error code.</summary>
     private static readonly (string Field, string ErrorCode)[] s_requiredPayloadFields =
@@ -23,7 +24,34 @@ internal static class OffServiceAccreditationImportValidator
         ("material", "material-required"),
     ];
 
-    public static WorkItemBatchValidation.Result Validate(OffServiceAccreditationImportRequest? request)
+    /// <summary>
+    /// Whether <paramref name="request"/> is a complete import; when it is, <paramref name="valid"/> holds its parsed
+    /// values, and otherwise null.
+    /// </summary>
+    public static WorkItemBatchValidation.Result Validate(
+        OffServiceAccreditationImportRequest? request,
+        out ValidOffServiceAccreditationImport? valid
+    )
+    {
+        valid = null;
+        var result = Check(request);
+        if (result.IsValid)
+        {
+            var payload = request!.Payload!.Value;
+            TryParseStartDate(request.AccreditationStartDate, out var startDate);
+            valid = new ValidOffServiceAccreditationImport(
+                request.AccreditationNumber!.Trim(),
+                startDate,
+                ParseNation(ReadString(payload, NationField))!.Value,
+                request.Reason!,
+                request.Source!,
+                payload
+            );
+        }
+        return result;
+    }
+
+    private static WorkItemBatchValidation.Result Check(OffServiceAccreditationImportRequest? request)
     {
         if (request is null)
         {
@@ -57,7 +85,7 @@ internal static class OffServiceAccreditationImportValidator
     }
 
     /// <summary>The start date when it is a real <see cref="StartDateFormat"/> date.</summary>
-    public static bool TryParseStartDate(string? value, out DateOnly date) =>
+    private static bool TryParseStartDate(string? value, out DateOnly date) =>
         DateOnly.TryParseExact(value, StartDateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
     private static WorkItemBatchValidation.Result ValidatePayload(JsonElement? payload)
@@ -73,7 +101,7 @@ internal static class OffServiceAccreditationImportValidator
                 return WorkItemBatchValidation.Fail(errorCode, $"payload.{field}", $"The payload has no {field}.");
             }
         }
-        if (!IsNation(ReadString(body, "nation")))
+        if (ParseNation(ReadString(body, NationField)) is null)
         {
             return WorkItemBatchValidation.Fail(
                 "nation-invalid",
@@ -89,6 +117,9 @@ internal static class OffServiceAccreditationImportValidator
 
     // By name only: Enum.TryParse would also take "2". The regulator's nation routes the case, so it is never
     // defaulted here (the submit path's routing hook defaults to England, and an import runs no hook).
-    private static bool IsNation(string? value) =>
-        value is not null && Enum.GetNames<Nation>().Contains(value, StringComparer.OrdinalIgnoreCase);
+    private static Nation? ParseNation(string? value) =>
+        Enum.GetNames<Nation>().FirstOrDefault(name => name.Equals(value, StringComparison.OrdinalIgnoreCase)) is
+        { } name
+            ? Enum.Parse<Nation>(name)
+            : null;
 }

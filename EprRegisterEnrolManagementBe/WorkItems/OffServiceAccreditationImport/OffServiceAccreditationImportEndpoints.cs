@@ -64,8 +64,8 @@ internal static class OffServiceAccreditationImportEndpoints
             );
         }
 
-        var validation = OffServiceAccreditationImportValidator.Validate(request);
-        if (!validation.IsValid)
+        var validation = OffServiceAccreditationImportValidator.Validate(request, out var import);
+        if (import is null)
         {
             return Problem(StatusCodes.Status400BadRequest, validation.ErrorCode, validation.Field, validation.Detail);
         }
@@ -73,7 +73,7 @@ internal static class OffServiceAccreditationImportEndpoints
         OffServiceAccreditationImportResult result;
         try
         {
-            result = await service.ImportAsync(request!, httpContext.User, cancellationToken);
+            result = await service.ImportAsync(import, httpContext.User, cancellationToken);
         }
         catch (InvalidWorkItemPayloadException ex)
         {

@@ -16,11 +16,11 @@ public sealed record OffServiceAccreditationImportResult(
 public interface IOffServiceAccreditationImportService
 {
     /// <summary>
-    /// Records a validated request (<see cref="OffServiceAccreditationImportValidator"/>) as an approved
-    /// re-accreditation work item, or hands back the one already recorded for its <c>operatorApplicationId</c>.
+    /// Records an import <see cref="OffServiceAccreditationImportValidator"/> accepted as an approved re-accreditation
+    /// work item, or hands back the one already recorded for its <c>operatorApplicationId</c>.
     /// </summary>
     Task<OffServiceAccreditationImportResult> ImportAsync(
-        OffServiceAccreditationImportRequest request,
+        ValidOffServiceAccreditationImport import,
         ClaimsPrincipal user,
         CancellationToken cancellationToken
     );
@@ -52,24 +52,28 @@ internal sealed class OffServiceAccreditationImportService(
     private const string NationField = "nation";
 
     public async Task<OffServiceAccreditationImportResult> ImportAsync(
-        OffServiceAccreditationImportRequest request,
+        ValidOffServiceAccreditationImport import,
         ClaimsPrincipal user,
         CancellationToken cancellationToken
     )
     {
-        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(import);
         var type =
             registry.Find(ReAccreditationType.Id)
             ?? throw new InvalidOperationException($"Work item type '{ReAccreditationType.Id}' is not registered.");
-        OffServiceAccreditationImportValidator.TryParseStartDate(request.AccreditationStartDate, out var startDate);
-        var accreditationNumber = request.AccreditationNumber!.Trim();
+        var accreditationNumber = import.AccreditationNumber;
+        var startDate = import.AccreditationStartDate.ToString(
+            OffServiceAccreditationImportValidator.StartDateFormat,
+            CultureInfo.InvariantCulture
+        );
+        var year = import.AccreditationStartDate.Year;
 
-        var payload = WorkItemPayloadConverter.ToBson(request.Payload);
+        var payload = WorkItemPayloadConverter.ToBson(import.Payload);
         payload[ReAccreditationAccreditationNumber.PayloadKey] = accreditationNumber;
-        payload[AccreditationStartDateField] = request.AccreditationStartDate;
-        payload[AccreditationYear.Field] = startDate.Year;
+        payload[AccreditationStartDateField] = startDate;
+        payload[AccreditationYear.Field] = year;
         payload[SubmissionPayload.PaymentReferenceField] = PaymentReferenceMarker;
-        payload[NationField] = Enum.Parse<Nation>(payload[NationField].AsString, ignoreCase: true).ToString();
+        payload[NationField] = import.Nation.ToString();
 
         var submission = new WorkItemSubmissionRequest(
             type,
@@ -78,21 +82,21 @@ internal sealed class OffServiceAccreditationImportService(
             user,
             new Dictionary<string, string?>(StringComparer.Ordinal) { ["source"] = SubmissionSource }
         );
-        var import = new WorkItemImport(
+        var workItemImport = new WorkItemImport(
             ReAccreditationType.ApprovedStateId,
             AuditAction,
             AuditDisplayName,
             new Dictionary<string, string?>(StringComparer.Ordinal)
             {
-                ["reason"] = request.Reason,
-                ["source"] = request.Source,
+                ["reason"] = import.Reason,
+                ["source"] = import.Source,
                 [ReAccreditationAccreditationNumber.PayloadKey] = accreditationNumber,
-                [AccreditationStartDateField] = request.AccreditationStartDate,
-                [AccreditationYear.Field] = startDate.Year.ToString(CultureInfo.InvariantCulture),
+                [AccreditationStartDateField] = startDate,
+                [AccreditationYear.Field] = year.ToString(CultureInfo.InvariantCulture),
             }
         );
 
-        var result = await engine.ImportAsync(submission, import, cancellationToken);
+        var result = await engine.ImportAsync(submission, workItemImport, cancellationToken);
         if (!result.IsSuccess)
         {
             logger.LogError(

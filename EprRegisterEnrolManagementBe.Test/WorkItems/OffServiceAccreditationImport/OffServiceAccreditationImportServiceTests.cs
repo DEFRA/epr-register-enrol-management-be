@@ -4,6 +4,7 @@ using EprRegisterEnrolManagementBe.WorkItems.AddOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.Core;
 using EprRegisterEnrolManagementBe.WorkItems.OffServiceAccreditationImport;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
+using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using NSubstitute;
@@ -25,10 +26,12 @@ public sealed class OffServiceAccreditationImportServiceTests
             NullLogger<OffServiceAccreditationImportService>.Instance
         );
 
-    private static OffServiceAccreditationImportRequest Request() =>
+    // As the validator hands it over: parsed values, with the payload's own nation still in the raw casing.
+    private static ValidOffServiceAccreditationImport Request() =>
         new(
             "A27ER5000270001PL",
-            "2027-01-01",
+            new DateOnly(2027, 1, 1),
+            Nation.NorthernIreland,
             "Approved off service",
             "RA-930 off-service import",
             JsonSerializer.SerializeToElement(
@@ -64,7 +67,7 @@ public sealed class OffServiceAccreditationImportServiceTests
         };
 
     [Fact]
-    public async Task The_nation_is_stored_by_its_canonical_name()
+    public async Task The_parsed_nation_replaces_the_payload_s_own_spelling()
     {
         EngineAnswers(WorkItemActionResult.Success(Item()));
 

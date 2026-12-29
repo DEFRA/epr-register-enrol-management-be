@@ -121,6 +121,20 @@ public sealed class OffServiceAccreditationImportEndpointTests(OverseasSiteApps 
     }
 
     [Fact]
+    public async Task A_nation_sent_in_any_case_is_stored_by_its_canonical_name()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = new OverseasSiteAppFactory(fixture);
+        using var client = factory.CreateClient();
+        var payload = Payload();
+        payload["nation"] = "northernireland";
+
+        var (id, _) = await ReadAsync(await PostAsync(client, Body(payload), ct), ct);
+
+        Assert.Equal("NorthernIreland", (await factory.Persistence.GetByIdAsync(id, ct))!.Payload["nation"].AsString);
+    }
+
+    [Fact]
     public async Task The_payment_reference_says_the_accreditation_was_imported_off_service()
     {
         // No fee was taken through the service, so the reference is a fixed marker, never a made-up bank reference.
@@ -266,7 +280,7 @@ public sealed class OffServiceAccreditationImportEndpointTests(OverseasSiteApps 
         var service = Substitute.For<IOffServiceAccreditationImportService>();
         service
             .ImportAsync(
-                Arg.Any<OffServiceAccreditationImportRequest>(),
+                Arg.Any<ValidOffServiceAccreditationImport>(),
                 Arg.Any<System.Security.Claims.ClaimsPrincipal>(),
                 Arg.Any<CancellationToken>()
             )
@@ -287,7 +301,7 @@ public sealed class OffServiceAccreditationImportEndpointTests(OverseasSiteApps 
         var service = Substitute.For<IOffServiceAccreditationImportService>();
         service
             .ImportAsync(
-                Arg.Any<OffServiceAccreditationImportRequest>(),
+                Arg.Any<ValidOffServiceAccreditationImport>(),
                 Arg.Any<System.Security.Claims.ClaimsPrincipal>(),
                 Arg.Any<CancellationToken>()
             )

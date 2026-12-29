@@ -24,6 +24,25 @@ public sealed record OffServiceAccreditationImportRequest(
     JsonElement? Payload
 );
 
+/// <summary>
+/// A request <see cref="OffServiceAccreditationImportValidator"/> accepted, with its values parsed, so the service
+/// never re-reads or re-parses the raw request.
+/// </summary>
+/// <param name="AccreditationNumber">The accreditation number, trimmed.</param>
+/// <param name="AccreditationStartDate">The date it is valid from. Its year is the accreditation year.</param>
+/// <param name="Nation">The regulator's nation from the payload.</param>
+/// <param name="Reason">Why it was imported.</param>
+/// <param name="Source">Where the import came from.</param>
+/// <param name="Payload">The application payload, a JSON object carrying every required field.</param>
+public sealed record ValidOffServiceAccreditationImport(
+    string AccreditationNumber,
+    DateOnly AccreditationStartDate,
+    ReAccreditation.Models.Nation Nation,
+    string Reason,
+    string Source,
+    JsonElement Payload
+);
+
 /// <param name="WorkItemId">The work item that records the accreditation.</param>
 /// <param name="ApplicationReference">Its application reference.</param>
 /// <param name="Outcome">One of the <see cref="OffServiceAccreditationImportOutcomes"/> values.</param>
