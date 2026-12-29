@@ -17,6 +17,7 @@ using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx;
 using EprRegisterEnrolManagementBe.WorkItems.ReAccreditation.ReEx.Http;
 using EprRegisterEnrolManagementBe.WorkItems.InterimSiteRenumbering;
+using EprRegisterEnrolManagementBe.WorkItems.OffServiceAccreditationImport;
 using EprRegisterEnrolManagementBe.WorkItems.OrsIdCorrection;
 using EprRegisterEnrolManagementBe.WorkItems.WithdrawOverseasSite;
 using EprRegisterEnrolManagementBe.WorkItems.TonnageBandUpgrade;
@@ -209,6 +210,8 @@ static void ConfigureWorkItems(WebApplicationBuilder builder)
     services.AddOrsIdCorrectionServices();
     // RA-872: the operator backend's renumbering of the interim sites work items hold.
     services.AddInterimSiteRenumberingServices(builder.Configuration);
+    // RA-930: the operator backend's import of accreditations approved off service.
+    services.AddOffServiceAccreditationImportServices();
     services.AddSingleton<IWorkItemPersistence, WorkItemPersistence>();
     // RA-000: the e2e- fixture reset writes through the same persistence
     // instance (a single writer of the collection), via an interface the
@@ -962,5 +965,7 @@ static void ConfigureEndpoints(WebApplication app)
     app.MapOrsIdCorrectionEndpoints();
     // RA-872: PUT /work-items/interim-site-numbers, the operator backend's interim site renumbering.
     app.MapInterimSiteRenumberingEndpoints();
+    // RA-930: POST /work-items/re-accreditation/off-service-imports, an accreditation approved off service.
+    app.MapOffServiceAccreditationImportEndpoints();
     app.MapWorkItemModules();
 }
